@@ -1,0 +1,184 @@
+/// Pure-Rust Microsoft Edge-style RAM & Efficiency Mode optimizer.
+/// Reclaims unused committed working-set memory across the entire browser + WebView2
+/// child process tree without unloading or hibernating active tabs before the 1-hour floor.
+
+pub fn configure_engine_memory_flags() {
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--process-per-site \
+                 --renderer-process-limit=2 \
+                 --enable-low-end-device-mode \
+                 --js-flags=--max-old-space-size=160 \
+                 --js-flags=--optimize-for-size \
+                 --disable-background-networking \
+                 --disable-component-update \
+                 --disable-domain-reliability \
+                 --disable-sync \
+                 --disable-gpu-shader-disk-cache \
+                 --disable-gpu-program-cache \
+                 --disk-cache-size=20971520 \
+                 --media-cache-size=10485760 \
+                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions \
+                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess",
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+            std::env::set_var("MALLOC_ARENA_MAX", "2");
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_impl {
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const PROCESS_SET_QUOTA: u32 = 0x0100;
+    const PROCESS_SET_INFORMATION: u32 = 0x0200;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const PROCESS_POWER_THROTTLING: i32 = 4;
+    const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+    const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[repr(C)]
+    struct ProcessPowerThrottlingState {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetCurrentProcessId() -> u32;
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> isize;
+        fn Process32FirstW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+        fn SetProcessWorkingSetSize(h_process: isize, min_size: usize, max_size: usize) -> i32;
+        fn SetProcessInformation(
+            h_process: isize,
+            process_info_class: i32,
+            process_info: *const core::ffi::c_void,
+            process_info_size: u32,
+        ) -> i32;
+    }
+
+    fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE || snap == 0 {
+                return Vec::new();
+            }
+            let mut entry: ProcessEntry32W = std::mem::zeroed();
+            entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
+            if Process32FirstW(snap, &mut entry) != 0 {
+                loop {
+                    children
+                        .entry(entry.th32_parent_process_id)
+                        .or_default()
+                        .push(entry.th32_process_id);
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+
+        let mut result = Vec::new();
+        let mut seen = HashSet::new();
+        let mut q = VecDeque::new();
+        seen.insert(root_pid);
+        q.push_back(root_pid);
+        while let Some(pid) = q.pop_front() {
+            if let Some(kids) = children.get(&pid) {
+                for &kid in kids {
+                    if seen.insert(kid) {
+                        result.push(kid);
+                        q.push_back(kid);
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    fn apply_eco_qos(handle: isize, enable: bool) {
+        let state = ProcessPowerThrottlingState {
+            version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            control_mask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            state_mask: if enable {
+                PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            } else {
+                0
+            },
+        };
+        unsafe {
+            let _ = SetProcessInformation(
+                handle,
+                PROCESS_POWER_THROTTLING,
+                (&state as *const ProcessPowerThrottlingState).cast(),
+                std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+            );
+        }
+    }
+
+    pub fn trim_tree(eco_qos: bool) {
+        unsafe {
+            let self_h = GetCurrentProcess();
+            let _ = SetProcessWorkingSetSize(self_h, usize::MAX, usize::MAX);
+            apply_eco_qos(self_h, eco_qos);
+
+            let root_pid = GetCurrentProcessId();
+            let pids = collect_descendant_pids(root_pid);
+            let access =
+                PROCESS_SET_QUOTA | PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+            for pid in pids {
+                let h = OpenProcess(access, 0, pid);
+                if h != 0 && h != INVALID_HANDLE_VALUE {
+                    let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                    apply_eco_qos(h, eco_qos);
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+    }
+}
+
+/// Trims unused working-set RAM across the browser and all child WebView2 renderer/GPU
+/// processes, and toggles Windows EcoQoS Efficiency Mode when the window is in the background.
+pub fn trim_browser_tree_ram(eco_qos: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        std::thread::spawn(move || {
+            win_impl::trim_tree(eco_qos);
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = eco_qos;
+    }
+}

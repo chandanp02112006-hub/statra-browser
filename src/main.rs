@@ -5,6 +5,7 @@ mod shields;
 mod state;
 mod importer;
 mod updater;
+mod edge_ram;
 mod storage;
 mod tts_ai_sync;
 
@@ -24,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use tts_ai_sync::{TtsController, TtsProgress};
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
@@ -231,6 +232,10 @@ enum AppEvent {
     SetCompactMode { active: bool },
     UpdateStatusChanged { status: updater::UpdateStatus },
     CheckForUpdates,
+    WindowMinimize,
+    WindowToggleMaximize,
+    WindowClose,
+    WindowDrag,
     ImportBrowserData {
         engine: String,
         browser_name: String,
@@ -252,21 +257,7 @@ fn default_true_ipc() -> bool {
 
 fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
-    #[cfg(target_os = "windows")]
-    {
-        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
-            std::env::set_var(
-                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--renderer-process-limit=2 --js-flags=--max-old-space-size=192 --js-flags=--optimize-for-size --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-gpu-shader-disk-cache --disk-cache-size=20971520 --media-cache-size=10485760 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess",
-            );
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-            std::env::set_var("MALLOC_ARENA_MAX", "2");
-        }
-    }
+    edge_ram::configure_engine_memory_flags();
     let incognito = std::env::args().any(|a| a == "--incognito");
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -275,6 +266,15 @@ fn main() -> wry::Result<()> {
     let window = std::rc::Rc::new(
         WindowBuilder::new()
             .with_title(win_title)
+            .with_decorations(false)
+            .with_window_icon(
+                tao::window::Icon::from_rgba(
+                    include_bytes!("../assets/statra-browser-icon.rgba").to_vec(),
+                    32,
+                    32,
+                )
+                .ok(),
+            )
             .with_theme(Some(tao::window::Theme::Dark))
             .with_inner_size(LogicalSize::new(1320.0, 820.0))
             .build(&event_loop)
@@ -480,6 +480,10 @@ fn main() -> wry::Result<()> {
             updater::run_silent_auto_update(updates_dir, move |status| {
                 let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
             });
+        });
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(45));
+            edge_ram::trim_browser_tree_ram(false);
         });
     }
 
@@ -772,6 +776,9 @@ fn main() -> wry::Result<()> {
             Event::WindowEvent { event: WindowEvent::Resized(_), .. }
             | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
                 sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+            }
+            Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
+                edge_ram::trim_browser_tree_ram(!focused);
             }
             Event::MainEventsCleared => {
                 if let Some(start) = anim_start {
@@ -1481,6 +1488,30 @@ fn main() -> wry::Result<()> {
                                 let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
                             });
                         });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::WindowMinimize => {
+                        window.set_minimized(true);
+                        edge_ram::trim_browser_tree_ram(true);
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::WindowToggleMaximize => {
+                        window.set_maximized(!window.is_maximized());
+                        needs_full_ui = false;
+                        needs_layout = true;
+                    }
+                    AppEvent::WindowClose => {
+                        tts_ctrl.stop();
+                        state.snapshot_to_storage(&mut storage);
+                        storage.cleanup_incognito();
+                        *control_flow = ControlFlow::Exit;
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::WindowDrag => {
+                        let _ = window.drag_window();
                         needs_full_ui = false;
                         needs_layout = false;
                     }
@@ -2588,17 +2619,32 @@ fn main() -> wry::Result<()> {
     });
 }
 
-fn position_glance(size: LogicalSize<f64>, content_x: f64, content_y: f64, content_w: f64, content_h: f64, glance_view: &Option<WebView>) {
+fn make_rect(x: f64, y: f64, w: f64, h: f64, scale: f64) -> Rect {
+    #[cfg(target_os = "windows")]
+    {
+        Rect {
+            position: PhysicalPosition::new((x * scale).round() as i32, (y * scale).round() as i32).into(),
+            size: PhysicalSize::new((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32).into(),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = scale;
+        Rect {
+            position: LogicalPosition::new(x, y).into(),
+            size: LogicalSize::new(w.max(1.0), h.max(1.0)).into(),
+        }
+    }
+}
+
+fn position_glance(size: LogicalSize<f64>, scale: f64, content_x: f64, content_y: f64, content_w: f64, content_h: f64, glance_view: &Option<WebView>) {
     if let Some(gv) = glance_view {
         let gw = (content_w * 0.82).clamp(360.0, content_w - 32.0);
         let gh = (content_h * 0.80).clamp(280.0, content_h - 68.0);
         let gx = content_x + ((content_w - gw) / 2.0).max(16.0);
         let gy = content_y + ((content_h - gh) / 2.0).max(52.0).min(size.height - gh - 12.0);
         let _ = gv.set_visible(true);
-        let _ = gv.set_bounds(Rect {
-            position: LogicalPosition::new(gx, gy).into(),
-            size: LogicalSize::new(gw, gh).into(),
-        });
+        let _ = gv.set_bounds(make_rect(gx, gy, gw, gh, scale));
     }
 }
 
@@ -2685,19 +2731,13 @@ fn sync_layout_width(
         if let Some(aid) = state.active_tab {
             if let Some(wv) = tab_views.get(&aid) {
                 let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
-                set_tab_webview_visibility(wv, true, Some(Rect {
-                    position: LogicalPosition::new(0.0, 0.0).into(),
-                    size: LogicalSize::new(w, content_h).into(),
-                }));
+                set_tab_webview_visibility(wv, true, Some(make_rect(0.0, 0.0, w, content_h, scale)));
             }
         }
         if let Some(sid) = state.split_tab {
             if let Some(wv) = tab_views.get(&sid) {
                 let half = content_w / 2.0;
-                set_tab_webview_visibility(wv, true, Some(Rect {
-                    position: LogicalPosition::new(half, 0.0).into(),
-                    size: LogicalSize::new(half, content_h).into(),
-                }));
+                set_tab_webview_visibility(wv, true, Some(make_rect(half, 0.0, half, content_h, scale)));
             }
         }
         #[cfg(target_os = "linux")]
@@ -2706,7 +2746,7 @@ fn sync_layout_width(
             use tao::platform::unix::WindowExtUnix;
             window.gtk_window().queue_draw();
         }
-        position_glance(size, 0.0, 0.0, content_w, content_h, glance_view);
+        position_glance(size, scale, 0.0, 0.0, content_w, content_h, glance_view);
         return;
     }
 
@@ -2726,10 +2766,7 @@ fn sync_layout_width(
             (0.0, bar_h, (size.height - bar_h).max(100.0))
         };
 
-        set_tab_webview_visibility(sidebar, true, Some(Rect {
-            position: LogicalPosition::new(0.0, bar_y).into(),
-            size: LogicalSize::new(content_w, bar_h).into(),
-        }));
+        set_tab_webview_visibility(sidebar, true, Some(make_rect(0.0, bar_y, content_w, bar_h, scale)));
 
         for (id, wv) in tab_views {
             if Some(*id) != state.active_tab && Some(*id) != state.split_tab {
@@ -2739,19 +2776,13 @@ fn sync_layout_width(
         if let Some(aid) = state.active_tab {
             if let Some(wv) = tab_views.get(&aid) {
                 let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
-                set_tab_webview_visibility(wv, true, Some(Rect {
-                    position: LogicalPosition::new(0.0, content_y).into(),
-                    size: LogicalSize::new(w, content_h).into(),
-                }));
+                set_tab_webview_visibility(wv, true, Some(make_rect(0.0, content_y, w, content_h, scale)));
             }
         }
         if let Some(sid) = state.split_tab {
             if let Some(wv) = tab_views.get(&sid) {
                 let half = content_w / 2.0;
-                set_tab_webview_visibility(wv, true, Some(Rect {
-                    position: LogicalPosition::new(half, content_y).into(),
-                    size: LogicalSize::new(half, content_h).into(),
-                }));
+                set_tab_webview_visibility(wv, true, Some(make_rect(half, content_y, half, content_h, scale)));
             }
         }
         #[cfg(target_os = "linux")]
@@ -2766,7 +2797,7 @@ fn sync_layout_width(
             }
             window.gtk_window().queue_draw();
         }
-        position_glance(size, 0.0, content_y, content_w, content_h, glance_view);
+        position_glance(size, scale, 0.0, content_y, content_w, content_h, glance_view);
         return;
     }
 
@@ -2777,15 +2808,12 @@ fn sync_layout_width(
         let cx = if pos == "right" { 0.0 } else { COMPACT_HANDLE_WIDTH };
         (bx, cx, (size.width - COMPACT_HANDLE_WIDTH).max(100.0))
     } else if pos == "right" {
-        ((size.width - sb_w).max(0.0), 0.0, (size.width - sb_w + 1.0).max(100.0).min(size.width))
+        ((size.width - sb_w).max(0.0), 0.0, (size.width - sb_w).max(100.0))
     } else {
-        (0.0, (sb_w - 1.0).max(0.0), (size.width - sb_w + 1.0).max(100.0).min(size.width))
+        (0.0, sb_w, (size.width - sb_w).max(100.0))
     };
 
-    set_tab_webview_visibility(sidebar, true, Some(Rect {
-        position: LogicalPosition::new(bar_x, 0.0).into(),
-        size: LogicalSize::new(sb_w, size.height).into(),
-    }));
+    set_tab_webview_visibility(sidebar, true, Some(make_rect(bar_x, 0.0, sb_w, size.height, scale)));
 
     for (id, wv) in tab_views {
         if Some(*id) != state.active_tab && Some(*id) != state.split_tab {
@@ -2795,19 +2823,13 @@ fn sync_layout_width(
     if let Some(aid) = state.active_tab {
         if let Some(wv) = tab_views.get(&aid) {
             let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
-            set_tab_webview_visibility(wv, true, Some(Rect {
-                position: LogicalPosition::new(content_x, 0.0).into(),
-                size: LogicalSize::new(w, size.height).into(),
-            }));
+            set_tab_webview_visibility(wv, true, Some(make_rect(content_x, 0.0, w, size.height, scale)));
         }
     }
     if let Some(sid) = state.split_tab {
         if let Some(wv) = tab_views.get(&sid) {
             let half = content_w / 2.0;
-            set_tab_webview_visibility(wv, true, Some(Rect {
-                position: LogicalPosition::new(content_x + half, 0.0).into(),
-                size: LogicalSize::new(half, size.height).into(),
-            }));
+            set_tab_webview_visibility(wv, true, Some(make_rect(content_x + half, 0.0, half, size.height, scale)));
         }
     }
     #[cfg(target_os = "linux")]
@@ -2822,22 +2844,10 @@ fn sync_layout_width(
         }
         window.gtk_window().queue_draw();
     }
-    position_glance(size, content_x, 0.0, content_w, size.height, glance_view);
+    position_glance(size, scale, content_x, 0.0, content_w, size.height, glance_view);
 }
 
-#[cfg(target_os = "windows")]
-fn trim_process_memory() {
-    extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn SetProcessWorkingSetSize(h_process: isize, min_size: usize, max_size: usize) -> i32;
-    }
-    unsafe {
-        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-    }
-}
 
-#[cfg(not(target_os = "windows"))]
-fn trim_process_memory() {}
 
 fn enforce_memory_budget(state: &mut BrowserState, tab_views: &mut HashMap<u64, WebView>, vivaldi: &VivaldiConfig) {
     let now = state::now_secs();
@@ -2882,7 +2892,7 @@ fn enforce_memory_budget(state: &mut BrowserState, tab_views: &mut HashMap<u64, 
         }
     }
     if unloaded_any {
-        trim_process_memory();
+        edge_ram::trim_browser_tree_ram(false);
     }
 }
 

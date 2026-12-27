@@ -1439,4 +1439,37 @@
   window.__ZEN_CAPTURE_PREVIEW = capturePagePreview;
   window.addEventListener('load', () => schedulePreview(1200), { once: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePreview(400); });
+
+  // Frameless top-right hover window controls (for Vertical / Zen Mode)
+  (function __statraHoverWinCtrls() {
+    if (window.top !== window) return;
+    function mount() {
+      if (document.getElementById('statra-hover-wc') || !document.body) return;
+      const host = document.createElement('div');
+      host.id = 'statra-hover-wc';
+      host.style.cssText = 'position:fixed;top:0;right:0;width:118px;height:36px;z-index:2147483645;display:flex;align-items:flex-start;justify-content:flex-end;padding:6px 8px 0 0;pointer-events:auto;';
+      const pill = document.createElement('div');
+      pill.style.cssText = 'display:flex;align-items:center;gap:2px;padding:3px 4px;border-radius:9px;background:rgba(15,16,22,0.88);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(10px);box-shadow:0 4px 16px rgba(0,0,0,0.45);opacity:0;transform:translateY(-4px);transition:opacity 0.16s ease,transform 0.16s ease;pointer-events:none;';
+      const mkBtn = (txt, title, cmd, danger) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = txt;
+        b.title = title;
+        b.style.cssText = 'width:26px;height:22px;border:none;border-radius:6px;background:transparent;color:#eef0f6;font-size:12px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;';
+        b.onmouseenter = () => { b.style.background = danger ? '#e11d48' : 'rgba(255,255,255,0.14)'; };
+        b.onmouseleave = () => { b.style.background = 'transparent'; };
+        b.onclick = (e) => { e.stopPropagation(); ipc({ cmd }); };
+        return b;
+      };
+      pill.appendChild(mkBtn('\u2014', 'Minimize', 'window_minimize', false));
+      pill.appendChild(mkBtn('\u25a2', 'Maximize / Restore', 'window_toggle_maximize', false));
+      pill.appendChild(mkBtn('\u2715', 'Close', 'window_close', true));
+      host.appendChild(pill);
+      host.onmouseenter = () => { pill.style.opacity = '1'; pill.style.transform = 'translateY(0)'; pill.style.pointerEvents = 'auto'; };
+      host.onmouseleave = () => { pill.style.opacity = '0'; pill.style.transform = 'translateY(-4px)'; pill.style.pointerEvents = 'none'; };
+      document.body.appendChild(host);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
+    else mount();
+  })();
 })();

@@ -24,7 +24,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
     font-size: 13.5px; overflow: hidden;
   }
-  .layout { display: grid; grid-template-columns: 248px 1fr; height: 100vh; }
+  .layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100vh; }
 
   /* Left Navigation matching Zen Settings (image_ff2bf2.png) */
   .nav {
@@ -50,7 +50,7 @@
   .nav-sep { height: 1px; background: var(--border); margin: 8px 6px; }
 
   /* Right Content */
-  .main { overflow-y: auto; padding: 28px 40px 64px; }
+  .main { overflow-y: auto; overflow-x: hidden; min-width: 0; padding: 24px clamp(16px, 3vw, 36px) 64px; }
   .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
   h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
   h2 { margin: 22px 0 10px; font-size: 13.5px; font-weight: 600; color: #e4e4e7; }
@@ -59,9 +59,10 @@
     overflow: hidden; margin-bottom: 14px;
   }
   .row {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
     padding: 13px 16px; border-bottom: 1px solid var(--border);
   }
+  .row input[type="text"], .row input[type="password"], .row select { max-width: 100%; }
   .row:last-child { border-bottom: none; }
   .row-l { flex: 1; min-width: 0; }
   .row-title { font-weight: 500; color: var(--text); font-size: 13.5px; }
@@ -245,6 +246,44 @@
           <input type="text" id="inp-dl-dir" style="width:240px" />
         </div>
       </div>
+
+      <h2>Import from Another Browser</h2>
+      <div class="card">
+        <div class="row" data-search="import chrome brave edge firefox zen vivaldi opera arc safari bookmarks history pinned apps extensions">
+          <div class="row-l">
+            <div class="row-title">Source Browser or Profile</div>
+            <div class="row-sub">Supports Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Arc, Firefox, Zen, LibreWolf, Floorp, Safari (macOS), or bookmarks.html</div>
+          </div>
+          <select id="sel-import-browser" style="max-width:260px">
+            <option value="__custom__">Custom profile folder or bookmarks.html…</option>
+          </select>
+        </div>
+        <div class="row" data-search="import custom profile path bookmarks html">
+          <div class="row-l">
+            <div class="row-title">Profile Folder or Export File Path</div>
+            <div class="row-sub">Auto-filled for detected browsers, or paste any profile directory / bookmarks.html path</div>
+          </div>
+          <input type="text" id="inp-import-path" placeholder="Path to browser profile or bookmarks.html" style="width:260px" />
+        </div>
+        <div class="row" data-search="import options bookmarks history pinned apps extensions">
+          <div class="row-l">
+            <div class="row-title">Data to Import</div>
+            <div class="row-sub" style="display:flex;flex-wrap:wrap;gap:14px;margin-top:6px">
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-bookmarks" checked /> Bookmarks</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-history" checked /> History</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-pinned" checked /> Pinned Apps</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-extensions" checked /> Compatible Extensions</label>
+            </div>
+          </div>
+          <button class="btn primary" id="btn-run-import">Import Now</button>
+        </div>
+        <div class="row" id="import-status-row" style="display:none">
+          <div class="row-l">
+            <div class="row-title" id="import-status-title">Import Status</div>
+            <div class="row-sub" id="import-status-msg"></div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- APPEARANCE -->
@@ -287,6 +326,13 @@
             <option value="vertical">Vertical Sidebar</option>
             <option value="horizontal">Horizontal Top Bar (Default)</option>
           </select>
+        </div>
+        <div class="row" data-search="zen mode auto hide compact sidebar top bar ctrl+b">
+          <div class="row-l">
+            <div class="row-title">Zen Mode (Auto-Hide Tab Bar)</div>
+            <div class="row-sub">Auto-hide the sidebar or top bar until you hover the window edge (shortcut: Ctrl+B)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="app-zen-live"><span class="slider"></span></label>
         </div>
       </div>
 
@@ -337,6 +383,13 @@
 
       <h2>Tab Bar &amp; Interface Layout</h2>
       <div class="card">
+        <div class="row" data-search="zen mode auto hide compact sidebar top bar toggle ctrl+b">
+          <div class="row-l">
+            <div class="row-title">Zen Mode (Auto-Hide Tab Bar)</div>
+            <div class="row-sub" id="sub-zen-live">Auto-hide the sidebar or top bar and reveal it on edge hover (shortcut: Ctrl+B)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-zen-live"><span class="slider"></span></label>
+        </div>
         <div class="row" data-search="minimal mode centered search bar inline tabs single row">
           <div class="row-l">
             <div class="row-title">Minimal Mode</div>
@@ -351,7 +404,7 @@
           </div>
           <label class="switch"><input type="checkbox" id="viv-show-bm" checked><span class="slider"></span></label>
         </div>
-        <div class="row" data-search="bookmarks bar folders stacked hover library popover style">
+        <div class="row" id="row-bm-mode" data-search="bookmarks bar folders stacked hover library popover style">
           <div class="row-l">
             <div class="row-title">Bookmarks Display Style</div>
             <div class="row-sub">Show bookmarks as a separate bar (default), grouped in folders, stacked like Spaces, or as a hover Library popover</div>
@@ -395,31 +448,31 @@
           </div>
           <label class="switch"><input type="checkbox" id="viv-def-compact"><span class="slider"></span></label>
         </div>
-        <div class="row" data-search="zen mode float overlay sidebar horizontal bar do not move page">
+        <div class="row" id="row-zen-float" data-search="zen mode float overlay sidebar horizontal bar do not move page">
           <div class="row-l">
             <div class="row-title">Float Bar Over Page in Zen Mode</div>
             <div class="row-sub">In Zen Mode (Vertical or Horizontal), peeking the sidebar or top bar floats over the open page without moving or resizing it</div>
           </div>
           <label class="switch"><input type="checkbox" id="viv-zen-float"><span class="slider"></span></label>
         </div>
-        <div class="row" data-search="zen mode translucent transparent glass hover sidebar horizontal bar">
+        <div class="row" id="row-zen-translucent" data-search="zen mode translucent transparent glass hover sidebar horizontal bar">
           <div class="row-l">
             <div class="row-title">Translucent Bar on Hover (Zen Mode)</div>
             <div class="row-sub">Make the vertical sidebar and horizontal top bar translucent only while peeking on hover in Zen Mode</div>
           </div>
           <label class="switch"><input type="checkbox" id="viv-zen-translucent"><span class="slider"></span></label>
         </div>
-        <div class="row" data-search="vivaldi sidebar width size px">
+        <div class="row" id="row-sbw" data-search="vivaldi sidebar width size px">
           <div class="row-l">
             <div class="row-title">Sidebar Width</div>
-            <div class="row-sub">Adjust vertical sidebar width (<span id="lbl-viv-sbw">268</span> px)</div>
+            <div class="row-sub" id="sub-viv-sbw">Adjust vertical sidebar width (<span id="lbl-viv-sbw">268</span> px)</div>
           </div>
           <input type="range" id="viv-sbw" min="220" max="360" step="4" style="width:180px" />
         </div>
-        <div class="row" data-search="vivaldi address bar position top bottom">
+        <div class="row" id="row-addr-pos" data-search="vivaldi address bar position top bottom">
           <div class="row-l">
             <div class="row-title">Address Bar Position</div>
-            <div class="row-sub">Show the URL bar at the top or bottom in Horizontal mode (vertical sidebar always keeps it at the top)</div>
+            <div class="row-sub" id="sub-viv-addr">Show the URL bar at the top or bottom in Horizontal mode (vertical sidebar always keeps it at the top)</div>
           </div>
           <select id="viv-addr-pos">
             <option value="top">Top (Default)</option>
@@ -510,10 +563,9 @@
             <div class="row-sub">Automatically sleep background tabs to save RAM and battery</div>
           </div>
           <select id="viv-hibernate">
-            <option value="5">After 5 minutes</option>
-            <option value="15">After 15 minutes (Default)</option>
-            <option value="30">After 30 minutes</option>
-            <option value="60">After 60 minutes</option>
+            <option value="60">After 1 hour (Default)</option>
+            <option value="120">After 2 hours</option>
+            <option value="240">After 4 hours</option>
             <option value="0">Never (Manual Unload Only)</option>
           </select>
         </div>
@@ -524,7 +576,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px">
             <input type="number" id="viv-maxlive" min="0" step="1" style="width:92px" placeholder="0" />
-            <button class="btn sm" onclick="document.getElementById('viv-maxlive').value='0';saveVivaldi();">Unlimited</button>
+            <button class="btn sm" onclick="document.getElementById('viv-maxlive').value='0';saveVivaldi();">Unlimited (Default)</button>
           </div>
         </div>
       </div>
@@ -940,6 +992,7 @@
       <div class="card">
         <div class="row"><div class="row-title">Version</div><span class="pill ok" id="about-ver">v0.73</span></div>
         <div class="row"><div class="row-title">Engine</div><span class="row-sub">100% Pure Rust · tao + wry + adblock-rust</span></div>
+        <div class="row"><div class="row-title">Auto-Updates (GitHub Releases)</div><span class="row-sub" id="about-update">Auto-updates enabled</span></div>
         <div class="row"><div class="row-title">Config Directory</div><span class="row-sub" id="about-dir">~/.config/zen-rust-browser</span></div>
       </div>
     </section>
@@ -1078,7 +1131,17 @@ const IMG_THEMES = [
   { id: 'multicolour', name: 'Multicolour Prism', grad: 'linear-gradient(135deg,#ec4899,#8b5cf6,#38bdf8,#10b981,#f59e0b)' },
 ];
 
-document.getElementById('sel-tab-layout').onchange = (e) => send({ cmd: 'set_tab_layout', layout: e.target.value });
+document.getElementById('sel-tab-layout').onchange = (e) => {
+  const lay = e.target.value;
+  if (lay === 'vertical') {
+    document.getElementById('viv-tab-pos').value = 'left';
+    document.getElementById('viv-minimal').checked = false;
+  } else {
+    document.getElementById('viv-tab-pos').value = 'top';
+  }
+  syncDependentSettingsUI();
+  send({ cmd: 'set_tab_layout', layout: lay });
+};
 document.getElementById('inp-custom-img-theme').addEventListener('change', (e) => {
   const f = e.target.files[0];
   if (!f) return;
@@ -1152,17 +1215,123 @@ function saveVivaldi() {
     }
   });
 }
-['viv-tab-pos','viv-sbw','viv-addr-pos','viv-rad','viv-density','viv-scale','viv-newtab-pos','viv-close-act','viv-dblclose','viv-showx','viv-hibernate','viv-maxlive','viv-mg','viv-rg','viv-f2','viv-status','viv-autoclose','viv-def-pos','viv-def-compact','viv-minimal','viv-zen-float','viv-zen-translucent','viv-show-bm','viv-bm-mode'].forEach(id => {
-  document.getElementById(id).addEventListener('change', saveVivaldi);
+function syncDependentSettingsUI() {
+  const pos = document.getElementById('viv-tab-pos').value;
+  const isHoriz = (pos === 'top' || pos === 'bottom');
+  const minimal = document.getElementById('viv-minimal').checked;
+  const showBm = document.getElementById('viv-show-bm').checked;
+  const zenLive = document.getElementById('viv-zen-live').checked;
+
+  // Keep Appearance orientation dropdown in lockstep with Tab Bar Position
+  document.getElementById('sel-tab-layout').value = isHoriz ? 'horizontal' : 'vertical';
+  document.getElementById('app-zen-live').checked = zenLive;
+
+  // Bookmarks Display Style dims when Show Bookmarks is off
+  const rowBm = document.getElementById('row-bm-mode');
+  if (rowBm) rowBm.style.opacity = showBm ? '1' : '0.5';
+
+  // Sidebar Width applies in Vertical mode; Address Bar Position applies in Horizontal non-Minimal mode
+  const rowSbw = document.getElementById('row-sbw');
+  const sbwInp = document.getElementById('viv-sbw');
+  const subSbw = document.getElementById('sub-viv-sbw');
+  if (rowSbw && sbwInp) {
+    rowSbw.style.opacity = isHoriz ? '0.52' : '1';
+    sbwInp.disabled = isHoriz;
+    if (subSbw) {
+      subSbw.innerHTML = isHoriz
+        ? 'Applies in Vertical Sidebar mode (Left / Right) — currently Horizontal (<span id="lbl-viv-sbw">' + sbwInp.value + '</span> px)'
+        : 'Adjust vertical sidebar width (<span id="lbl-viv-sbw">' + sbwInp.value + '</span> px)';
+    }
+  }
+
+  const rowAddr = document.getElementById('row-addr-pos');
+  const addrSel = document.getElementById('viv-addr-pos');
+  const subAddr = document.getElementById('sub-viv-addr');
+  const addrInactive = !isHoriz || minimal;
+  if (rowAddr && addrSel) {
+    rowAddr.style.opacity = addrInactive ? '0.52' : '1';
+    addrSel.disabled = addrInactive;
+    if (subAddr) {
+      subAddr.textContent = minimal
+        ? 'Merged inline with tabs while Minimal Mode is enabled'
+        : (!isHoriz
+          ? 'Applies in Horizontal mode (Top / Bottom) — vertical sidebar keeps URL bar at the top'
+          : 'Show the URL bar at the top or bottom in Horizontal mode');
+    }
+  }
+
+  // Subtle visual link for Zen sub-options when Zen Mode is off
+  const rowZf = document.getElementById('row-zen-float');
+  const rowZt = document.getElementById('row-zen-translucent');
+  if (rowZf) rowZf.style.opacity = zenLive ? '1' : '0.72';
+  if (rowZt) rowZt.style.opacity = zenLive ? '1' : '0.72';
+}
+
+function setZenModeLive(active) {
+  document.getElementById('viv-zen-live').checked = !!active;
+  document.getElementById('app-zen-live').checked = !!active;
+  syncDependentSettingsUI();
+  send({ cmd: 'set_compact_mode', active: !!active });
+}
+document.getElementById('viv-zen-live').addEventListener('change', (e) => setZenModeLive(e.target.checked));
+document.getElementById('app-zen-live').addEventListener('change', (e) => setZenModeLive(e.target.checked));
+
+['viv-sbw','viv-addr-pos','viv-rad','viv-density','viv-scale','viv-newtab-pos','viv-close-act','viv-dblclose','viv-showx','viv-hibernate','viv-maxlive','viv-mg','viv-rg','viv-f2','viv-status','viv-autoclose','viv-def-pos','viv-def-compact'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    syncDependentSettingsUI();
+    saveVivaldi();
+  });
 });
+
+document.getElementById('viv-tab-pos').addEventListener('change', (e) => {
+  const pos = e.target.value;
+  if (pos === 'left' || pos === 'right') {
+    document.getElementById('viv-minimal').checked = false;
+  }
+  syncDependentSettingsUI();
+  saveVivaldi();
+});
+
+document.getElementById('viv-minimal').addEventListener('change', (e) => {
+  if (e.target.checked) {
+    const posEl = document.getElementById('viv-tab-pos');
+    if (posEl.value !== 'top' && posEl.value !== 'bottom') {
+      posEl.value = 'top';
+    }
+  }
+  syncDependentSettingsUI();
+  saveVivaldi();
+});
+
+document.getElementById('viv-zen-float').addEventListener('change', (e) => {
+  saveVivaldi();
+  if (e.target.checked && !document.getElementById('viv-zen-live').checked) {
+    setZenModeLive(true);
+  } else {
+    syncDependentSettingsUI();
+  }
+});
+
+document.getElementById('viv-zen-translucent').addEventListener('change', (e) => {
+  saveVivaldi();
+  if (e.target.checked && !document.getElementById('viv-zen-live').checked) {
+    setZenModeLive(true);
+  } else {
+    syncDependentSettingsUI();
+  }
+});
+
 document.getElementById('viv-show-bm').addEventListener('change', (e) => {
   if (e.target.checked && document.getElementById('viv-bm-mode').value === 'hidden') {
     document.getElementById('viv-bm-mode').value = 'bar';
   }
+  syncDependentSettingsUI();
   saveVivaldi();
 });
+
 document.getElementById('viv-bm-mode').addEventListener('change', (e) => {
   document.getElementById('viv-show-bm').checked = (e.target.value !== 'hidden');
+  syncDependentSettingsUI();
   saveVivaldi();
 });
 document.getElementById('viv-sbw').addEventListener('input', (e) => { document.getElementById('lbl-viv-sbw').textContent = e.target.value; });
@@ -1290,10 +1459,103 @@ document.getElementById('btn-sync-restore').onclick = () => { send({ cmd: 'updat
 document.getElementById('btn-reset-all-shortcuts').onclick = () => send({ cmd: 'reset_all_shortcuts' });
 document.getElementById('btn-reset-flags').onclick = () => send({ cmd: 'reset_all_flags' });
 
+let __DETECTED_BROWSERS = [];
+let __DETECTED_SIG = '';
+
+document.getElementById('sel-import-browser').onchange = (e) => {
+  const val = e.target.value;
+  const hit = __DETECTED_BROWSERS.find(b => b.id === val);
+  if (hit) {
+    document.getElementById('inp-import-path').value = hit.profile_path || '';
+  }
+};
+
+document.getElementById('btn-run-import').onclick = () => {
+  const sel = document.getElementById('sel-import-browser').value;
+  const hit = __DETECTED_BROWSERS.find(b => b.id === sel);
+  const pathVal = (document.getElementById('inp-import-path').value || '').trim();
+  const statusRow = document.getElementById('import-status-row');
+  const statusTitle = document.getElementById('import-status-title');
+  const statusMsg = document.getElementById('import-status-msg');
+  if (!pathVal) {
+    statusRow.style.display = 'flex';
+    statusTitle.textContent = 'Path Required';
+    statusMsg.textContent = 'Select a detected browser or paste a profile folder / bookmarks.html path.';
+    return;
+  }
+  let engine = hit ? hit.engine : 'auto';
+  let bname = hit ? hit.name : 'Custom Source';
+  if (!hit && /\.html?$/i.test(pathVal)) {
+    engine = 'html';
+    bname = 'HTML Bookmarks';
+  }
+  statusRow.style.display = 'flex';
+  statusTitle.textContent = 'Importing…';
+  statusMsg.textContent = 'Reading data from ' + bname + '…';
+  send({
+    cmd: 'import_browser_data',
+    engine: engine,
+    browser_name: bname,
+    source_path: pathVal,
+    bookmarks: document.getElementById('imp-bookmarks').checked,
+    history: document.getElementById('imp-history').checked,
+    pinned: document.getElementById('imp-pinned').checked,
+    extensions: document.getElementById('imp-extensions').checked,
+  });
+};
+
+window.__ZEN_IMPORT_STATUS = function (res) {
+  const statusRow = document.getElementById('import-status-row');
+  const statusTitle = document.getElementById('import-status-title');
+  const statusMsg = document.getElementById('import-status-msg');
+  statusRow.style.display = 'flex';
+  if (res && res.ok) {
+    statusTitle.textContent = 'Imported from ' + (res.browser || 'Browser');
+    statusMsg.textContent = res.message || (
+      'Bookmarks: ' + (res.bookmarks || 0) +
+      ' · History: ' + (res.history || 0) +
+      ' · Pinned Apps: ' + (res.pinned || 0) +
+      ' · Extensions: ' + (res.extensions || 0)
+    );
+  } else {
+    statusTitle.textContent = 'Import Failed';
+    statusMsg.textContent = (res && res.message) || 'Could not read browser data from the selected path.';
+  }
+};
+
 window.__ZEN_SETTINGS_RENDER = function (snap) {
   SNAP = snap;
   document.getElementById('about-ver').textContent = 'v' + (snap.version || '0.73');
   document.getElementById('about-dir').textContent = snap.config_dir || '';
+  document.getElementById('about-update').textContent = (snap.update_status && snap.update_status.message) || 'Auto-updates enabled';
+
+  // Populate detected browsers for importer (without clobbering user selection)
+  const detected = Array.isArray(snap.detected_browsers) ? snap.detected_browsers : [];
+  const sig = detected.map(b => b.id + '|' + b.profile_path).join(';');
+  if (sig !== __DETECTED_SIG) {
+    __DETECTED_SIG = sig;
+    __DETECTED_BROWSERS = detected;
+    const selEl = document.getElementById('sel-import-browser');
+    const prev = selEl.value;
+    selEl.innerHTML = '';
+    detected.forEach(b => {
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      opt.textContent = b.name + (b.profile_label ? ' (' + b.profile_label + ')' : '');
+      selEl.appendChild(opt);
+    });
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = 'Custom profile folder or bookmarks.html…';
+    selEl.appendChild(customOpt);
+    if (prev && detected.some(b => b.id === prev)) {
+      selEl.value = prev;
+    } else if (detected.length > 0) {
+      selEl.value = detected[0].id;
+      const inp = document.getElementById('inp-import-path');
+      if (!inp.value) inp.value = detected[0].profile_path || '';
+    }
+  }
 
   // Account card in General
   const aname = (snap.sync && snap.sync.account_name) || 'Statra Profile';
@@ -1353,6 +1615,9 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     document.getElementById('viv-minimal').checked = !!v.minimal_mode;
     document.getElementById('viv-zen-float').checked = v.zen_float_bar !== false;
     document.getElementById('viv-zen-translucent').checked = !!v.zen_translucent_bar;
+    document.getElementById('viv-zen-live').checked = !!snap.compact_mode;
+    document.getElementById('app-zen-live').checked = !!snap.compact_mode;
+    syncDependentSettingsUI();
     const bmShown = v.show_bookmarks !== false && v.bookmarks_mode !== 'hidden';
     document.getElementById('viv-show-bm').checked = bmShown;
     document.getElementById('viv-bm-mode').value = v.bookmarks_mode || 'bar';
@@ -1368,7 +1633,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     document.getElementById('viv-close-act').value = v.close_tab_activation || 'mru';
     document.getElementById('viv-dblclose').checked = !!v.double_click_close_tab;
     document.getElementById('viv-showx').checked = v.show_tab_close_button !== false;
-    document.getElementById('viv-hibernate').value = String(v.tab_hibernate_mins ?? 15);
+    document.getElementById('viv-hibernate').value = String((v.tab_hibernate_mins && v.tab_hibernate_mins < 60) ? 60 : (v.tab_hibernate_mins ?? 60));
     document.getElementById('viv-maxlive').value = String(v.max_live_tabs ?? 0);
     document.getElementById('viv-mg').checked = v.mouse_gestures !== false;
     document.getElementById('viv-rg').checked = !!v.rocker_gestures;

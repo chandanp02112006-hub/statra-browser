@@ -3,6 +3,8 @@
 mod mods;
 mod shields;
 mod state;
+mod importer;
+mod updater;
 mod storage;
 mod tts_ai_sync;
 
@@ -226,9 +228,44 @@ enum AppEvent {
     ToggleFullscreen,
     SetPageFullscreen { active: bool },
     Relayout,
+    SetCompactMode { active: bool },
+    UpdateStatusChanged { status: updater::UpdateStatus },
+    ImportBrowserData {
+        engine: String,
+        browser_name: String,
+        source_path: String,
+        #[serde(default = "default_true_ipc")]
+        bookmarks: bool,
+        #[serde(default = "default_true_ipc")]
+        history: bool,
+        #[serde(default = "default_true_ipc")]
+        pinned: bool,
+        #[serde(default = "default_true_ipc")]
+        extensions: bool,
+    },
+}
+
+fn default_true_ipc() -> bool {
+    true
 }
 
 fn main() -> wry::Result<()> {
+    updater::cleanup_old_binary();
+    #[cfg(target_os = "windows")]
+    {
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            std::env::set_var(
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--renderer-process-limit=2 --js-flags=--max-old-space-size=192 --js-flags=--optimize-for-size --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-gpu-shader-disk-cache --disk-cache-size=20971520 --media-cache-size=10485760 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess",
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+            std::env::set_var("MALLOC_ARENA_MAX", "2");
+        }
+    }
     let incognito = std::env::args().any(|a| a == "--incognito");
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -430,6 +467,18 @@ fn main() -> wry::Result<()> {
     let mut glance_view: Option<WebView> = None;
     let mut glance_url: Option<String> = None;
     let mut last_chrome_css = String::new();
+    let mut last_sidebar_json = String::new();
+    let detected_browsers = importer::detect_installed_browsers();
+    {
+        let upd_proxy = proxy.clone();
+        let updates_dir = storage.root.join("updates");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(6));
+            updater::run_silent_auto_update(updates_dir, move |status| {
+                let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
+            });
+        });
+    }
 
     let mut switcher_active = false;
     let mut window_fullscreen = false;
@@ -439,7 +488,7 @@ fn main() -> wry::Result<()> {
     let tts_ctrl = TtsController::new();
 
     let sidebar_proxy = proxy.clone();
-    let sidebar_builder = WebViewBuilder::new()
+    let sidebar_builder = WebViewBuilder::new_with_web_context(web_contexts.get_mut("shared").expect("shared context"))
         .with_transparent(true)
         .with_html(CHROME_HTML)
         .with_bounds(Rect {
@@ -475,7 +524,10 @@ fn main() -> wry::Result<()> {
 
         if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://settings") || url.starts_with("statra://newtab") {
             let html = if url.starts_with("statra://settings") || url.starts_with("statra://settings") { SETTINGS_HTML } else { NEWTAB_HTML };
-            let builder = WebViewBuilder::new()
+            let shared_ctx = web_ctxs
+                .entry("shared".to_string())
+                .or_insert_with(|| WebContext::new(Some(profiles_root.join("shared"))));
+            let builder = WebViewBuilder::new_with_web_context(shared_ctx)
                 .with_background_color(DARK_BG)
                 .with_html(html)
                 .with_initialization_script(PAGE_INJECT_JS)
@@ -693,7 +745,7 @@ fn main() -> wry::Result<()> {
     let mut anim_start: Option<Instant> = None;
 
     sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
-    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css);
+    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css, &mut last_sidebar_json, &detected_browsers);
 
     event_loop.run(move |event, _, control_flow| {
         if anim_start.is_some() {
@@ -1385,8 +1437,32 @@ fn main() -> wry::Result<()> {
                         anim_start = Some(Instant::now());
                         let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
                         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        last_sidebar_json.clear();
                         save_session = true;
-                        needs_full_ui = false;
+                        needs_full_ui = true;
+                        needs_layout = false;
+                    }
+                    AppEvent::SetCompactMode { active } => {
+                        if state.compact_mode != active || state.compact_peek {
+                            state.compact_mode = active;
+                            state.compact_peek = false;
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                            let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
+                            anim_from_w = current_sb_w;
+                            anim_to_w = desired_w;
+                            anim_start = Some(Instant::now());
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            last_sidebar_json.clear();
+                            save_session = true;
+                        }
+                        needs_full_ui = true;
+                        needs_layout = false;
+                    }
+                    AppEvent::UpdateStatusChanged { status } => {
+                        state.update_status = status;
+                        last_sidebar_json.clear();
+                        needs_full_ui = true;
                         needs_layout = false;
                     }
                     AppEvent::ToggleSplit => {
@@ -1442,6 +1518,43 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::ClearHistory => storage.clear_history(),
+                    AppEvent::ImportBrowserData {
+                        engine,
+                        browser_name,
+                        source_path,
+                        bookmarks,
+                        history,
+                        pinned,
+                        extensions,
+                    } => {
+                        let opts = importer::ImportOptions {
+                            bookmarks,
+                            history,
+                            pinned,
+                            extensions,
+                        };
+                        let summary = importer::import_from_source(
+                            &engine,
+                            &browser_name,
+                            &source_path,
+                            &opts,
+                            &mut storage,
+                            &mut state,
+                            &mut mod_mgr,
+                        );
+                        if let Ok(sum_json) = serde_json::to_string(&summary) {
+                            for t in &state.tabs {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                                    if let Some(wv) = tab_views.get(&t.id) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__ZEN_IMPORT_STATUS && window.__ZEN_IMPORT_STATUS({sum_json});"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        last_sidebar_json.clear();
+                    }
                     AppEvent::FindInPage { query } => {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
@@ -2126,22 +2239,45 @@ fn main() -> wry::Result<()> {
                     AppEvent::SetTabLayout { layout } => {
                         let clean = if layout == "horizontal" { "horizontal".to_string() } else { "vertical".to_string() };
                         storage.data.tab_layout = clean.clone();
-                        storage.data.vivaldi.tab_position = if clean == "horizontal" { "top".into() } else { "left".into() };
+                        if clean == "horizontal" {
+                            if storage.data.vivaldi.tab_position != "top" && storage.data.vivaldi.tab_position != "bottom" {
+                                storage.data.vivaldi.tab_position = "top".into();
+                            }
+                        } else {
+                            if storage.data.vivaldi.tab_position != "left" && storage.data.vivaldi.tab_position != "right" {
+                                storage.data.vivaldi.tab_position = "left".into();
+                            }
+                            storage.data.vivaldi.minimal_mode = false;
+                        }
                         storage.save();
                         anim_start = None;
                         let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
+                        last_sidebar_json.clear();
+                        if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                            }
+                        }
                     }
                     AppEvent::UpdateVivaldi { mut vivaldi } => {
+                        let prev = storage.data.vivaldi.clone();
                         vivaldi.sidebar_width = vivaldi.sidebar_width.clamp(220.0, 360.0);
                         vivaldi.corner_radius = vivaldi.corner_radius.min(18);
                         vivaldi.ui_scale = vivaldi.ui_scale.clamp(85, 125);
-                        if vivaldi.minimal_mode && vivaldi.tab_position != "top" && vivaldi.tab_position != "bottom" {
+                        if vivaldi.tab_hibernate_mins > 0 && vivaldi.tab_hibernate_mins < 60 { vivaldi.tab_hibernate_mins = 60; }
+                        let pos_changed_to_vert = vivaldi.tab_position != prev.tab_position
+                            && (vivaldi.tab_position == "left" || vivaldi.tab_position == "right");
+                        if pos_changed_to_vert {
+                            vivaldi.minimal_mode = false;
+                        } else if vivaldi.minimal_mode && vivaldi.tab_position != "top" && vivaldi.tab_position != "bottom" {
                             vivaldi.tab_position = "top".into();
                         }
-                        if vivaldi.bookmarks_mode == "hidden" {
+                        if vivaldi.show_bookmarks && !prev.show_bookmarks && vivaldi.bookmarks_mode == "hidden" {
+                            vivaldi.bookmarks_mode = "bar".into();
+                        } else if vivaldi.bookmarks_mode == "hidden" {
                             vivaldi.show_bookmarks = false;
                         }
                         let is_h = vivaldi.tab_position == "top" || vivaldi.tab_position == "bottom";
@@ -2153,6 +2289,7 @@ fn main() -> wry::Result<()> {
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
+                        last_sidebar_json.clear();
                         if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
                             for wv in tab_views.values() {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
@@ -2424,7 +2561,7 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 if needs_full_ui {
-                    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css);
+                    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css, &mut last_sidebar_json, &detected_browsers);
                 }
             }
             _ => {}
@@ -2555,7 +2692,7 @@ fn sync_layout_width(
     }
 
     let pos = vivaldi.tab_position.as_str();
-    let float_zen = state.compact_mode && (vivaldi.zen_float_bar || vivaldi.zen_translucent_bar);
+    let float_zen = cfg!(target_os = "linux") && state.compact_mode && (vivaldi.zen_float_bar || vivaldi.zen_translucent_bar);
 
     if pos == "top" || pos == "bottom" {
         let bar_h = sb_w.clamp(COMPACT_HANDLE_WIDTH, horiz_bar_height(vivaldi));
@@ -2669,12 +2806,28 @@ fn sync_layout_width(
     position_glance(size, content_x, 0.0, content_w, size.height, glance_view);
 }
 
+#[cfg(target_os = "windows")]
+fn trim_process_memory() {
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetProcessWorkingSetSize(h_process: isize, min_size: usize, max_size: usize) -> i32;
+    }
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_process_memory() {}
+
 fn enforce_memory_budget(state: &mut BrowserState, tab_views: &mut HashMap<u64, WebView>, vivaldi: &VivaldiConfig) {
     let now = state::now_secs();
     let active = state.active_tab;
     let split = state.split_tab;
     let max_live = vivaldi.max_live_tabs;
-    let idle_secs = vivaldi.tab_hibernate_mins.saturating_mul(60);
+    // Never hibernate any untouched tab in less than 1 hour (60 minutes)
+    let eff_mins = if vivaldi.tab_hibernate_mins > 0 { vivaldi.tab_hibernate_mins.max(60) } else { 0 };
+    let idle_secs = eff_mins.saturating_mul(60);
 
     let mut candidates: Vec<(u64, u64)> = state
         .tabs
@@ -2693,16 +2846,24 @@ fn enforce_memory_budget(state: &mut BrowserState, tab_views: &mut HashMap<u64, 
 
     candidates.sort_by_key(|&(_, ts)| ts);
 
+    let mut unloaded_any = false;
     for (tid, ts) in candidates {
-        let over_cap = max_live > 0 && tab_views.len() > max_live;
-        let idle_expired = idle_secs > 0 && now.saturating_sub(ts) >= idle_secs;
+        let idle_for = now.saturating_sub(ts);
+        let over_cap = max_live > 0 && tab_views.len() > max_live && idle_for >= 3600;
+        let idle_expired = idle_secs > 0 && idle_for >= idle_secs;
         if over_cap || idle_expired {
             tab_views.remove(&tid);
             if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tid) {
                 t.unloaded = true;
                 t.playing_audio = false;
+                t.preview.clear();
+                t.preview_img.clear();
             }
+            unloaded_any = true;
         }
+    }
+    if unloaded_any {
+        trim_process_memory();
     }
 }
 
@@ -2714,6 +2875,8 @@ fn sync_chrome_ui(
     shields: &ShieldsEngine,
     storage: &Storage,
     last_chrome_css: &mut String,
+    last_sidebar_json: &mut String,
+    detected_browsers: &[importer::DetectedBrowser],
 ) {
     let active_url = state
         .active_tab_ref()
@@ -2732,15 +2895,15 @@ fn sync_chrome_ui(
     let active_tab_id = state.active_tab.unwrap_or(0);
 
     let snapshot = UiSnapshot {
-        version: "0.75.2".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         incognito: state.incognito,
         workspaces: state.workspaces.clone(),
         active_workspace: state.active_workspace.clone(),
         essentials: state.essentials.clone(),
         folders: state.workspace_folders(),
-        tabs: state.workspace_tabs().into_iter().map(|mut t| { t.preview.clear(); t }).collect(),
-        all_tabs: state.tabs.iter().map(|t| { let mut c = t.clone(); c.preview.clear(); c }).collect(),
-        mru_tabs: state.mru_filtered_tabs(storage.data.cycle_other_spaces, storage.data.cycle_unloaded_tabs),
+        tabs: state.workspace_tabs().into_iter().map(|mut t| { t.preview.clear(); t.preview_img.clear(); t }).collect(),
+        all_tabs: state.tabs.iter().map(|t| { let mut c = t.clone(); c.preview.clear(); c.preview_img.clear(); c }).collect(),
+        mru_tabs: if state.ctrl_tab_open { state.mru_filtered_tabs(storage.data.cycle_other_spaces, storage.data.cycle_unloaded_tabs) } else { Vec::new() },
         active_tab: state.active_tab,
         split_tab: state.split_tab,
         compact_mode: state.compact_mode,
@@ -2756,6 +2919,7 @@ fn sync_chrome_ui(
         active_blocked_count: shields.count_for(active_tab_id),
         active_bookmarked: storage.is_bookmarked(active_url),
         bookmarks: storage.data.bookmarks.clone(),
+        detected_browsers: detected_browsers.to_vec(),
         history: storage.data.history.clone(),
         downloads: storage.downloads.clone(),
         downloading_active: state.downloading_active,
@@ -2779,6 +2943,7 @@ fn sync_chrome_ui(
         voice_status: state.voice_status.clone(),
         sync: storage.data.sync.clone(),
         sync_status: state.sync_status.clone(),
+        update_status: state.update_status.clone(),
         prefs: storage.data.prefs.clone(),
         shortcuts: storage.data.shortcuts.clone(),
         flags: storage.data.flags.clone(),
@@ -2789,7 +2954,10 @@ fn sync_chrome_ui(
     };
 
     if let Ok(json) = serde_json::to_string(&snapshot) {
-        let _ = sidebar.evaluate_script(&format!("window.__ZEN_RENDER({json});"));
+        if json != *last_sidebar_json {
+            *last_sidebar_json = json.clone();
+            let _ = sidebar.evaluate_script(&format!("window.__ZEN_RENDER({json});"));
+        }
         for t in &state.tabs {
             if Some(t.id) != state.active_tab && Some(t.id) != state.split_tab {
                 continue;

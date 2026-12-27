@@ -1,36 +1,39 @@
-# Zen Rust Browser (v0.2 — Zen Design + Brave Shields + All 14 User Mods)
+# statra-browser
 
-Pure-Rust browser built with `tao` + `wry` + Brave's `adblock-rust` engine.
+A fast, lightweight, pure-Rust desktop browser built with `tao`, `wry`, and `adblock-rust` for Linux, Windows (x64 & ARM64), and macOS (Apple Silicon).
 
-## What's Included
+## Features
 
-### Brave Privacy & Power Features
-- **Brave Shields Panel (per-site)**: Master UP/DOWN toggle, Ads & Trackers (`adblock-rust` + cosmetic filtering + live blocked counter), **HTTPS Upgrades**, **Fingerprint Farbling** (Canvas + hardware spoofing), **Cookie Banner Blocker**, and **Strict Script Blocking**.
-- **Custom Filter Lists**: Drop EasyList / EasyPrivacy `.txt` files into `~/.config/zen-rust-browser/filters/`.
-- **Private / Incognito Tabs**: Isolated WebView session with zero history logging.
+### Interface & Navigation
+- **Horizontal & Vertical Layouts**: Switch freely between a classic top/bottom tab bar and a left/right vertical sidebar, with customizable density, corner radius, and UI scaling.
+- **Zen Mode**: Auto-hiding sidebar or top bar with an optional **Translucent Bar on Hover** glass overlay that peeks over webpages without shifting layout.
+- **Floating Spotlight (`Ctrl+T`)**: Instant floating search & URL launcher merged directly into New Tab.
+- **Browser Border & Image Themes**: Built-in color themes, **Multicolour Prism**, and custom image/wallpaper themes that frame the browser and open pages.
+- **Flexible Bookmarks (`Ctrl+Shift+B`)**: Separate Bookmarks Bar by default, plus Folders, Stacked, Hover, and Hidden modes.
+- **Workspaces, Split View & Tab Sleep**: Organize tabs into Spaces, view two tabs side-by-side, and unload background tabs to free RAM.
+- **Smooth Scrolling & Fullscreen**: Adaptive high-refresh-rate (`60Hz–240Hz`) smooth scrolling, HTML5 video fullscreen, and `F11` borderless fullscreen.
 
-### Everyday Browser Features
-- Persistent **Bookmarks** (`Ctrl+D`), searchable **History**, **Downloads Manager** (saves to `~/Downloads`), **Find in Page** (`Ctrl+F`), **Zoom** (`−`/`+`), **Tab Sleep / Unload** (`☾` frees OS WebView RAM), **Mute Tab**, **Split View**, **Compact Mode** (`Ctrl+B`), and **Workspaces**.
+### Privacy & Extensions
+- **Per-Site Shields**: Built-in ad and tracker blocking (`adblock-rust`), HTTPS upgrades, fingerprint protection, cookie banner blocking, strict script blocking, and private/incognito sessions.
+- **Minimal Extensions Manager**: Install real browser extensions and userscripts from Firefox Add-ons (`.xpi`), Chrome Web Store (`.crx` / `.zip` / unpacked), or GreasyFork (`.user.js`) with zero pre-installed bloat.
 
-### All 14 of Your Zen Mods Pre-Installed & Live-Toggleable
-1. Better Unloaded Tabs
-2. Better CtrlTab Panel (`Ctrl+Tab`)
-3. Better Tab Indicators
-4. Audio Indicator Enhanced
-5. Load Bar
-6. Zen Back Forward
-7. SuperPins
-8. Trackpad Animation
-9. Animations Plus
-10. Zen Colored Picker (rainbow HSL pad in 🎨 drawer)
-11. Cleaned URL bar
-12. Custom uiFont (font switcher in 🎨 drawer)
-13. Tab Preview Enhanced
-14. Transparent Zen
+## Downloads
 
-## Build & Run on Fedora Linux
+Pre-built binaries are published automatically on the **[Releases](https://github.com/chandanp02112006-hub/statra-browser/releases)** page:
+- **Linux (x86_64)**: `statra-browser-*-x86_64.AppImage`
+- **Windows (x64)**: `statra-browser-*-windows-x64.exe`
+- **Windows (ARM64)**: `statra-browser-*-windows-arm64.exe`
+- **macOS (Apple Silicon)**: `statra-browser-*-macos-apple-silicon.dmg`
 
+## Build from Source
+
+### Fedora Linux
 ```bash
 sudo dnf install gtk3-devel webkit2gtk4.1-devel pkg-config
+cargo run --release
+```
+
+### Windows / macOS
+```bash
 cargo run --release
 ```

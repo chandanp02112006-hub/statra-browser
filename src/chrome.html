@@ -44,7 +44,7 @@
   }
 
   #sidebar {
-    width: 100%; min-width: 0; height: 100%;
+    width: 100%; min-width: 220px; height: 100%;
     background: transparent;
     display: flex; flex-direction: column; gap: 8px; padding: 10px 11px 8px;
     border-right: 1px solid rgba(255,255,255,0.07);
@@ -341,9 +341,9 @@
   .hz-drag-zone:active { cursor: grabbing; }
   .win-ctrls {
     display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; margin-left: auto;
-    opacity: 0.24; transition: opacity 0.16s ease, transform 0.16s ease;
+    opacity: 0; transform: translateY(-2px); transition: opacity 0.16s ease, transform 0.16s ease;
   }
-  .hz-row1:hover .win-ctrls, .nav-row:hover .win-ctrls, .win-ctrls:hover { opacity: 1; }
+  .hz-row1:hover .win-ctrls, .nav-row:hover .win-ctrls, .win-ctrls:hover { opacity: 1; transform: translateY(0); }
   .wc-btn {
     width: 28px; height: 24px; border: none; border-radius: 6px; background: transparent;
     color: var(--zen-text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;

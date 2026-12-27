@@ -1,6 +1,7 @@
-/// Pure-Rust Microsoft Edge-style RAM & Efficiency Mode optimizer.
-/// Reclaims unused committed working-set memory across the entire browser + WebView2
-/// child process tree without unloading or hibernating active tabs before the 1-hour floor.
+/// Pure-Rust Microsoft Edge-style RAM & Efficiency Mode optimizer + Win32 dark frame brush.
+/// Reclaims unused committed working-set memory across the browser + WebView2 child process
+/// tree on window blur/minimize and tab close/unload without ever unloading active tabs
+/// before the 1-hour hibernation floor.
 
 pub fn configure_engine_memory_flags() {
     #[cfg(target_os = "windows")]
@@ -9,16 +10,12 @@ pub fn configure_engine_memory_flags() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 "--process-per-site \
-                 --renderer-process-limit=2 \
-                 --enable-low-end-device-mode \
-                 --js-flags=--max-old-space-size=160 \
-                 --js-flags=--optimize-for-size \
+                 --renderer-process-limit=3 \
+                 --js-flags=\"--max-old-space-size=192 --optimize-for-size\" \
                  --disable-background-networking \
                  --disable-component-update \
                  --disable-domain-reliability \
                  --disable-sync \
-                 --disable-gpu-shader-disk-cache \
-                 --disable-gpu-program-cache \
                  --disk-cache-size=20971520 \
                  --media-cache-size=10485760 \
                  --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions \
@@ -46,6 +43,7 @@ mod win_impl {
     const PROCESS_POWER_THROTTLING: i32 = 4;
     const PROCESS_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
     const PROCESS_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+    const GCLP_HBRBACKGROUND: i32 = -10;
 
     #[repr(C)]
     struct ProcessEntry32W {
@@ -68,6 +66,7 @@ mod win_impl {
         state_mask: u32,
     }
 
+    #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentProcess() -> isize;
         fn GetCurrentProcessId() -> u32;
@@ -83,6 +82,32 @@ mod win_impl {
             process_info: *const core::ffi::c_void,
             process_info_size: u32,
         ) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateSolidBrush(color: u32) -> isize;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetClassLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        fn InvalidateRect(hwnd: isize, lp_rect: *const core::ffi::c_void, b_erase: i32) -> i32;
+    }
+
+    pub fn paint_dark_window_brush(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        // COLORREF is 0x00BBGGRR -> #0e0e16
+        const DARK_BGR: u32 = 0x0016_0E0E;
+        unsafe {
+            let brush = CreateSolidBrush(DARK_BGR);
+            if brush != 0 {
+                let _ = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush);
+                let _ = InvalidateRect(hwnd, core::ptr::null(), 1);
+            }
+        }
     }
 
     fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
@@ -165,6 +190,19 @@ mod win_impl {
                 }
             }
         }
+    }
+}
+
+/// Paints the Win32 parent HWND background dark `#0e0e16` so no white flash or gap ever appears
+/// between WebView2 child surfaces during resize or Zen Mode transitions.
+pub fn set_dark_window_brush(hwnd: isize) {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::paint_dark_window_brush(hwnd);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = hwnd;
     }
 }
 

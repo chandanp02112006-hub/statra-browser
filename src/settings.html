@@ -189,6 +189,55 @@
         <button class="btn" id="btn-default-browser">Set Statra as Default</button>
       </div>
 
+      <h2>Welcome &amp; Setup</h2>
+      <div class="card">
+        <div class="row" data-search="welcome setup onboarding wizard tour first run import">
+          <div class="row-l">
+            <div class="row-title">First-Run Welcome &amp; Guided Setup</div>
+            <div class="row-sub">Re-open the animated step-by-step setup wizard for browser import, layout, Zen Mode, and themes</div>
+          </div>
+          <button class="btn primary" onclick="send({cmd:'open_welcome'})">Launch Welcome Setup</button>
+        </div>
+      </div>
+
+      <h2>Import from Another Browser</h2>
+      <div class="card">
+        <div class="row" data-search="import chrome brave edge firefox zen vivaldi opera arc safari bookmarks history pinned apps extensions">
+          <div class="row-l">
+            <div class="row-title">Source Browser or Profile</div>
+            <div class="row-sub">Supports Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Arc, Firefox, Zen, LibreWolf, Floorp, Safari (macOS), or bookmarks.html</div>
+          </div>
+          <select id="sel-import-browser" style="max-width:260px">
+            <option value="__custom__">Custom profile folder or bookmarks.html…</option>
+          </select>
+        </div>
+        <div class="row" data-search="import custom profile path bookmarks html">
+          <div class="row-l">
+            <div class="row-title">Profile Folder or Export File Path</div>
+            <div class="row-sub">Auto-filled for detected browsers, or paste any profile directory / bookmarks.html path</div>
+          </div>
+          <input type="text" id="inp-import-path" placeholder="Path to browser profile or bookmarks.html" style="width:260px" />
+        </div>
+        <div class="row" data-search="import options bookmarks history pinned apps extensions">
+          <div class="row-l">
+            <div class="row-title">Data to Import</div>
+            <div class="row-sub" style="display:flex;flex-wrap:wrap;gap:14px;margin-top:6px">
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-bookmarks" checked /> Bookmarks</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-history" checked /> History</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-pinned" checked /> Pinned Apps</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-extensions" checked /> Compatible Extensions</label>
+            </div>
+          </div>
+          <button class="btn primary" id="btn-run-import">Import Now</button>
+        </div>
+        <div class="row" id="import-status-row" style="display:none">
+          <div class="row-l">
+            <div class="row-title" id="import-status-title">Import Status</div>
+            <div class="row-sub" id="import-status-msg"></div>
+          </div>
+        </div>
+      </div>
+
       <h2>Account</h2>
       <div class="card">
         <div class="row">
@@ -247,43 +296,6 @@
         </div>
       </div>
 
-      <h2>Import from Another Browser</h2>
-      <div class="card">
-        <div class="row" data-search="import chrome brave edge firefox zen vivaldi opera arc safari bookmarks history pinned apps extensions">
-          <div class="row-l">
-            <div class="row-title">Source Browser or Profile</div>
-            <div class="row-sub">Supports Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Arc, Firefox, Zen, LibreWolf, Floorp, Safari (macOS), or bookmarks.html</div>
-          </div>
-          <select id="sel-import-browser" style="max-width:260px">
-            <option value="__custom__">Custom profile folder or bookmarks.html…</option>
-          </select>
-        </div>
-        <div class="row" data-search="import custom profile path bookmarks html">
-          <div class="row-l">
-            <div class="row-title">Profile Folder or Export File Path</div>
-            <div class="row-sub">Auto-filled for detected browsers, or paste any profile directory / bookmarks.html path</div>
-          </div>
-          <input type="text" id="inp-import-path" placeholder="Path to browser profile or bookmarks.html" style="width:260px" />
-        </div>
-        <div class="row" data-search="import options bookmarks history pinned apps extensions">
-          <div class="row-l">
-            <div class="row-title">Data to Import</div>
-            <div class="row-sub" style="display:flex;flex-wrap:wrap;gap:14px;margin-top:6px">
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-bookmarks" checked /> Bookmarks</label>
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-history" checked /> History</label>
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-pinned" checked /> Pinned Apps</label>
-              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-extensions" checked /> Compatible Extensions</label>
-            </div>
-          </div>
-          <button class="btn primary" id="btn-run-import">Import Now</button>
-        </div>
-        <div class="row" id="import-status-row" style="display:none">
-          <div class="row-l">
-            <div class="row-title" id="import-status-title">Import Status</div>
-            <div class="row-sub" id="import-status-msg"></div>
-          </div>
-        </div>
-      </div>
     </section>
 
     <!-- APPEARANCE -->

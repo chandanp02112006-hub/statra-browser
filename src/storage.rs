@@ -600,6 +600,8 @@ pub struct PersistedData {
     pub default_migrated_v0751: bool,
     #[serde(default)]
     pub ext_cleaned_v07514: bool,
+    #[serde(default)]
+    pub onboarding_completed: bool,
 }
 
 fn default_search_engine() -> String { "brave".into() }
@@ -644,6 +646,7 @@ impl Default for PersistedData {
             last_active_tab_url: String::new(),
             default_migrated_v0751: true,
             ext_cleaned_v07514: true,
+            onboarding_completed: false,
         }
     }
 }

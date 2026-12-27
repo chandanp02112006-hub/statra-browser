@@ -85,6 +85,7 @@ const DARK_BG: (u8, u8, u8, u8) = (14, 14, 22, 255);
 const CHROME_HTML: &str = include_str!("chrome.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
 const NEWTAB_HTML: &str = include_str!("newtab.html");
+const WELCOME_HTML: &str = include_str!("welcome.html");
 const PAGE_INJECT_JS: &str = include_str!("page_inject.js");
 
 fn ease_in_out_cubic(t: f64) -> f64 {
@@ -109,6 +110,9 @@ enum AppEvent {
     ChromeReady,
     SettingsReady,
     NewtabReady,
+    WelcomeReady,
+    CompleteOnboarding,
+    OpenWelcome,
     OpenSettings { #[serde(default)] section: String },
     OpenSpotlight { #[serde(default)] new_tab: bool },
     OpenIncognitoWindow,
@@ -280,6 +284,12 @@ fn main() -> wry::Result<()> {
             .build(&event_loop)
             .expect("failed to create main window"),
     );
+
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        edge_ram::set_dark_window_brush(window.hwnd() as isize);
+    }
 
     #[cfg(target_os = "linux")]
     let fixed = {
@@ -481,10 +491,7 @@ fn main() -> wry::Result<()> {
                 let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
             });
         });
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(45));
-            edge_ram::trim_browser_tree_ram(false);
-        });
+        // RAM trimming runs strictly on window blur/minimize and tab close/unload (never mid-use)
     }
 
     let mut switcher_active = false;
@@ -534,8 +541,14 @@ fn main() -> wry::Result<()> {
      -> wry::Result<WebView> {
         let ipc_proxy = spawn_proxy.clone();
 
-        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://settings") || url.starts_with("statra://newtab") {
-            let html = if url.starts_with("statra://settings") || url.starts_with("statra://settings") { SETTINGS_HTML } else { NEWTAB_HTML };
+        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://welcome") {
+            let html = if url.starts_with("statra://settings") {
+                SETTINGS_HTML
+            } else if url.starts_with("statra://welcome") {
+                WELCOME_HTML
+            } else {
+                NEWTAB_HTML
+            };
             let shared_ctx = web_ctxs
                 .entry("shared".to_string())
                 .or_insert_with(|| WebContext::new(Some(profiles_root.join("shared"))));
@@ -733,6 +746,18 @@ fn main() -> wry::Result<()> {
         }
     }
 
+    if !incognito && !storage.data.onboarding_completed {
+        let welcome_tab = state.alloc_tab("statra://welcome".into(), "Welcome to Statra".into(), false);
+        let cfg = SiteShieldConfig::default();
+        if let Ok(wv) = spawn_tab_view(
+            welcome_tab.id, "statra://welcome", false, "shared", &profiles_dir,
+            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+        ) {
+            tab_views.insert(welcome_tab.id, wv);
+        }
+        state.active_tab = Some(welcome_tab.id);
+    }
+
     if state.active_tab.is_none() {
         let first = state.alloc_tab("statra://newtab".into(), "New Tab".into(), incognito);
         let cfg = SiteShieldConfig::default();
@@ -778,7 +803,9 @@ fn main() -> wry::Result<()> {
                 sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
-                edge_ram::trim_browser_tree_ram(!focused);
+                if !focused {
+                    edge_ram::trim_browser_tree_ram(true);
+                }
             }
             Event::MainEventsCleared => {
                 if let Some(start) = anim_start {
@@ -845,6 +872,44 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         needs_layout = true;
+                    }
+                    AppEvent::WelcomeReady => {
+                        needs_layout = false;
+                    }
+                    AppEvent::CompleteOnboarding => {
+                        storage.data.onboarding_completed = true;
+                        storage.save();
+                        if let Some(aid) = state.active_tab {
+                            if let Some(t) = state.tabs.iter_mut().find(|t| t.id == aid && t.url.starts_with("statra://welcome")) {
+                                t.url = "statra://newtab".into();
+                                t.title = "New Tab".into();
+                                let cfg = SiteShieldConfig::default();
+                                if let Ok(wv) = spawn_tab_view(
+                                    aid, "statra://newtab", t.private, "shared", &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(aid, wv);
+                                }
+                            }
+                        }
+                        last_sidebar_json.clear();
+                        save_session = true;
+                    }
+                    AppEvent::OpenWelcome => {
+                        if let Some(existing) = state.tabs.iter().find(|t| t.url.starts_with("statra://welcome")).map(|t| t.id) {
+                            state.active_tab = Some(existing);
+                        } else {
+                            let tab = state.alloc_tab("statra://welcome".into(), "Welcome to Statra".into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, "statra://welcome", false, "shared", &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                            state.active_tab = Some(tab.id);
+                        }
+                        last_sidebar_json.clear();
                     }
                     AppEvent::NewtabReady => {
                         needs_layout = false;
@@ -1433,11 +1498,19 @@ fn main() -> wry::Result<()> {
                             state.compact_peek = peek;
                             let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                             let desired_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                            anim_from_w = current_sb_w;
-                            anim_to_w = desired_w;
-                            anim_start = Some(Instant::now());
-                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            if cfg!(target_os = "windows") {
+                                current_sb_w = desired_w;
+                                anim_start = None;
+                                let fully_collapsed = state.compact_mode && !state.compact_peek;
+                                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
+                            } else {
+                                anim_from_w = current_sb_w;
+                                anim_to_w = desired_w;
+                                anim_start = Some(Instant::now());
+                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            }
                         }
                         needs_full_ui = false;
                         needs_layout = false;
@@ -1447,11 +1520,19 @@ fn main() -> wry::Result<()> {
                         state.compact_peek = false;
                         let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                         let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                        anim_from_w = current_sb_w;
-                        anim_to_w = desired_w;
-                        anim_start = Some(Instant::now());
-                        let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        if cfg!(target_os = "windows") {
+                            current_sb_w = desired_w;
+                            anim_start = None;
+                            let fully_collapsed = state.compact_mode;
+                            sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
+                        } else {
+                            anim_from_w = current_sb_w;
+                            anim_to_w = desired_w;
+                            anim_start = Some(Instant::now());
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        }
                         last_sidebar_json.clear();
                         save_session = true;
                         needs_full_ui = true;
@@ -1463,11 +1544,19 @@ fn main() -> wry::Result<()> {
                             state.compact_peek = false;
                             let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                             let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                            anim_from_w = current_sb_w;
-                            anim_to_w = desired_w;
-                            anim_start = Some(Instant::now());
-                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            if cfg!(target_os = "windows") {
+                                current_sb_w = desired_w;
+                                anim_start = None;
+                                let fully_collapsed = state.compact_mode;
+                                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
+                            } else {
+                                anim_from_w = current_sb_w;
+                                anim_to_w = desired_w;
+                                anim_start = Some(Instant::now());
+                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            }
                             last_sidebar_json.clear();
                             save_session = true;
                         }
@@ -1594,7 +1683,7 @@ fn main() -> wry::Result<()> {
                         );
                         if let Ok(sum_json) = serde_json::to_string(&summary) {
                             for t in &state.tabs {
-                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") || t.url.starts_with("statra://welcome") {
                                     if let Some(wv) = tab_views.get(&t.id) {
                                         let _ = wv.evaluate_script(&format!(
                                             "window.__ZEN_IMPORT_STATUS && window.__ZEN_IMPORT_STATUS({sum_json});"
@@ -2998,6 +3087,10 @@ fn sync_chrome_ui(
             } else if t.url.starts_with("statra://newtab") || t.url.starts_with("zen://newtab") {
                 if let Some(wv) = tab_views.get(&t.id) {
                     let _ = wv.evaluate_script(&format!("window.__ZEN_NEWTAB_RENDER({json});"));
+                }
+            } else if t.url.starts_with("statra://welcome") {
+                if let Some(wv) = tab_views.get(&t.id) {
+                    let _ = wv.evaluate_script(&format!("window.__ZEN_WELCOME_RENDER({json});"));
                 }
             }
         }

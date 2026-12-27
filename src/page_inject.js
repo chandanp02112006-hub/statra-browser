@@ -1440,36 +1440,75 @@
   window.addEventListener('load', () => schedulePreview(1200), { once: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) schedulePreview(400); });
 
-  // Frameless top-right hover window controls (for Vertical / Zen Mode)
+  // Frameless top-right hover window controls (for Vertical / Zen Mode & fullscreen pages)
   (function __statraHoverWinCtrls() {
     if (window.top !== window) return;
+    let pill = null;
+    let host = null;
+    let overPill = false;
+    let hideTimer = null;
+
+    function setShown(show) {
+      if (!pill) return;
+      if (show) {
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        pill.style.opacity = '1';
+        pill.style.transform = 'translateY(0)';
+        pill.style.pointerEvents = 'auto';
+      } else {
+        if (hideTimer) clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+          if (overPill || !pill) return;
+          pill.style.opacity = '0';
+          pill.style.transform = 'translateY(-6px)';
+          pill.style.pointerEvents = 'none';
+        }, 320);
+      }
+    }
+
     function mount() {
-      if (document.getElementById('statra-hover-wc') || !document.body) return;
-      const host = document.createElement('div');
+      const root = document.documentElement || document.body;
+      if (!root) return;
+      if (document.getElementById('statra-hover-wc')) return;
+      host = document.createElement('div');
       host.id = 'statra-hover-wc';
-      host.style.cssText = 'position:fixed;top:0;right:0;width:118px;height:36px;z-index:2147483645;display:flex;align-items:flex-start;justify-content:flex-end;padding:6px 8px 0 0;pointer-events:auto;';
-      const pill = document.createElement('div');
-      pill.style.cssText = 'display:flex;align-items:center;gap:2px;padding:3px 4px;border-radius:9px;background:rgba(15,16,22,0.88);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(10px);box-shadow:0 4px 16px rgba(0,0,0,0.45);opacity:0;transform:translateY(-4px);transition:opacity 0.16s ease,transform 0.16s ease;pointer-events:none;';
+      host.style.cssText = 'position:fixed;top:0;right:14px;width:132px;height:44px;z-index:2147483647;display:flex;align-items:flex-start;justify-content:flex-end;padding:6px 4px 0 0;pointer-events:none;';
+      pill = document.createElement('div');
+      pill.style.cssText = 'display:flex;align-items:center;gap:3px;padding:4px 5px;border-radius:10px;background:rgba(15,16,24,0.92);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(12px);box-shadow:0 8px 24px rgba(0,0,0,0.55);opacity:0;transform:translateY(-6px);transition:opacity 0.16s ease,transform 0.16s ease;pointer-events:none;';
       const mkBtn = (txt, title, cmd, danger) => {
         const b = document.createElement('button');
         b.type = 'button';
         b.textContent = txt;
         b.title = title;
-        b.style.cssText = 'width:26px;height:22px;border:none;border-radius:6px;background:transparent;color:#eef0f6;font-size:12px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;';
-        b.onmouseenter = () => { b.style.background = danger ? '#e11d48' : 'rgba(255,255,255,0.14)'; };
+        b.style.cssText = 'width:28px;height:24px;border:none;border-radius:7px;background:transparent;color:#f3f4f8;font-size:12.5px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;';
+        b.onmouseenter = () => { b.style.background = danger ? '#e11d48' : 'rgba(255,255,255,0.16)'; };
         b.onmouseleave = () => { b.style.background = 'transparent'; };
-        b.onclick = (e) => { e.stopPropagation(); ipc({ cmd }); };
+        b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); ipc({ cmd }); };
         return b;
       };
       pill.appendChild(mkBtn('\u2014', 'Minimize', 'window_minimize', false));
       pill.appendChild(mkBtn('\u25a2', 'Maximize / Restore', 'window_toggle_maximize', false));
       pill.appendChild(mkBtn('\u2715', 'Close', 'window_close', true));
+      pill.onmouseenter = () => { overPill = true; setShown(true); };
+      pill.onmouseleave = () => { overPill = false; setShown(false); };
       host.appendChild(pill);
-      host.onmouseenter = () => { pill.style.opacity = '1'; pill.style.transform = 'translateY(0)'; pill.style.pointerEvents = 'auto'; };
-      host.onmouseleave = () => { pill.style.opacity = '0'; pill.style.transform = 'translateY(-4px)'; pill.style.pointerEvents = 'none'; };
-      document.body.appendChild(host);
+      root.appendChild(host);
     }
+
+    window.addEventListener('mousemove', (e) => {
+      if (!document.getElementById('statra-hover-wc')) mount();
+      const inZone = e.clientY <= 44 && e.clientX >= (window.innerWidth - 180);
+      if (inZone || overPill) setShown(true);
+      else if (pill && pill.style.opacity === '1') setShown(false);
+    }, true);
+
+    window.addEventListener('mouseleave', () => {
+      overPill = false;
+      setShown(false);
+    });
+
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
     else mount();
+    setTimeout(mount, 500);
   })();
 })();

@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Welcome to Statra</title>
+<style>
+  :root {
+    --bg: #0c0d14;
+    --surface: rgba(255, 255, 255, 0.05);
+    --surface-hover: rgba(255, 255, 255, 0.09);
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f3f4f8;
+    --muted: #9ca3b8;
+    --accent: #8b5cf6;
+    --warm1: #f472b6;
+    --warm2: #fb923c;
+    --warm3: #38bdf8;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* Warm animated ambient background */
+  .bg-canvas {
+    position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 0;
+  }
+  .orb {
+    position: absolute; border-radius: 50%; filter: blur(90px); opacity: 0.34;
+    animation: floatOrb 14s ease-in-out infinite alternate;
+  }
+  .orb-1 { width: 520px; height: 520px; top: -140px; left: -120px; background: radial-gradient(circle, #fb923c, #f43f5e 65%, transparent); animation-delay: 0s; }
+  .orb-2 { width: 560px; height: 560px; bottom: -180px; right: -120px; background: radial-gradient(circle, #8b5cf6, #38bdf8 65%, transparent); animation-delay: -5s; }
+  .orb-3 { width: 420px; height: 420px; top: 40%; left: 52%; background: radial-gradient(circle, #ec4899, #f59e0b 60%, transparent); opacity: 0.22; animation-delay: -9s; }
+
+  @keyframes floatOrb {
+    0%   { transform: translate(0, 0) scale(1); }
+    50%  { transform: translate(36px, -28px) scale(1.08); }
+    100% { transform: translate(-24px, 32px) scale(0.96); }
+  }
+  @keyframes fadeSlideIn {
+    from { opacity: 0; transform: translateY(16px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes logoPulse {
+    0%, 100% { transform: translateY(0) scale(1); filter: drop-shadow(0 10px 28px rgba(139, 92, 246, 0.45)); }
+    50%      { transform: translateY(-4px) scale(1.03); filter: drop-shadow(0 16px 36px rgba(244, 114, 182, 0.55)); }
+  }
+
+  .shell {
+    position: relative; z-index: 1;
+    width: min(820px, 92vw); max-height: 90vh;
+    background: rgba(16, 17, 25, 0.82);
+    backdrop-filter: blur(28px) saturate(145%);
+    -webkit-backdrop-filter: blur(28px) saturate(145%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 24px;
+    box-shadow: 0 32px 96px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  .top-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 26px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; letter-spacing: 0.02em; color: #f8fafc;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: linear-gradient(135deg, #fb923c, #ec4899, #8b5cf6, #38bdf8);
+    box-shadow: 0 0 12px rgba(236, 72, 153, 0.7);
+  }
+  .step-dots { display: flex; align-items: center; gap: 8px; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 99px;
+    background: rgba(255, 255, 255, 0.16);
+    transition: width 0.25s ease, background 0.25s ease;
+    cursor: pointer; border: none;
+  }
+  .dot.active { width: 26px; background: linear-gradient(90deg, #fb923c, #ec4899, #8b5cf6); }
+  .dot.done { background: rgba(139, 92, 246, 0.65); }
+
+  .stage {
+    flex: 1; overflow-y: auto; padding: 28px 32px 24px;
+    scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) transparent;
+  }
+  .step { display: none; animation: fadeSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1); }
+  .step.active { display: block; }
+
+  /* Hero Step 1 */
+  .hero { text-align: center; padding: 24px 12px 16px; }
+  .prism-badge {
+    width: 86px; height: 86px; margin: 0 auto 22px; border-radius: 24px;
+    background: linear-gradient(135deg, rgba(251,146,60,0.2), rgba(236,72,153,0.22), rgba(139,92,246,0.26), rgba(56,189,248,0.2));
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    display: flex; align-items: center; justify-content: center;
+    animation: logoPulse 4.5s ease-in-out infinite;
+  }
+  .prism-badge svg { width: 52px; height: 52px; }
+  .hero h1 {
+    font-size: 32px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 12px;
+    background: linear-gradient(90deg, #fff 0%, #fde68a 42%, #f9a8d4 72%, #c4b5fd 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .hero p { font-size: 15px; line-height: 1.6; color: var(--muted); max-width: 520px; margin: 0 auto 24px; }
+  .pill-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 12px; }
+  .pill {
+    padding: 7px 14px; border-radius: 99px; font-size: 12.5px; color: #e2e8f0;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+  }
+
+  /* Headings */
+  .step-kicker {
+    font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+    color: #f9a8d4; margin-bottom: 6px;
+  }
+  .step-title { font-size: 24px; font-weight: 750; letter-spacing: -0.015em; margin-bottom: 6px; }
+  .step-sub { font-size: 13.5px; color: var(--muted); line-height: 1.5; margin-bottom: 20px; }
+
+  /* Cards & Controls */
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+  .row:first-child { padding-top: 2px; }
+  .row:last-child { padding-bottom: 2px; border-bottom: none; }
+  .row-l { flex: 1; min-width: 0; }
+  .row-t { font-size: 13.5px; font-weight: 600; color: #f8fafc; }
+  .row-s { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+
+  select, input[type="text"] {
+    background: rgba(14, 15, 22, 0.9); color: #f3f4f6;
+    border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px;
+    padding: 8px 12px; font-size: 13px; outline: none; min-width: 210px;
+  }
+  select:focus, input[type="text"]:focus { border-color: var(--accent); }
+  select option { background: #151722; color: #f3f4f6; }
+
+  /* Layout cards */
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .choice-card {
+    background: var(--surface); border: 1.5px solid var(--border);
+    border-radius: 14px; padding: 14px; cursor: pointer; text-align: left;
+    color: var(--text); transition: border-color 0.18s, background 0.18s, transform 0.18s;
+  }
+  .choice-card:hover { background: var(--surface-hover); transform: translateY(-2px); }
+  .choice-card.selected {
+    border-color: #c084fc; background: rgba(139, 92, 246, 0.16);
+    box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.22);
+  }
+  .mini-wire {
+    height: 54px; border-radius: 9px; background: rgba(10, 11, 18, 0.9);
+    border: 1px solid rgba(255,255,255,0.1); margin-bottom: 10px;
+    display: flex; overflow: hidden;
+  }
+  .mini-wire.top { flex-direction: column; }
+  .mini-wire .bar { background: linear-gradient(90deg, rgba(139,92,246,0.55), rgba(236,72,153,0.45)); }
+  .mini-wire.top .bar { height: 14px; width: 100%; }
+  .mini-wire.left .bar { width: 28%; height: 100%; }
+  .mini-wire.right { flex-direction: row-reverse; }
+  .mini-wire.right .bar { width: 28%; height: 100%; }
+  .mini-wire .pane { flex: 1; background: rgba(255,255,255,0.03); }
+  .choice-title { font-size: 13.5px; font-weight: 650; margin-bottom: 3px; }
+  .choice-sub { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+
+  /* Theme swatches */
+  .swatch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .swatch {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface);
+    cursor: pointer; color: var(--text); font-size: 12.5px; font-weight: 600;
+    transition: border-color 0.16s, transform 0.16s;
+  }
+  .swatch:hover { transform: translateY(-1px); background: var(--surface-hover); }
+  .swatch.selected { border-color: #f9a8d4; background: rgba(236, 72, 153, 0.14); }
+  .swatch-dot { width: 22px; height: 22px; border-radius: 8px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.22); }
+
+  /* Info tour cards */
+  .info-card {
+    background: linear-gradient(145deg, rgba(255,255,255,0.06), rgba(255,255,255,0.03));
+    border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 15px 16px;
+  }
+  .info-ic { font-size: 20px; margin-bottom: 8px; }
+  .info-h { font-size: 14px; font-weight: 700; margin-bottom: 5px; color: #f8fafc; }
+  .info-p { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+  .kbd {
+    display: inline-block; padding: 1px 6px; border-radius: 5px; font-size: 11px;
+    background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.16); color: #f3f4f6;
+  }
+
+  /* Toggle switch */
+  .switch { position: relative; display: inline-block; width: 42px; height: 24px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; cursor: pointer; inset: 0; border-radius: 99px;
+    background: rgba(255,255,255,0.16); transition: 0.2s;
+  }
+  .slider::before {
+    content: ""; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px;
+    border-radius: 50%; background: #fff; transition: 0.2s;
+  }
+  .switch input:checked + .slider { background: linear-gradient(90deg, #ec4899, #8b5cf6); }
+  .switch input:checked + .slider::before { transform: translateX(18px); }
+
+  /* Import checkboxes */
+  .chk-row { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+  .chk-lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #e2e8f0; cursor: pointer; }
+  .status-box {
+    margin-top: 10px; padding: 10px 14px; border-radius: 12px; font-size: 12.5px; line-height: 1.45;
+    background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); color: #a7f3d0;
+    display: none;
+  }
+  .status-box.err { background: rgba(244, 63, 94, 0.14); border-color: rgba(244, 63, 94, 0.38); color: #fecdd3; }
+
+  /* Summary */
+  .summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+  .sum-tile {
+    padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.09);
+  }
+  .sum-k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 4px; }
+  .sum-v { font-size: 14px; font-weight: 650; color: #fff; }
+
+  /* Footer */
+  .footer {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 26px; border-top: 1px solid rgba(255,255,255,0.07);
+    background: rgba(10, 11, 18, 0.45);
+  }
+  .btn {
+    padding: 9px 18px; border-radius: 11px; font-size: 13.5px; font-weight: 600;
+    cursor: pointer; border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(255,255,255,0.07); color: #f3f4f6;
+    transition: background 0.16s, transform 0.14s, box-shadow 0.16s;
+  }
+  .btn:hover { background: rgba(255,255,255,0.13); transform: translateY(-1px); }
+  .btn.primary {
+    border: none; color: #fff;
+    background: linear-gradient(135deg, #fb923c 0%, #ec4899 52%, #8b5cf6 100%);
+    box-shadow: 0 8px 24px rgba(236, 72, 153, 0.32);
+  }
+  .btn.primary:hover { box-shadow: 0 10px 28px rgba(139, 92, 246, 0.45); }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: #fff; background: rgba(255,255,255,0.06); }
+  .foot-r { display: flex; align-items: center; gap: 10px; }
+</style>
+</head>
+<body>
+  <div class="bg-canvas">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="shell">
+    <div class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Statra Setup</span>
+      </div>
+      <div class="step-dots" id="step-dots"></div>
+    </div>
+
+    <div class="stage">
+      <!-- STEP 0: Warm Welcome -->
+      <div class="step active" id="step-0">
+        <div class="hero">
+          <div class="prism-badge">
+            <svg viewBox="0 0 64 64" fill="none">
+              <defs>
+                <linearGradient id="pg" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#fb923c" />
+                  <stop offset="38%" stop-color="#ec4899" />
+                  <stop offset="72%" stop-color="#8b5cf6" />
+                  <stop offset="100%" stop-color="#38bdf8" />
+                </linearGradient>
+              </defs>
+              <path d="M44 16H24c-5.5 0-10 4-10 9s4.5 9 10 9h16c5.5 0 10 4 10 9s-4.5 9-10 9H18" stroke="url(#pg)" stroke-width="7.5" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h1>Welcome to Statra</h1>
+          <p>Let's bring your bookmarks over and tailor the layout, theme, and feel to match how you work. Every choice saves immediately and can be changed anytime in Settings.</p>
+          <div class="pill-row">
+            <span class="pill">⚡ Pure-Rust Engine</span>
+            <span class="pill">🛡 Brave Shields Built In</span>
+            <span class="pill">🎨 Live Customization</span>
+            <span class="pill">🔄 Silent Auto-Updates</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 1: Import from Another Browser -->
+      <div class="step" id="step-1">
+        <div class="step-kicker">Step 1 of 4 · Bring Your Data</div>
+        <div class="step-title">Import from another browser</div>
+        <div class="step-sub">Bring your bookmarks, history, pinned apps, and compatible extensions from Chrome, Brave, Edge, Firefox, Zen, Vivaldi, Opera, Arc, or a bookmarks.html file.</div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Detected Browser or Profile</div>
+              <div class="row-s">Auto-detected on this device, or pick Custom to paste a folder or bookmarks.html path</div>
+            </div>
+            <select id="w-import-browser">
+              <option value="__custom__">Custom folder or bookmarks.html…</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Profile Folder / Export File</div>
+              <div class="row-s">Filled automatically when you pick a detected browser</div>
+            </div>
+            <input type="text" id="w-import-path" placeholder="Path to profile folder or bookmarks.html" />
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">What to import</div>
+              <div class="chk-row">
+                <label class="chk-lbl"><input type="checkbox" id="w-imp-bm" checked /> Bookmarks</label>
+                <label class="chk-lbl"><input type="checkbox" id="w-imp-hist" checked /> History</label>
+                <label class="chk-lbl"><input type="checkbox" id="w-imp-pin" checked /> Pinned Apps</label>
+                <label class="chk-lbl"><input type="checkbox" id="w-imp-ext" checked /> Extensions</label>
+              </div>
+            </div>
+            <button class="btn primary" id="w-btn-import">Import Now</button>
+          </div>
+        </div>
+        <div class="status-box" id="w-import-status"></div>
+      </div>
+
+      <!-- STEP 2: Layout & Zen Mode -->
+      <div class="step" id="step-2">
+        <div class="step-kicker">Step 2 of 4 · Workspace Layout</div>
+        <div class="step-title">Choose your tab bar &amp; focus style</div>
+        <div class="step-sub">Changes apply live right now so you can see how each layout feels.</div>
+
+        <div class="grid-3">
+          <button class="choice-card" id="lay-top" onclick="pickLayout('top')">
+            <div class="mini-wire top"><div class="bar"></div><div class="pane"></div></div>
+            <div class="choice-title">Horizontal Top</div>
+            <div class="choice-sub">Classic top tabs with hover window controls in the upper-right.</div>
+          </button>
+          <button class="choice-card" id="lay-left" onclick="pickLayout('left')">
+            <div class="mini-wire left"><div class="bar"></div><div class="pane"></div></div>
+            <div class="choice-title">Vertical Left</div>
+            <div class="choice-sub">Arc &amp; Zen style sidebar with Spaces and folders on the left.</div>
+          </button>
+          <button class="choice-card" id="lay-right" onclick="pickLayout('right')">
+            <div class="mini-wire right"><div class="bar"></div><div class="pane"></div></div>
+            <div class="choice-title">Vertical Right</div>
+            <div class="choice-sub">Keep tabs tucked on the right edge while reading.</div>
+          </button>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Zen Mode (Auto-Hide Bar)</div>
+              <div class="row-s">Hide the sidebar or top bar until you hover the edge — toggle anytime with Ctrl+Alt+C</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="w-chk-zen" /><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Minimal Single-Row Bar</div>
+              <div class="row-s">Combine tabs and the address bar into one sleek row in Horizontal mode</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="w-chk-minimal" /><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Show Bookmarks Bar</div>
+              <div class="row-s">Keep your saved bookmarks one click away (Ctrl+Shift+B)</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="w-chk-bm" /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 3: Theme & Feel -->
+      <div class="step" id="step-3">
+        <div class="step-kicker">Step 3 of 4 · Appearance</div>
+        <div class="step-title">Pick your theme, font &amp; search</div>
+        <div class="step-sub">All preferences are saved automatically across restarts.</div>
+
+        <div class="swatch-grid" id="w-theme-grid"></div>
+
+        <div class="card">
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Multicolour Prism Accent Glow</div>
+              <div class="row-s">Add a soft multicolor prism glow across the browser chrome</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="w-chk-prism" /><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Interface Font</div>
+              <div class="row-s">Used across tabs, sidebar, and menus</div>
+            </div>
+            <select id="w-sel-font">
+              <option value="system">System Default</option>
+              <option value="inter">Inter / Clean Sans</option>
+              <option value="serif">Editorial Serif</option>
+              <option value="mono">JetBrains / Monospace</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Default Search Engine</div>
+              <div class="row-s">Used in Spotlight and the address bar</div>
+            </div>
+            <select id="w-sel-search">
+              <option value="brave">Brave Search (Private)</option>
+              <option value="duckduckgo">DuckDuckGo</option>
+              <option value="google">Google</option>
+              <option value="startpage">Startpage</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: Good to Know (Info-Only Tour) -->
+      <div class="step" id="step-4">
+        <div class="step-kicker">Step 4 of 4 · Good to Know</div>
+        <div class="step-title">A few built-in superpowers</div>
+        <div class="step-sub">Nothing to configure here — these work automatically out of the box.</div>
+
+        <div class="grid-2">
+          <div class="info-card">
+            <div class="info-ic">🛡</div>
+            <div class="info-h">Brave Shields Always On</div>
+            <div class="info-p">Trackers, ad networks, and intrusive scripts are blocked at the network level before pages load. Click the Shield badge to customize per site.</div>
+          </div>
+          <div class="info-card">
+            <div class="info-ic">⚡</div>
+            <div class="info-h">Spotlight &amp; Hover Controls</div>
+            <div class="info-p">Press <span class="kbd">Ctrl+T</span> for floating Spotlight search, <span class="kbd">Ctrl+Alt+C</span> for Zen Mode, and move your cursor to the top-right corner anytime for hover window controls.</div>
+          </div>
+          <div class="info-card">
+            <div class="info-ic">🧠</div>
+            <div class="info-h">Smart 1-Hour Tab Memory</div>
+            <div class="info-p">Your tabs never sleep before 1 full hour of inactivity. When Statra moves to the background, Windows Efficiency Mode trims unused RAM automatically.</div>
+          </div>
+          <div class="info-card">
+            <div class="info-ic">🔄</div>
+            <div class="info-h">Silent GitHub Auto-Updates</div>
+            <div class="info-p">Statra quietly checks for new releases in the background and applies them cleanly on your next restart — or check manually in Settings → About Statra.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 5: All Set -->
+      <div class="step" id="step-5">
+        <div class="hero" style="padding-top:10px">
+          <div class="prism-badge" style="width:72px;height:72px;margin-bottom:16px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="width:36px;height:36px">
+              <path d="M20 6L9 17l-5-5" />
+            </svg>
+          </div>
+          <h1>You're all set</h1>
+          <p style="margin-bottom:16px">Your configuration is saved. You can revisit this setup or tweak any detail anytime under <strong>Settings → General</strong>.</p>
+        </div>
+        <div class="summary-grid">
+          <div class="sum-tile"><div class="sum-k">Layout</div><div class="sum-v" id="sum-layout">Horizontal Top</div></div>
+          <div class="sum-tile"><div class="sum-k">Theme</div><div class="sum-v" id="sum-theme">Midnight Statra</div></div>
+          <div class="sum-tile"><div class="sum-k">Search Engine</div><div class="sum-v" id="sum-search">Brave Search</div></div>
+          <div class="sum-tile"><div class="sum-k">Browser Import</div><div class="sum-v" id="sum-import">Skipped (available anytime)</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <button class="btn ghost" id="btn-back" onclick="prevStep()" style="visibility:hidden">← Back</button>
+      <div class="foot-r">
+        <button class="btn ghost" id="btn-skip" onclick="finishSetup()">Skip Setup</button>
+        <button class="btn primary" id="btn-next" onclick="nextStep()">Get Started →</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  function send(obj) {
+    try { if (window.ipc) window.ipc.postMessage(JSON.stringify(obj)); } catch (_) {}
+  }
+
+  const TOTAL_STEPS = 6;
+  let curStep = 0;
+  let snap = null;
+  let detected = [];
+  let importDoneMsg = '';
+
+  const THEMES = [
+    { id: 'midnight', name: 'Midnight Statra', accent: '#8b5cf6', bg: '#11121a' },
+    { id: 'obsidian', name: 'Obsidian Slate', accent: '#38bdf8', bg: '#0f1419' },
+    { id: 'forest', name: 'Deep Emerald', accent: '#10b981', bg: '#0e1714' },
+    { id: 'crimson', name: 'Nocturne Rose', accent: '#f43f5e', bg: '#191014' },
+    { id: 'amber', name: 'Warm Amber', accent: '#f59e0b', bg: '#18140e' },
+    { id: 'nord', name: 'Nord Frost', accent: '#88c0d0', bg: '#1a202c' },
+  ];
+
+  function renderDots() {
+    const box = document.getElementById('step-dots');
+    box.textContent = '';
+    for (let i = 0; i < TOTAL_STEPS; i++) {
+      const b = document.createElement('button');
+      b.className = 'dot' + (i === curStep ? ' active' : (i < curStep ? ' done' : ''));
+      b.title = 'Step ' + (i + 1);
+      b.onclick = () => goStep(i);
+      box.appendChild(b);
+    }
+  }
+
+  function renderThemes() {
+    const grid = document.getElementById('w-theme-grid');
+    grid.textContent = '';
+    const activeTheme = (snap && snap.theme_preset) || 'midnight';
+    THEMES.forEach((t) => {
+      const btn = document.createElement('button');
+      btn.className = 'swatch' + (activeTheme === t.id ? ' selected' : '');
+      const dot = document.createElement('span');
+      dot.className = 'swatch-dot';
+      dot.style.background = 'linear-gradient(135deg,' + t.bg + ' 35%,' + t.accent + ' 100%)';
+      const lbl = document.createElement('span');
+      lbl.textContent = t.name;
+      btn.appendChild(dot);
+      btn.appendChild(lbl);
+      btn.onclick = () => {
+        if (snap) snap.theme_preset = t.id;
+        send({ cmd: 'set_theme', theme: t.id, accent: t.accent });
+        renderThemes();
+        updateSummary();
+      };
+      grid.appendChild(btn);
+    });
+  }
+
+  function updateSummary() {
+    const pos = (snap && snap.vivaldi && snap.vivaldi.tab_position) || 'top';
+    const zen = !!(snap && snap.compact_mode);
+    const layMap = { top: 'Horizontal Top', bottom: 'Horizontal Bottom', left: 'Vertical Left', right: 'Vertical Right' };
+    document.getElementById('sum-layout').textContent = (layMap[pos] || 'Horizontal Top') + (zen ? ' · Zen Mode' : '');
+    const tObj = THEMES.find((x) => x.id === ((snap && snap.theme_preset) || 'midnight'));
+    const prism = snap && snap.image_theme === 'prism';
+    document.getElementById('sum-theme').textContent = (tObj ? tObj.name : 'Midnight Statra') + (prism ? ' + Prism Glow' : '');
+    const eng = (snap && snap.search_engine) || 'brave';
+    const engMap = { brave: 'Brave Search', duckduckgo: 'DuckDuckGo', google: 'Google', startpage: 'Startpage' };
+    document.getElementById('sum-search').textContent = engMap[eng] || eng;
+    document.getElementById('sum-import').textContent = importDoneMsg || 'Skipped (available anytime in Settings)';
+  }
+
+  function goStep(idx) {
+    curStep = Math.max(0, Math.min(TOTAL_STEPS - 1, idx));
+    for (let i = 0; i < TOTAL_STEPS; i++) {
+      const el = document.getElementById('step-' + i);
+      if (el) el.classList.toggle('active', i === curStep);
+    }
+    document.getElementById('btn-back').style.visibility = curStep > 0 ? 'visible' : 'hidden';
+    document.getElementById('btn-skip').style.display = curStep === TOTAL_STEPS - 1 ? 'none' : 'inline-block';
+    const nextBtn = document.getElementById('btn-next');
+    if (curStep === 0) nextBtn.textContent = 'Get Started →';
+    else if (curStep === TOTAL_STEPS - 1) nextBtn.textContent = 'Start Browsing →';
+    else nextBtn.textContent = 'Continue →';
+    renderDots();
+    if (curStep === TOTAL_STEPS - 1) updateSummary();
+  }
+
+  function nextStep() {
+    if (curStep >= TOTAL_STEPS - 1) finishSetup();
+    else goStep(curStep + 1);
+  }
+  function prevStep() { goStep(curStep - 1); }
+  function finishSetup() { send({ cmd: 'complete_onboarding' }); }
+
+  function pickLayout(pos) {
+    ['top', 'left', 'right'].forEach((p) => {
+      const el = document.getElementById('lay-' + p);
+      if (el) el.classList.toggle('selected', p === pos);
+    });
+    if (!snap || !snap.vivaldi) return;
+    const nextViv = Object.assign({}, snap.vivaldi, { tab_position: pos, default_tab_position: pos });
+    snap.vivaldi = nextViv;
+    send({ cmd: 'update_vivaldi', vivaldi: nextViv });
+    updateSummary();
+  }
+
+  document.getElementById('w-chk-zen').onchange = (e) => {
+    const on = !!e.target.checked;
+    if (snap) {
+      snap.compact_mode = on;
+      if (snap.vivaldi) {
+        snap.vivaldi = Object.assign({}, snap.vivaldi, { default_compact_mode: on });
+        send({ cmd: 'update_vivaldi', vivaldi: snap.vivaldi });
+      }
+    }
+    send({ cmd: 'set_compact_mode', active: on });
+    updateSummary();
+  };
+
+  document.getElementById('w-chk-minimal').onchange = (e) => {
+    if (!snap || !snap.vivaldi) return;
+    snap.vivaldi = Object.assign({}, snap.vivaldi, { minimal_mode: !!e.target.checked });
+    send({ cmd: 'update_vivaldi', vivaldi: snap.vivaldi });
+  };
+
+  document.getElementById('w-chk-bm').onchange = (e) => {
+    if (!snap || !snap.vivaldi) return;
+    snap.vivaldi = Object.assign({}, snap.vivaldi, { show_bookmarks_bar: !!e.target.checked });
+    send({ cmd: 'update_vivaldi', vivaldi: snap.vivaldi });
+  };
+
+  document.getElementById('w-chk-prism').onchange = (e) => {
+    const t = e.target.checked ? 'prism' : 'none';
+    if (snap) snap.image_theme = t;
+    send({ cmd: 'set_image_theme', theme: t, custom_data: '' });
+    updateSummary();
+  };
+
+  document.getElementById('w-sel-font').onchange = (e) => {
+    if (snap) snap.ui_font = e.target.value;
+    send({ cmd: 'set_ui_font', font: e.target.value });
+  };
+
+  document.getElementById('w-sel-search').onchange = (e) => {
+    if (snap) snap.search_engine = e.target.value;
+    send({ cmd: 'set_search_engine', engine: e.target.value });
+    updateSummary();
+  };
+
+  document.getElementById('w-import-browser').onchange = (e) => {
+    const val = e.target.value;
+    const hit = detected.find((b) => b.id === val);
+    if (hit) document.getElementById('w-import-path').value = hit.profile_path || '';
+  };
+
+  document.getElementById('w-btn-import').onclick = () => {
+    const sel = document.getElementById('w-import-browser').value;
+    const hit = detected.find((b) => b.id === sel);
+    const pathVal = (document.getElementById('w-import-path').value || '').trim();
+    const box = document.getElementById('w-import-status');
+    if (!pathVal) {
+      box.style.display = 'block';
+      box.className = 'status-box err';
+      box.textContent = 'Select a detected browser above or paste a profile folder / bookmarks.html path.';
+      return;
+    }
+    box.style.display = 'block';
+    box.className = 'status-box';
+    box.textContent = 'Importing your data…';
+    send({
+      cmd: 'import_browser_data',
+      engine: hit ? hit.engine : 'auto',
+      browser_name: hit ? hit.name : 'Custom Browser',
+      source_path: pathVal,
+      bookmarks: document.getElementById('w-imp-bm').checked,
+      history: document.getElementById('w-imp-hist').checked,
+      pinned: document.getElementById('w-imp-pin').checked,
+      extensions: document.getElementById('w-imp-ext').checked,
+    });
+  };
+
+  window.__ZEN_IMPORT_STATUS = function (res) {
+    const box = document.getElementById('w-import-status');
+    if (!box) return;
+    box.style.display = 'block';
+    if (res && res.ok) {
+      box.className = 'status-box';
+      const msg = 'Imported from ' + (res.browser || 'Browser') + ': ' +
+        (res.bookmarks || 0) + ' bookmarks, ' +
+        (res.history || 0) + ' history items, ' +
+        (res.pinned || 0) + ' pinned apps, ' +
+        (res.extensions || 0) + ' extensions.';
+      box.textContent = msg;
+      importDoneMsg = (res.bookmarks || 0) + ' bookmarks, ' + (res.history || 0) + ' history (' + (res.browser || 'Browser') + ')';
+      updateSummary();
+    } else {
+      box.className = 'status-box err';
+      box.textContent = (res && res.message) || 'Could not read that profile path.';
+    }
+  };
+
+  let browsersPopulated = false;
+  window.__ZEN_WELCOME_RENDER = function (data) {
+    if (!data) return;
+    snap = data;
+    detected = data.detected_browsers || [];
+
+    if (!browsersPopulated) {
+      browsersPopulated = true;
+      const sel = document.getElementById('w-import-browser');
+      sel.textContent = '';
+      detected.forEach((b) => {
+        const opt = document.createElement('option');
+        opt.value = b.id;
+        opt.textContent = b.name + (b.profile_name ? ' (' + b.profile_name + ')' : '');
+        sel.appendChild(opt);
+      });
+      const cust = document.createElement('option');
+      cust.value = '__custom__';
+      cust.textContent = 'Custom folder or bookmarks.html…';
+      sel.appendChild(cust);
+      if (detected.length > 0) {
+        sel.value = detected[0].id;
+        document.getElementById('w-import-path').value = detected[0].profile_path || '';
+      }
+    }
+
+    const pos = (data.vivaldi && data.vivaldi.tab_position) || 'top';
+    ['top', 'left', 'right'].forEach((p) => {
+      const el = document.getElementById('lay-' + p);
+      if (el) el.classList.toggle('selected', p === pos);
+    });
+    document.getElementById('w-chk-zen').checked = !!data.compact_mode;
+    document.getElementById('w-chk-minimal').checked = !!(data.vivaldi && data.vivaldi.minimal_mode);
+    document.getElementById('w-chk-bm').checked = !!(data.vivaldi && data.vivaldi.show_bookmarks_bar);
+    document.getElementById('w-chk-prism').checked = data.image_theme === 'prism';
+    document.getElementById('w-sel-font').value = data.ui_font || 'system';
+    document.getElementById('w-sel-search').value = data.search_engine || 'brave';
+    renderThemes();
+    updateSummary();
+  };
+
+  renderDots();
+  renderThemes();
+  send({ cmd: 'welcome_ready' });
+</script>
+</body>
+</html>

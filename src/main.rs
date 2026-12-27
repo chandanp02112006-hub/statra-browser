@@ -252,7 +252,44 @@ enum AppEvent {
         pinned: bool,
         #[serde(default = "default_true_ipc")]
         extensions: bool,
+        #[serde(default = "default_true_ipc")]
+        passwords: bool,
     },
+    DeletePassword { id: String },
+    ImportMultipleBrowsers {
+        sources: Vec<ImportSourceSpec>,
+        #[serde(default = "default_true_ipc")]
+        bookmarks: bool,
+        #[serde(default = "default_true_ipc")]
+        history: bool,
+        #[serde(default = "default_true_ipc")]
+        pinned: bool,
+        #[serde(default = "default_true_ipc")]
+        extensions: bool,
+        #[serde(default = "default_true_ipc")]
+        passwords: bool,
+    },
+    ImportPasswordsCsvText {
+        content: String,
+        #[serde(default)]
+        label: String,
+    },
+    InstallWebStoreExtension {
+        ext_id: String,
+        #[serde(default)]
+        title: String,
+    },
+    ShowToast {
+        title: String,
+        msg: String,
+    },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ImportSourceSpec {
+    engine: String,
+    browser_name: String,
+    source_path: String,
 }
 
 fn default_true_ipc() -> bool {
@@ -524,6 +561,13 @@ fn main() -> wry::Result<()> {
     let sidebar = sidebar_builder.build_gtk(&fixed)?;
     #[cfg(not(target_os = "linux"))]
     let sidebar = sidebar_builder.build_as_child(&*window)?;
+    #[cfg(target_os = "windows")]
+    let sidebar_hwnd: isize = {
+        use tao::platform::windows::WindowExtWindows;
+        edge_ram::get_first_child_hwnd(window.hwnd() as isize)
+    };
+    #[cfg(not(target_os = "windows"))]
+    let sidebar_hwnd: isize = 0;
 
     let spawn_proxy = proxy.clone();
     #[cfg(not(target_os = "linux"))]
@@ -634,20 +678,65 @@ fn main() -> wry::Result<()> {
                 }
             })
             .with_download_started_handler(move |url, dest| {
-                let dl_dir = dirs::download_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-                let filename = url
-                    .split('/')
-                    .last()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("download.bin")
-                    .split('?')
-                    .next()
-                    .unwrap_or("download.bin")
-                    .to_string();
-                let target = dl_dir.join(&filename);
+                let dl_dir = dirs::download_dir()
+                    .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                let _ = std::fs::create_dir_all(&dl_dir);
+                let raw_name = dest
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| {
+                        url.split('?')
+                            .next()
+                            .unwrap_or("")
+                            .split('/')
+                            .last()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or("download.bin")
+                            .to_string()
+                    });
+                let mut clean: String = raw_name
+                    .chars()
+                    .map(|c| {
+                        if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() {
+                            '_'
+                        } else {
+                            c
+                        }
+                    })
+                    .take(120)
+                    .collect();
+                let trimmed = clean.trim_matches(|c| c == '.' || c == ' ').to_string();
+                clean = if trimmed.is_empty() { "download.bin".into() } else { trimmed };
+                let mut target = dl_dir.join(&clean);
+                if target.exists() {
+                    let stem = std::path::Path::new(&clean)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("download");
+                    let ext = std::path::Path::new(&clean)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("");
+                    for n in 1..=999 {
+                        let cand = if ext.is_empty() {
+                            format!("{stem} ({n})")
+                        } else {
+                            format!("{stem} ({n}).{ext}")
+                        };
+                        let p = dl_dir.join(&cand);
+                        if !p.exists() {
+                            target = p;
+                            clean = cand;
+                            break;
+                        }
+                    }
+                }
                 *dest = target.clone();
                 let _ = dl_start_proxy.send_event(AppEvent::DownloadStarted {
-                    filename,
+                    filename: clean,
                     url,
                     path: target.to_string_lossy().to_string(),
                 });
@@ -660,7 +749,22 @@ fn main() -> wry::Result<()> {
                 let nw_proxy = spawn_proxy.clone();
                 move |req_url, _features| {
                     if req_url.starts_with("http://") || req_url.starts_with("https://") {
-                        let _ = nw_proxy.send_event(AppEvent::OpenGlance { url: req_url });
+                        let low = req_url.to_ascii_lowercase();
+                        let is_dl = low.contains("clients2.google.com/service/update2/crx")
+                            || low.contains("/download")
+                            || low.ends_with(".crx")
+                            || low.ends_with(".xpi")
+                            || low.ends_with(".zip")
+                            || low.ends_with(".exe")
+                            || low.ends_with(".msi")
+                            || low.ends_with(".pdf")
+                            || low.ends_with(".dmg")
+                            || low.ends_with(".appimage");
+                        if is_dl {
+                            let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                        } else {
+                            let _ = nw_proxy.send_event(AppEvent::OpenGlance { url: req_url });
+                        }
                     }
                     wry::NewWindowResponse::Deny
                 }
@@ -747,6 +851,8 @@ fn main() -> wry::Result<()> {
     }
 
     if !incognito && !storage.data.onboarding_completed {
+        storage.data.onboarding_completed = true;
+        storage.save();
         let welcome_tab = state.alloc_tab("statra://welcome".into(), "Welcome to Statra".into(), false);
         let cfg = SiteShieldConfig::default();
         if let Ok(wv) = spawn_tab_view(
@@ -781,7 +887,7 @@ fn main() -> wry::Result<()> {
     let mut anim_to_w: f64 = init_w;
     let mut anim_start: Option<Instant> = None;
 
-    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
     sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css, &mut last_sidebar_json, &detected_browsers);
 
     event_loop.run(move |event, _, control_flow| {
@@ -800,7 +906,7 @@ fn main() -> wry::Result<()> {
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. }
             | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
-                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
                 if !focused {
@@ -824,7 +930,12 @@ fn main() -> wry::Result<()> {
                         / (expanded_sz - COMPACT_HANDLE_WIDTH))
                         .clamp(0.0, 1.0);
 
-                    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    let float_zen_anim = state.compact_mode && (storage.data.vivaldi.zen_float_bar || storage.data.vivaldi.zen_translucent_bar);
+                    if float_zen_anim && !(window_fullscreen || page_fullscreen) {
+                        sync_floating_sidebar_only(&window, &sidebar, sidebar_hwnd, current_sb_w, &storage.data.vivaldi);
+                    } else {
+                        sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    }
                     let _ = sidebar.evaluate_script(&format!(
                         "window.__ZEN_ANIM_FRAME({open_ratio:.4});"
                     ));
@@ -1498,19 +1609,11 @@ fn main() -> wry::Result<()> {
                             state.compact_peek = peek;
                             let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                             let desired_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                            if cfg!(target_os = "windows") {
-                                current_sb_w = desired_w;
-                                anim_start = None;
-                                let fully_collapsed = state.compact_mode && !state.compact_peek;
-                                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
-                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
-                            } else {
-                                anim_from_w = current_sb_w;
-                                anim_to_w = desired_w;
-                                anim_start = Some(Instant::now());
-                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
-                            }
+                            anim_from_w = current_sb_w;
+                            anim_to_w = desired_w;
+                            anim_start = Some(Instant::now());
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
                         }
                         needs_full_ui = false;
                         needs_layout = false;
@@ -1520,19 +1623,14 @@ fn main() -> wry::Result<()> {
                         state.compact_peek = false;
                         let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                         let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                        if cfg!(target_os = "windows") {
-                            current_sb_w = desired_w;
-                            anim_start = None;
-                            let fully_collapsed = state.compact_mode;
-                            sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
-                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
-                        } else {
-                            anim_from_w = current_sb_w;
-                            anim_to_w = desired_w;
-                            anim_start = Some(Instant::now());
-                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        if state.compact_mode {
+                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                         }
+                        anim_from_w = current_sb_w;
+                        anim_to_w = desired_w;
+                        anim_start = Some(Instant::now());
+                        let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
                         last_sidebar_json.clear();
                         save_session = true;
                         needs_full_ui = true;
@@ -1544,19 +1642,14 @@ fn main() -> wry::Result<()> {
                             state.compact_peek = false;
                             let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
                             let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
-                            if cfg!(target_os = "windows") {
-                                current_sb_w = desired_w;
-                                anim_start = None;
-                                let fully_collapsed = state.compact_mode;
-                                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
-                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
-                            } else {
-                                anim_from_w = current_sb_w;
-                                anim_to_w = desired_w;
-                                anim_start = Some(Instant::now());
-                                let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                                *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            if state.compact_mode {
+                                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                             }
+                            anim_from_w = current_sb_w;
+                            anim_to_w = desired_w;
+                            anim_start = Some(Instant::now());
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
                             last_sidebar_json.clear();
                             save_session = true;
                         }
@@ -1657,6 +1750,11 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::ClearHistory => storage.clear_history(),
+                    AppEvent::DeletePassword { id } => {
+                        storage.data.passwords.retain(|p| p.id != id);
+                        storage.save();
+                        last_sidebar_json.clear();
+                    }
                     AppEvent::ImportBrowserData {
                         engine,
                         browser_name,
@@ -1665,12 +1763,14 @@ fn main() -> wry::Result<()> {
                         history,
                         pinned,
                         extensions,
+                        passwords,
                     } => {
                         let opts = importer::ImportOptions {
                             bookmarks,
                             history,
                             pinned,
                             extensions,
+                            passwords,
                         };
                         let summary = importer::import_from_source(
                             &engine,
@@ -1693,6 +1793,139 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         last_sidebar_json.clear();
+                    }
+                    AppEvent::ImportMultipleBrowsers {
+                        sources,
+                        bookmarks,
+                        history,
+                        pinned,
+                        extensions,
+                        passwords,
+                    } => {
+                        let opts = importer::ImportOptions {
+                            bookmarks,
+                            history,
+                            pinned,
+                            extensions,
+                            passwords,
+                        };
+                        let mut total = importer::ImportSummary {
+                            ok: true,
+                            browser: String::new(),
+                            ..Default::default()
+                        };
+                        let mut names: Vec<String> = Vec::new();
+                        for src in sources {
+                            let s = importer::import_from_source(
+                                &src.engine,
+                                &src.browser_name,
+                                &src.source_path,
+                                &opts,
+                                &mut storage,
+                                &mut state,
+                                &mut mod_mgr,
+                            );
+                            if s.ok {
+                                names.push(src.browser_name);
+                                total.bookmarks += s.bookmarks;
+                                total.history += s.history;
+                                total.pinned += s.pinned;
+                                total.extensions += s.extensions;
+                                total.passwords += s.passwords;
+                            }
+                        }
+                        total.browser = if names.is_empty() {
+                            "Selected Browsers".into()
+                        } else {
+                            names.join(" + ")
+                        };
+                        total.ok = !names.is_empty();
+                        total.message = format!(
+                            "Imported from {}: {} bookmarks, {} history, {} pinned, {} extensions, {} passwords",
+                            total.browser, total.bookmarks, total.history, total.pinned, total.extensions, total.passwords
+                        );
+                        if let Ok(sum_json) = serde_json::to_string(&total) {
+                            for t in &state.tabs {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") || t.url.starts_with("statra://welcome") {
+                                    if let Some(wv) = tab_views.get(&t.id) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__ZEN_IMPORT_STATUS && window.__ZEN_IMPORT_STATUS({sum_json});"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        last_sidebar_json.clear();
+                    }
+                    AppEvent::ImportPasswordsCsvText { content, label } => {
+                        let src_name = if label.trim().is_empty() { "Passwords CSV".into() } else { label };
+                        let summary = importer::import_passwords_csv_text(&content, &src_name, &mut storage);
+                        if let Ok(sum_json) = serde_json::to_string(&summary) {
+                            for t in &state.tabs {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") || t.url.starts_with("statra://welcome") {
+                                    if let Some(wv) = tab_views.get(&t.id) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__ZEN_IMPORT_STATUS && window.__ZEN_IMPORT_STATUS({sum_json});"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        last_sidebar_json.clear();
+                    }
+                    AppEvent::InstallWebStoreExtension { ext_id, title } => {
+                        let clean_id: String = ext_id.chars().filter(|c| c.is_ascii_alphanumeric()).take(48).collect();
+                        let label = if title.trim().is_empty() { clean_id.clone() } else { title };
+                        if clean_id.len() >= 16 {
+                            let dl_proxy = proxy.clone();
+                            let _ = proxy.send_event(AppEvent::ShowToast {
+                                title: "Downloading Extension…".into(),
+                                msg: format!("Fetching {label} from Chrome Web Store…"),
+                            });
+                            std::thread::spawn(move || {
+                                let dl_dir = dirs::download_dir()
+                                    .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                                let _ = std::fs::create_dir_all(&dl_dir);
+                                let out_path = dl_dir.join(format!("{clean_id}.crx"));
+                                let crx_url = format!(
+                                    "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=132.0.0.0&acceptformat=crx2,crx3&x=id%3D{clean_id}%26uc"
+                                );
+                                let status = std::process::Command::new("curl")
+                                    .args(["-L", "-s", "-S", "--fail", "-o"])
+                                    .arg(&out_path)
+                                    .arg(&crx_url)
+                                    .status();
+                                match status {
+                                    Ok(s) if s.success() && out_path.metadata().map(|m| m.len() > 100).unwrap_or(false) => {
+                                        let _ = dl_proxy.send_event(AppEvent::InstallExtension {
+                                            path: out_path.to_string_lossy().to_string(),
+                                        });
+                                    }
+                                    _ => {
+                                        let _ = dl_proxy.send_event(AppEvent::ShowToast {
+                                            title: "Extension Download Failed".into(),
+                                            msg: format!("Could not fetch CRX for {label}. Check network or try importing a local .crx/.zip."),
+                                        });
+                                    }
+                                }
+                            });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ShowToast { title, msg } => {
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                if let (Ok(tj), Ok(mj)) = (serde_json::to_string(&title), serde_json::to_string(&msg)) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"
+                                    ));
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
                     }
                     AppEvent::FindInPage { query } => {
                         if let Some(id) = state.active_tab {
@@ -1968,13 +2201,48 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::DownloadStarted { filename, url, path } => {
                         state.downloading_active = true;
+                        let fname_toast = filename.clone();
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                if let (Ok(tj), Ok(mj)) = (
+                                    serde_json::to_string("Download Started"),
+                                    serde_json::to_string(&format!("Saving {fname_toast} to Downloads…")),
+                                ) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                }
+                            }
+                        }
                     }
                     AppEvent::DownloadCompleted { url, success } => {
+                        let mut auto_ext_path: Option<String> = None;
+                        let mut done_name = String::from("File");
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            done_name = d.filename.clone();
                             d.status = if success { "Completed".into() } else { "Failed".into() };
+                            if success {
+                                let low = d.path.to_ascii_lowercase();
+                                if low.ends_with(".crx") || low.ends_with(".xpi") || low.ends_with(".user.js") {
+                                    auto_ext_path = Some(d.path.clone());
+                                }
+                            }
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status == "Downloading...");
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let (tt, tm) = if success {
+                                    ("Download Complete", format!("{done_name} saved to Downloads"))
+                                } else {
+                                    ("Download Failed", format!("Could not download {done_name}"))
+                                };
+                                if let (Ok(tj), Ok(mj)) = (serde_json::to_string(tt), serde_json::to_string(&tm)) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                }
+                            }
+                        }
+                        if let Some(ext_p) = auto_ext_path {
+                            let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
+                        }
                     }
                     AppEvent::OpenExtPanel => {
                         if let Some(t) = state.active_tab_ref().cloned() {
@@ -2421,6 +2689,10 @@ fn main() -> wry::Result<()> {
                         }
                         let is_h = vivaldi.tab_position == "top" || vivaldi.tab_position == "bottom";
                         storage.data.tab_layout = if is_h { "horizontal".into() } else { "vertical".into() };
+                        if vivaldi.default_compact_mode != prev.default_compact_mode {
+                            state.compact_mode = vivaldi.default_compact_mode;
+                            state.compact_peek = false;
+                        }
                         storage.data.vivaldi = vivaldi;
                         storage.save();
                         anim_start = None;
@@ -2428,6 +2700,9 @@ fn main() -> wry::Result<()> {
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
+                        let fully_collapsed = state.compact_mode && !state.compact_peek;
+                        sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                        let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
                         last_sidebar_json.clear();
                         if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
                             for wv in tab_views.values() {
@@ -2690,7 +2965,7 @@ fn main() -> wry::Result<()> {
                 }
                 if needs_layout {
                     enforce_memory_budget(&mut state, &mut tab_views, &storage.data.vivaldi);
-                    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                     if let Some(gv) = &glance_view {
                         let _ = gv.focus();
                     } else if let Some(aid) = state.active_tab {
@@ -2781,9 +3056,63 @@ fn set_tab_webview_visibility(wv: &WebView, visible: bool, rect: Option<Rect>) {
     }
 }
 
+fn sync_floating_sidebar_only(
+    window: &tao::window::Window,
+    sidebar: &WebView,
+    sidebar_hwnd: isize,
+    sb_w: f64,
+    vivaldi: &VivaldiConfig,
+) {
+    let scale = window.scale_factor();
+    #[cfg(target_os = "linux")]
+    let size = {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        let gw = window.gtk_window();
+        let aw = gw.allocated_width() as f64;
+        let ah = gw.allocated_height() as f64;
+        if aw > 100.0 && ah > 100.0 {
+            LogicalSize::new(aw, ah)
+        } else {
+            window.inner_size().to_logical::<f64>(scale)
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let size = window.inner_size().to_logical::<f64>(scale);
+
+    let pos = vivaldi.tab_position.as_str();
+    if pos == "top" || pos == "bottom" {
+        let bar_h = sb_w.clamp(COMPACT_HANDLE_WIDTH, horiz_bar_height(vivaldi));
+        let bar_y = if pos == "bottom" { (size.height - bar_h).max(0.0) } else { 0.0 };
+        set_tab_webview_visibility(sidebar, true, Some(make_rect(0.0, bar_y, size.width.max(100.0), bar_h, scale)));
+    } else {
+        let max_sb = vivaldi.sidebar_width.clamp(220.0, 360.0);
+        let w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
+        let bar_x = if pos == "right" { (size.width - w).max(0.0) } else { 0.0 };
+        set_tab_webview_visibility(sidebar, true, Some(make_rect(bar_x, 0.0, w, size.height, scale)));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        edge_ram::raise_child_hwnd(sidebar_hwnd);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewExtUnix;
+        if sidebar.webview().has_window() {
+            if let Some(gw) = sidebar.webview().window() {
+                gw.raise();
+            }
+        }
+        window.gtk_window().queue_draw();
+    }
+}
+
 fn sync_layout_width(
     window: &tao::window::Window,
     sidebar: &WebView,
+    sidebar_hwnd: isize,
     state: &BrowserState,
     tab_views: &HashMap<u64, WebView>,
     glance_view: &Option<WebView>,
@@ -2840,7 +3169,7 @@ fn sync_layout_width(
     }
 
     let pos = vivaldi.tab_position.as_str();
-    let float_zen = cfg!(target_os = "linux") && state.compact_mode && (vivaldi.zen_float_bar || vivaldi.zen_translucent_bar);
+    let float_zen = state.compact_mode && (vivaldi.zen_float_bar || vivaldi.zen_translucent_bar);
 
     if pos == "top" || pos == "bottom" {
         let bar_h = sb_w.clamp(COMPACT_HANDLE_WIDTH, horiz_bar_height(vivaldi));
@@ -2885,6 +3214,10 @@ fn sync_layout_width(
                 }
             }
             window.gtk_window().queue_draw();
+        }
+        #[cfg(target_os = "windows")]
+        if float_zen {
+            edge_ram::raise_child_hwnd(sidebar_hwnd);
         }
         position_glance(size, scale, 0.0, content_y, content_w, content_h, glance_view);
         return;
@@ -2932,6 +3265,10 @@ fn sync_layout_width(
             }
         }
         window.gtk_window().queue_draw();
+    }
+    #[cfg(target_os = "windows")]
+    if float_zen {
+        edge_ram::raise_child_hwnd(sidebar_hwnd);
     }
     position_glance(size, scale, content_x, 0.0, content_w, size.height, glance_view);
 }
@@ -3037,6 +3374,7 @@ fn sync_chrome_ui(
         active_blocked_count: shields.count_for(active_tab_id),
         active_bookmarked: storage.is_bookmarked(active_url),
         bookmarks: storage.data.bookmarks.clone(),
+        passwords: storage.data.passwords.clone(),
         detected_browsers: detected_browsers.to_vec(),
         history: storage.data.history.clone(),
         downloads: storage.downloads.clone(),

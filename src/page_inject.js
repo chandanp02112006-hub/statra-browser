@@ -933,7 +933,7 @@
   document.addEventListener('webkitfullscreenchange', __zenSyncPageFullscreen, true);
 
   // High-refresh-rate (60Hz-240Hz) adaptive rAF Smooth Scroll Engine
-  let __zenSmoothEnabled = true;
+  let __zenSmoothEnabled = false;
   window.__ZEN_SET_SMOOTH_SCROLL = function (enabled) {
     __zenSmoothEnabled = Boolean(enabled);
   };
@@ -1462,7 +1462,7 @@
           pill.style.opacity = '0';
           pill.style.transform = 'translateY(-6px)';
           pill.style.pointerEvents = 'none';
-        }, 320);
+        }, 140);
       }
     }
 
@@ -1472,7 +1472,7 @@
       if (document.getElementById('statra-hover-wc')) return;
       host = document.createElement('div');
       host.id = 'statra-hover-wc';
-      host.style.cssText = 'position:fixed;top:0;right:14px;width:132px;height:44px;z-index:2147483647;display:flex;align-items:flex-start;justify-content:flex-end;padding:6px 4px 0 0;pointer-events:none;';
+      host.style.cssText = 'position:fixed;top:0;right:6px;width:120px;height:36px;z-index:2147483647;display:flex;align-items:flex-start;justify-content:flex-end;padding:4px 4px 0 0;pointer-events:none;';
       pill = document.createElement('div');
       pill.style.cssText = 'display:flex;align-items:center;gap:3px;padding:4px 5px;border-radius:10px;background:rgba(15,16,24,0.92);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(12px);box-shadow:0 8px 24px rgba(0,0,0,0.55);opacity:0;transform:translateY(-6px);transition:opacity 0.16s ease,transform 0.16s ease;pointer-events:none;';
       const mkBtn = (txt, title, cmd, danger) => {
@@ -1497,7 +1497,7 @@
 
     window.addEventListener('mousemove', (e) => {
       if (!document.getElementById('statra-hover-wc')) mount();
-      const inZone = e.clientY <= 44 && e.clientX >= (window.innerWidth - 180);
+      const inZone = e.clientY <= 6 && e.clientX >= (window.innerWidth - 110);
       if (inZone || overPill) setShown(true);
       else if (pill && pill.style.opacity === '1') setShown(false);
     }, true);
@@ -1511,4 +1511,108 @@
     else mount();
     setTimeout(mount, 500);
   })();
+
+  // Lightweight YouTube ad-overlay cleaner & instant ad skipper (zero polling, zero scroll lag)
+  (function __statraYtAdCleaner() {
+    if (window.top !== window) return;
+    const h = (location.hostname || '').toLowerCase();
+    if (!h.endsWith('youtube.com') && h !== 'youtu.be') return;
+
+    function injectYtCss() {
+      if (document.getElementById('__statra_yt_ad_css')) return;
+      const st = document.createElement('style');
+      st.id = '__statra_yt_ad_css';
+      st.textContent = [
+        '.ytp-ad-overlay-container, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout,',
+        '.ytp-ad-module, .ytp-ad-message-container, .ytp-ad-action-interstitial,',
+        '.video-ads, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer,',
+        'ytd-banner-promo-renderer, #masthead-ad, #player-ads,',
+        'ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)',
+        '{ display: none !important; visibility: hidden !important; pointer-events: none !important; }'
+      ].join(' ');
+      (document.head || document.documentElement).appendChild(st);
+    }
+
+    function clearActiveAd(player) {
+      if (!player) return;
+      if (!player.classList.contains('ad-showing') && !player.classList.contains('ad-interrupting')) return;
+      const skip = player.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+      if (skip) skip.click();
+      const vid = player.querySelector('video');
+      if (vid) {
+        vid.muted = true;
+        if (Number.isFinite(vid.duration) && vid.duration > 0 && vid.currentTime < vid.duration - 0.1) {
+          vid.currentTime = vid.duration;
+        }
+      }
+    }
+
+    function attachObserver() {
+      injectYtCss();
+      const player = document.querySelector('.html5-video-player');
+      if (!player || player.__statraAdObs) return;
+      player.__statraAdObs = true;
+      clearActiveAd(player);
+      const obs = new MutationObserver(() => clearActiveAd(player));
+      obs.observe(player, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachObserver);
+    else attachObserver();
+    window.addEventListener('yt-navigate-finish', attachObserver);
+    setTimeout(attachObserver, 1200);
+  })();
+
+  // Chrome Web Store direct CRX installer button (bypasses WebView2 Download interrupted)
+  (function initStatraWebStoreInstaller() {
+    if (!/(^|\.)chromewebstore\.google\.com$/i.test(location.hostname)) return;
+    if (window.__statraCwsInit) return;
+    window.__statraCwsInit = true;
+    const BTN_ID = '__statra_cws_install_btn';
+    function getExtId() {
+      const m = location.pathname.match(/\/detail\/(?:[^\/]+\/)?([a-p]{32})(?:\/|$)/i);
+      return m ? m[1] : null;
+    }
+    function syncBtn() {
+      const extId = getExtId();
+      let btn = document.getElementById(BTN_ID);
+      if (!extId) {
+        if (btn) btn.remove();
+        return;
+      }
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = BTN_ID;
+        btn.type = 'button';
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
+        btn.onmouseenter = () => { btn.style.transform = 'translateY(-1px)'; btn.style.background = 'rgba(124,92,255,0.95)'; };
+        btn.onmouseleave = () => { btn.style.transform = 'none'; btn.style.background = 'rgba(20,18,32,0.92)'; };
+        (document.body || document.documentElement).appendChild(btn);
+      }
+      btn.textContent = 'Install in Statra';
+      btn.onclick = () => {
+        const idNow = getExtId();
+        if (!idNow || !window.ipc) return;
+        const h1 = document.querySelector('h1');
+        const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || idNow).slice(0, 80);
+        btn.textContent = 'Downloading CRX…';
+        window.ipc.postMessage(JSON.stringify({ cmd: 'install_web_store_extension', ext_id: idNow, title: title }));
+        setTimeout(() => { if (btn) btn.textContent = 'Install in Statra'; }, 4000);
+      };
+    }
+    const start = () => {
+      syncBtn();
+      let lastHref = location.href;
+      const mo = new MutationObserver(() => {
+        if (location.href !== lastHref || !document.getElementById(BTN_ID)) {
+          lastHref = location.href;
+          syncBtn();
+        }
+      });
+      if (document.body) mo.observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
+  })();
+
 })();

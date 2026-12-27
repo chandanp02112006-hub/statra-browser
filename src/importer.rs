@@ -27,6 +27,8 @@ pub struct ImportOptions {
     pub pinned: bool,
     #[serde(default = "default_true")]
     pub extensions: bool,
+    #[serde(default = "default_true")]
+    pub passwords: bool,
 }
 
 fn default_true() -> bool {
@@ -41,6 +43,7 @@ pub struct ImportSummary {
     pub history: usize,
     pub pinned: usize,
     pub extensions: usize,
+    pub passwords: usize,
     pub message: String,
 }
 
@@ -204,6 +207,14 @@ pub fn import_from_source(
     // Direct HTML bookmarks file import (works for exports from ANY browser)
     if path.is_file() {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext == "csv" {
+            if opts.passwords {
+                sum.passwords += import_passwords_csv_file(path, storage);
+            }
+            storage.save();
+            sum.message = format_summary(&sum);
+            return sum;
+        }
         if ext == "html" || ext == "htm" {
             if let Ok(html) = fs::read_to_string(path) {
                 let items = parse_netscape_bookmarks_html(&html);
@@ -428,6 +439,27 @@ pub fn import_from_source(
         storage.data.history.drain(0..trim);
     }
     state.snapshot_to_storage(storage);
+    if opts.passwords && path.is_dir() {
+        for cand in ["passwords.csv", "Chrome Passwords.csv", "Edge Passwords.csv", "Brave Passwords.csv", "logins.csv"] {
+            let cp = path.join(cand);
+            if cp.is_file() {
+                sum.passwords += import_passwords_csv_file(&cp, storage);
+            }
+        }
+        // Also auto-scan Downloads for exported browser/vault password CSV files
+        if let Some(dl_dir) = dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))) {
+            if let Ok(rd) = fs::read_dir(&dl_dir) {
+                for ent in rd.flatten() {
+                    let fp = ent.path();
+                    if !fp.is_file() { continue; }
+                    let fname = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                    if fname.ends_with(".csv") && (fname.contains("password") || fname.contains("logins") || fname.contains("proton") || fname.contains("bitwarden")) {
+                        sum.passwords += import_passwords_csv_file(&fp, storage);
+                    }
+                }
+            }
+        }
+    }
     storage.save();
     sum.message = format_summary(&sum);
     sum
@@ -435,9 +467,114 @@ pub fn import_from_source(
 
 fn format_summary(s: &ImportSummary) -> String {
     format!(
-        "Imported from {}: {} bookmarks, {} history items, {} pinned apps, {} extensions",
-        s.browser, s.bookmarks, s.history, s.pinned, s.extensions
+        "Imported from {}: {} bookmarks, {} history, {} pinned, {} extensions, {} passwords",
+        s.browser, s.bookmarks, s.history, s.pinned, s.extensions, s.passwords
     )
+}
+
+fn parse_csv_row(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' {
+            in_quotes = true;
+        } else if c == ',' {
+            fields.push(cur.trim().to_string());
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    fields.push(cur.trim().to_string());
+    fields
+}
+
+pub fn import_passwords_csv_text(raw: &str, source_label: &str, storage: &mut Storage) -> ImportSummary {
+    let added = import_passwords_csv_str(raw, storage);
+    storage.save();
+    let mut sum = ImportSummary {
+        ok: true,
+        browser: source_label.to_string(),
+        passwords: added,
+        ..Default::default()
+    };
+    sum.message = if added > 0 {
+        format!("Imported {} passwords from {}", added, source_label)
+    } else {
+        format!("No new passwords found in {} (check CSV columns: url, username, password)", source_label)
+    };
+    sum
+}
+
+fn import_passwords_csv_file(csv_path: &Path, storage: &mut Storage) -> usize {
+    let Ok(raw) = fs::read_to_string(csv_path) else { return 0; };
+    import_passwords_csv_str(&raw, storage)
+}
+
+fn import_passwords_csv_str(raw: &str, storage: &mut Storage) -> usize {
+    let mut lines = raw.lines().filter(|l| !l.trim().is_empty());
+    let Some(header_line) = lines.next() else { return 0; };
+    let headers: Vec<String> = parse_csv_row(header_line.trim_start_matches('\u{feff}'))
+        .into_iter()
+        .map(|h| h.to_ascii_lowercase())
+        .collect();
+
+    let idx_of = |names: &[&str]| -> Option<usize> {
+        headers.iter().position(|h| names.iter().any(|n| h == n))
+    };
+    let i_name = idx_of(&["name", "title", "site"]);
+    let i_url = idx_of(&["url", "origin", "login_uri", "website", "hostname"]);
+    let i_user = idx_of(&["username", "login_username", "user", "email", "login"]);
+    let i_pass = idx_of(&["password", "login_password", "pass"]);
+
+    let (Some(iu), Some(ip)) = (i_user, i_pass) else { return 0; };
+    let mut existing: HashSet<(String, String)> = storage
+        .data
+        .passwords
+        .iter()
+        .map(|p| (p.url.clone(), p.username.clone()))
+        .collect();
+    let mut added = 0usize;
+    let ts = chrono::Utc::now().timestamp_millis();
+
+    for (row_i, line) in lines.enumerate() {
+        let cols = parse_csv_row(line);
+        let username = cols.get(iu).cloned().unwrap_or_default();
+        let password = cols.get(ip).cloned().unwrap_or_default();
+        let url = i_url.and_then(|i| cols.get(i)).cloned().unwrap_or_default();
+        let name = i_name
+            .and_then(|i| cols.get(i))
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| host_label(&url));
+        if username.is_empty() && password.is_empty() {
+            continue;
+        }
+        if existing.insert((url.clone(), username.clone())) {
+            storage.data.passwords.push(crate::storage::SavedPassword {
+                id: format!("pw_{ts}_{row_i}"),
+                name,
+                url,
+                username,
+                password,
+            });
+            added += 1;
+        }
+    }
+    added
 }
 
 fn add_essential(state: &mut BrowserState, title: &str, url: &str) {

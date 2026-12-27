@@ -200,12 +200,27 @@
         </div>
       </div>
 
-      <h2>Import from Another Browser</h2>
+      <h2>Import from Other Browsers</h2>
       <div class="card">
+        <div class="row" data-search="import multiple browsers chrome brave edge firefox zen vivaldi opera arc safari passwords bookmarks history">
+          <div class="row-l" style="width:100%">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px">
+              <div>
+                <div class="row-title">Select One or Multiple Browsers</div>
+                <div class="row-sub">Check multiple browsers to import bookmarks, history, pinned apps, extensions &amp; passwords all at once</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-shrink:0">
+                <button class="btn" id="btn-imp-select-all" type="button">Select All</button>
+                <button class="btn primary" id="btn-imp-multi" type="button">Import Selected</button>
+              </div>
+            </div>
+            <div id="multi-browser-list" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"></div>
+          </div>
+        </div>
         <div class="row" data-search="import chrome brave edge firefox zen vivaldi opera arc safari bookmarks history pinned apps extensions">
           <div class="row-l">
-            <div class="row-title">Source Browser or Profile</div>
-            <div class="row-sub">Supports Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Arc, Firefox, Zen, LibreWolf, Floorp, Safari (macOS), or bookmarks.html</div>
+            <div class="row-title">Single Source or Custom Export</div>
+            <div class="row-sub">Or pick a single profile / paste a custom folder, bookmarks.html, or passwords.csv</div>
           </div>
           <select id="sel-import-browser" style="max-width:260px">
             <option value="__custom__">Custom profile folder or bookmarks.html…</option>
@@ -226,6 +241,7 @@
               <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-history" checked /> History</label>
               <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-pinned" checked /> Pinned Apps</label>
               <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-extensions" checked /> Compatible Extensions</label>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="imp-passwords" checked /> Passwords (.csv)</label>
             </div>
           </div>
           <button class="btn primary" id="btn-run-import">Import Now</button>
@@ -840,6 +856,22 @@
           </div>
           <label class="switch"><input type="checkbox" id="chk-autofill"><span class="slider"></span></label>
         </div>
+        <div class="row" data-search="import passwords csv chrome brave edge firefox proton pass bitwarden">
+          <div class="row-l">
+            <div class="row-title">Import Passwords (.csv)</div>
+            <div class="row-sub">Paste path to an exported passwords.csv from Chrome, Edge, Brave, Firefox, Proton Pass, or Bitwarden</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="file" id="file-pw-csv" accept=".csv,text/csv" style="display:none" />
+            <button class="btn primary" id="btn-pick-pw-csv" type="button">Choose Passwords CSV…</button>
+            <input type="text" id="inp-pw-csv" placeholder="Or paste path to passwords.csv" style="width:190px" />
+            <button class="btn" id="btn-import-pw-csv" type="button">Import Path</button>
+          </div>
+        </div>
+      </div>
+      <h2>Saved Passwords (<span id="pw-count">0</span>)</h2>
+      <div class="card" id="pw-list-card">
+        <div class="row"><div class="row-sub">No passwords saved yet. Export a passwords.csv from your previous browser and import it above.</div></div>
       </div>
     </section>
 
@@ -1482,6 +1514,126 @@ document.getElementById('sel-import-browser').onchange = (e) => {
   }
 };
 
+document.getElementById('btn-pick-pw-csv').onclick = () => {
+  const f = document.getElementById('file-pw-csv');
+  if (f) { f.value = ''; f.click(); }
+};
+document.getElementById('file-pw-csv').onchange = (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    send({
+      cmd: 'import_passwords_csv_text',
+      content: String(reader.result || ''),
+      label: file.name || 'Passwords CSV',
+    });
+  };
+  reader.readAsText(file);
+};
+document.getElementById('btn-imp-select-all').onclick = () => {
+  const boxes = document.querySelectorAll('#multi-browser-list input[type=checkbox]');
+  const allChecked = boxes.length > 0 && Array.from(boxes).every(c => c.checked);
+  boxes.forEach(c => { c.checked = !allChecked; });
+};
+document.getElementById('btn-imp-multi').onclick = () => {
+  const checked = Array.from(document.querySelectorAll('#multi-browser-list input[type=checkbox]:checked'));
+  const statusRow = document.getElementById('import-status-row');
+  const statusTitle = document.getElementById('import-status-title');
+  const statusMsg = document.getElementById('import-status-msg');
+  if (checked.length === 0) {
+    statusRow.style.display = 'flex';
+    statusTitle.textContent = 'Select Browsers';
+    statusMsg.textContent = 'Check one or more browsers above to import from multiple browsers at once.';
+    return;
+  }
+  const sources = checked.map(c => {
+    const hit = __DETECTED_BROWSERS.find(b => b.id === c.value);
+    return hit ? { engine: hit.engine, browser_name: hit.name, source_path: hit.profile_path } : null;
+  }).filter(Boolean);
+  statusRow.style.display = 'flex';
+  statusTitle.textContent = 'Importing from ' + sources.length + ' browser(s)…';
+  statusMsg.textContent = sources.map(s => s.browser_name).join(', ');
+  send({
+    cmd: 'import_multiple_browsers',
+    sources: sources,
+    bookmarks: document.getElementById('imp-bookmarks').checked,
+    history: document.getElementById('imp-history').checked,
+    pinned: document.getElementById('imp-pinned').checked,
+    extensions: document.getElementById('imp-extensions').checked,
+    passwords: document.getElementById('imp-passwords').checked,
+  });
+};
+
+document.getElementById('btn-import-pw-csv').onclick = () => {
+  const p = (document.getElementById('inp-pw-csv').value || '').trim();
+  if (!p) return;
+  send({
+    cmd: 'import_browser_data',
+    engine: 'csv',
+    browser_name: 'Passwords CSV',
+    source_path: p,
+    bookmarks: false,
+    history: false,
+    pinned: false,
+    extensions: false,
+    passwords: true,
+  });
+};
+
+function renderPasswordsVault(list) {
+  const cnt = document.getElementById('pw-count');
+  const card = document.getElementById('pw-list-card');
+  if (!cnt || !card) return;
+  const arr = Array.isArray(list) ? list : [];
+  cnt.textContent = String(arr.length);
+  card.textContent = '';
+  if (arr.length === 0) {
+    const r = document.createElement('div');
+    r.className = 'row';
+    const s = document.createElement('div');
+    s.className = 'row-sub';
+    s.textContent = 'No passwords saved yet. Export a passwords.csv from your previous browser and import it above.';
+    r.appendChild(s);
+    card.appendChild(r);
+    return;
+  }
+  arr.forEach((pw) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const left = document.createElement('div');
+    left.className = 'row-l';
+    const t = document.createElement('div');
+    t.className = 'row-title';
+    t.textContent = (pw.name || pw.url || 'Login') + ' — ' + (pw.username || '');
+    const sub = document.createElement('div');
+    sub.className = 'row-sub';
+    sub.textContent = pw.url || '';
+    left.appendChild(t);
+    left.appendChild(sub);
+    const acts = document.createElement('div');
+    acts.style.cssText = 'display:flex;gap:6px;align-items:center;flex-shrink:0';
+    const copyU = document.createElement('button');
+    copyU.className = 'btn';
+    copyU.textContent = 'Copy User';
+    copyU.onclick = () => { try { navigator.clipboard.writeText(pw.username || ''); } catch (_) {} };
+    const copyP = document.createElement('button');
+    copyP.className = 'btn';
+    copyP.textContent = 'Copy Pass';
+    copyP.onclick = () => { try { navigator.clipboard.writeText(pw.password || ''); } catch (_) {} };
+    const del = document.createElement('button');
+    del.className = 'btn';
+    del.textContent = 'Remove';
+    del.onclick = () => send({ cmd: 'delete_password', id: pw.id });
+    acts.appendChild(copyU);
+    acts.appendChild(copyP);
+    acts.appendChild(del);
+    row.appendChild(left);
+    row.appendChild(acts);
+    card.appendChild(row);
+  });
+}
+
 document.getElementById('btn-run-import').onclick = () => {
   const sel = document.getElementById('sel-import-browser').value;
   const hit = __DETECTED_BROWSERS.find(b => b.id === sel);
@@ -1513,6 +1665,7 @@ document.getElementById('btn-run-import').onclick = () => {
     history: document.getElementById('imp-history').checked,
     pinned: document.getElementById('imp-pinned').checked,
     extensions: document.getElementById('imp-extensions').checked,
+    passwords: document.getElementById('imp-passwords').checked,
   });
 };
 
@@ -1527,7 +1680,8 @@ window.__ZEN_IMPORT_STATUS = function (res) {
       'Bookmarks: ' + (res.bookmarks || 0) +
       ' · History: ' + (res.history || 0) +
       ' · Pinned Apps: ' + (res.pinned || 0) +
-      ' · Extensions: ' + (res.extensions || 0)
+      ' · Extensions: ' + (res.extensions || 0) +
+      ' · Passwords: ' + (res.passwords || 0)
     );
   } else {
     statusTitle.textContent = 'Import Failed';
@@ -1541,6 +1695,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('about-dir').textContent = snap.config_dir || '';
   document.getElementById('about-update').textContent = (snap.update_status && snap.update_status.message) || 'Auto-updates enabled';
 
+  renderPasswordsVault(snap.passwords || []);
   // Populate detected browsers for importer (without clobbering user selection)
   const detected = Array.isArray(snap.detected_browsers) ? snap.detected_browsers : [];
   const sig = detected.map(b => b.id + '|' + b.profile_path).join(';');
@@ -1550,12 +1705,31 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     const selEl = document.getElementById('sel-import-browser');
     const prev = selEl.value;
     selEl.innerHTML = '';
+    const mlist = document.getElementById('multi-browser-list');
+    if (mlist) mlist.textContent = '';
     detected.forEach(b => {
       const opt = document.createElement('option');
       opt.value = b.id;
       opt.textContent = b.name + (b.profile_label ? ' (' + b.profile_label + ')' : '');
       selEl.appendChild(opt);
+      if (mlist) {
+        const lbl = document.createElement('label');
+        lbl.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);cursor:pointer;font-size:12.5px';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.value = b.id;
+        cb.checked = true;
+        lbl.appendChild(cb);
+        lbl.appendChild(document.createTextNode(b.name + (b.profile_label ? ' (' + b.profile_label + ')' : '')));
+        mlist.appendChild(lbl);
+      }
     });
+    if (mlist && detected.length === 0) {
+      const em = document.createElement('div');
+      em.className = 'row-sub';
+      em.textContent = 'No local browser profiles auto-detected. Use Custom Export or Passwords CSV below.';
+      mlist.appendChild(em);
+    }
     const customOpt = document.createElement('option');
     customOpt.value = '__custom__';
     customOpt.textContent = 'Custom profile folder or bookmarks.html…';

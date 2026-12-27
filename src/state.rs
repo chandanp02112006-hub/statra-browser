@@ -86,6 +86,7 @@ pub struct UiSnapshot {
     pub active_blocked_count: u64,
     pub active_bookmarked: bool,
     pub bookmarks: Vec<Bookmark>,
+    pub passwords: Vec<crate::storage::SavedPassword>,
     pub detected_browsers: Vec<crate::importer::DetectedBrowser>,
     pub history: Vec<HistoryEntry>,
     pub downloads: Vec<DownloadItem>,
@@ -389,7 +390,7 @@ impl BrowserState {
         storage.data.saved_tabs = self
             .tabs
             .iter()
-            .filter(|t| !t.private && (!t.url.starts_with("statra://settings") && !t.url.starts_with("zen://settings")))
+            .filter(|t| !t.private && !t.url.starts_with("statra://settings") && !t.url.starts_with("zen://settings") && !t.url.starts_with("statra://welcome"))
             .map(|t| SavedTab {
                 workspace_id: t.workspace_id.clone(),
                 title: t.title.clone(),

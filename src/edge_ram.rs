@@ -12,7 +12,6 @@ pub fn configure_engine_memory_flags() {
                 "--process-per-site \
                  --renderer-process-limit=3 \
                  --js-flags=\"--max-old-space-size=192 --optimize-for-size\" \
-                 --disable-background-networking \
                  --disable-component-update \
                  --disable-domain-reliability \
                  --disable-sync \
@@ -89,10 +88,42 @@ mod win_impl {
         fn CreateSolidBrush(color: u32) -> isize;
     }
 
+    const GW_CHILD: u32 = 5;
+    const HWND_TOP: isize = 0;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+
     #[link(name = "user32")]
     extern "system" {
         fn SetClassLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
         fn InvalidateRect(hwnd: isize, lp_rect: *const core::ffi::c_void, b_erase: i32) -> i32;
+        fn GetWindow(hwnd: isize, u_cmd: u32) -> isize;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    pub fn first_child_hwnd(parent_hwnd: isize) -> isize {
+        if parent_hwnd == 0 {
+            return 0;
+        }
+        unsafe { GetWindow(parent_hwnd, GW_CHILD) }
+    }
+
+    pub fn raise_hwnd(hwnd: isize) {
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
 
     pub fn paint_dark_window_brush(hwnd: isize) {
@@ -218,5 +249,30 @@ pub fn trim_browser_tree_ram(eco_qos: bool) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = eco_qos;
+    }
+}
+
+/// Returns the first Win32 child HWND of a parent window (used right after creating the sidebar WebView).
+pub fn get_first_child_hwnd(parent_hwnd: isize) -> isize {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::first_child_hwnd(parent_hwnd)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = parent_hwnd;
+        0
+    }
+}
+
+/// Raises a child WebView2 HWND to the top of the Win32 Z-order so floating Zen Mode sidebar stays above page tabs.
+pub fn raise_child_hwnd(child_hwnd: isize) {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::raise_hwnd(child_hwnd);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = child_hwnd;
     }
 }

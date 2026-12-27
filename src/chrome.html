@@ -1081,16 +1081,24 @@
       el.textContent = iconVal || "🚀";
     }
   }
+  let _sbLeaveTimer = null;
+  function cancelSidebarLeave() {
+    if (_sbLeaveTimer) { clearTimeout(_sbLeaveTimer); _sbLeaveTimer = null; }
+  }
   function onSidebarLeave() {
     if (LAST_STATE && LAST_STATE.compact_mode && LAST_STATE.compact_peek) {
       const inputFocused = document.activeElement && document.activeElement.id === "url-input";
       const dlOpen = document.getElementById("dl-popover").classList.contains("open");
       const ctxOpen = document.getElementById("tab-ctx-menu").classList.contains("open") || (document.getElementById("app-menu-pop") && document.getElementById("app-menu-pop").classList.contains("open"));
       if (!inputFocused && !dlOpen && !ctxOpen) {
-        send({ cmd: "compact_peek", peek: false });
+        cancelSidebarLeave();
+        _sbLeaveTimer = setTimeout(() => {
+          send({ cmd: "compact_peek", peek: false });
+        }, 120);
       }
     }
   }
+  document.documentElement.addEventListener("mouseenter", cancelSidebarLeave);
 
   document.documentElement.addEventListener("mouseleave", onSidebarLeave);
   window.addEventListener("click", () => {

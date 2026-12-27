@@ -308,9 +308,31 @@
 
         <div class="card">
           <div class="row">
+            <div class="row-l" style="width:100%">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                <div>
+                  <div class="row-t">Select One or Multiple Browsers</div>
+                  <div class="row-s">Import from Chrome, Edge, Brave, Firefox, Zen, Vivaldi, or Opera all at once</div>
+                </div>
+                <button class="btn" id="w-btn-select-all" type="button">Select All</button>
+              </div>
+              <div id="w-multi-browsers" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px"></div>
+            </div>
+          </div>
+          <div class="row">
             <div class="row-l">
-              <div class="row-t">Detected Browser or Profile</div>
-              <div class="row-s">Auto-detected on this device, or pick Custom to paste a folder or bookmarks.html path</div>
+              <div class="row-t">Passwords CSV (Optional)</div>
+              <div class="row-s">Pick an exported passwords.csv from Chrome, Edge, Brave, Firefox, or Proton Pass</div>
+            </div>
+            <div>
+              <input type="file" id="w-file-pw-csv" accept=".csv,text/csv" style="display:none" />
+              <button class="btn" id="w-btn-pick-pw" type="button">Choose Passwords CSV…</button>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Or Single / Custom Profile</div>
+              <div class="row-s">Pick a single profile or Custom to paste a folder or bookmarks.html path</div>
             </div>
             <select id="w-import-browser">
               <option value="__custom__">Custom folder or bookmarks.html…</option>
@@ -331,6 +353,7 @@
                 <label class="chk-lbl"><input type="checkbox" id="w-imp-hist" checked /> History</label>
                 <label class="chk-lbl"><input type="checkbox" id="w-imp-pin" checked /> Pinned Apps</label>
                 <label class="chk-lbl"><input type="checkbox" id="w-imp-ext" checked /> Extensions</label>
+                <label class="chk-lbl"><input type="checkbox" id="w-imp-pw" checked /> Passwords (.csv)</label>
               </div>
             </div>
             <button class="btn primary" id="w-btn-import">Import Now</button>
@@ -616,7 +639,7 @@
 
   document.getElementById('w-chk-bm').onchange = (e) => {
     if (!snap || !snap.vivaldi) return;
-    snap.vivaldi = Object.assign({}, snap.vivaldi, { show_bookmarks_bar: !!e.target.checked });
+    snap.vivaldi = Object.assign({}, snap.vivaldi, { show_bookmarks: !!e.target.checked });
     send({ cmd: 'update_vivaldi', vivaldi: snap.vivaldi });
   };
 
@@ -644,15 +667,64 @@
     if (hit) document.getElementById('w-import-path').value = hit.profile_path || '';
   };
 
+  document.getElementById('w-btn-select-all').onclick = () => {
+    const boxes = document.querySelectorAll('#w-multi-browsers input[type=checkbox]');
+    const allChecked = boxes.length > 0 && Array.from(boxes).every((c) => c.checked);
+    boxes.forEach((c) => { c.checked = !allChecked; });
+  };
+
+  document.getElementById('w-btn-pick-pw').onclick = () => {
+    const f = document.getElementById('w-file-pw-csv');
+    if (f) { f.value = ''; f.click(); }
+  };
+
+  document.getElementById('w-file-pw-csv').onchange = (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const box = document.getElementById('w-import-status');
+    box.style.display = 'block';
+    box.className = 'status-box';
+    box.textContent = 'Importing passwords from ' + file.name + '…';
+    const reader = new FileReader();
+    reader.onload = () => {
+      send({
+        cmd: 'import_passwords_csv_text',
+        content: String(reader.result || ''),
+        label: file.name || 'Passwords CSV',
+      });
+    };
+    reader.readAsText(file);
+  };
+
   document.getElementById('w-btn-import').onclick = () => {
+    const checked = Array.from(document.querySelectorAll('#w-multi-browsers input[type=checkbox]:checked'));
+    const box = document.getElementById('w-import-status');
+    if (checked.length > 0) {
+      const sources = checked.map((c) => {
+        const h = detected.find((b) => b.id === c.value);
+        return h ? { engine: h.engine, browser_name: h.name, source_path: h.profile_path } : null;
+      }).filter(Boolean);
+      box.style.display = 'block';
+      box.className = 'status-box';
+      box.textContent = 'Importing from ' + sources.map((s) => s.browser_name).join(', ') + '…';
+      send({
+        cmd: 'import_multiple_browsers',
+        sources: sources,
+        bookmarks: document.getElementById('w-imp-bm').checked,
+        history: document.getElementById('w-imp-hist').checked,
+        pinned: document.getElementById('w-imp-pin').checked,
+        extensions: document.getElementById('w-imp-ext').checked,
+        passwords: document.getElementById('w-imp-pw').checked,
+      });
+      return;
+    }
     const sel = document.getElementById('w-import-browser').value;
     const hit = detected.find((b) => b.id === sel);
     const pathVal = (document.getElementById('w-import-path').value || '').trim();
-    const box = document.getElementById('w-import-status');
     if (!pathVal) {
       box.style.display = 'block';
       box.className = 'status-box err';
-      box.textContent = 'Select a detected browser above or paste a profile folder / bookmarks.html path.';
+      box.textContent = 'Check one or more browsers above or paste a profile folder / bookmarks.html path.';
       return;
     }
     box.style.display = 'block';
@@ -667,6 +739,7 @@
       history: document.getElementById('w-imp-hist').checked,
       pinned: document.getElementById('w-imp-pin').checked,
       extensions: document.getElementById('w-imp-ext').checked,
+      passwords: document.getElementById('w-imp-pw').checked,
     });
   };
 
@@ -680,7 +753,8 @@
         (res.bookmarks || 0) + ' bookmarks, ' +
         (res.history || 0) + ' history items, ' +
         (res.pinned || 0) + ' pinned apps, ' +
-        (res.extensions || 0) + ' extensions.';
+        (res.extensions || 0) + ' extensions, ' +
+        (res.passwords || 0) + ' passwords.';
       box.textContent = msg;
       importDoneMsg = (res.bookmarks || 0) + ' bookmarks, ' + (res.history || 0) + ' history (' + (res.browser || 'Browser') + ')';
       updateSummary();
@@ -700,11 +774,25 @@
       browsersPopulated = true;
       const sel = document.getElementById('w-import-browser');
       sel.textContent = '';
+      const mwrap = document.getElementById('w-multi-browsers');
+      if (mwrap) mwrap.textContent = '';
       detected.forEach((b) => {
         const opt = document.createElement('option');
         opt.value = b.id;
-        opt.textContent = b.name + (b.profile_name ? ' (' + b.profile_name + ')' : '');
+        opt.textContent = b.name + (b.profile_label ? ' (' + b.profile_label + ')' : '');
         sel.appendChild(opt);
+        if (mwrap) {
+          const lbl = document.createElement('label');
+          lbl.className = 'chk-lbl';
+          lbl.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04)';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = b.id;
+          cb.checked = true;
+          lbl.appendChild(cb);
+          lbl.appendChild(document.createTextNode(' ' + b.name + (b.profile_label ? ' (' + b.profile_label + ')' : '')));
+          mwrap.appendChild(lbl);
+        }
       });
       const cust = document.createElement('option');
       cust.value = '__custom__';
@@ -723,7 +811,7 @@
     });
     document.getElementById('w-chk-zen').checked = !!data.compact_mode;
     document.getElementById('w-chk-minimal').checked = !!(data.vivaldi && data.vivaldi.minimal_mode);
-    document.getElementById('w-chk-bm').checked = !!(data.vivaldi && data.vivaldi.show_bookmarks_bar);
+    document.getElementById('w-chk-bm').checked = !!(data.vivaldi && data.vivaldi.show_bookmarks);
     document.getElementById('w-chk-prism').checked = data.image_theme === 'prism';
     document.getElementById('w-sel-font').value = data.ui_font || 'system';
     document.getElementById('w-sel-search').value = data.search_engine || 'brave';

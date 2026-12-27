@@ -4,6 +4,16 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedPassword {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub title: String,
     pub url: String,
@@ -602,6 +612,8 @@ pub struct PersistedData {
     pub ext_cleaned_v07514: bool,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub passwords: Vec<SavedPassword>,
 }
 
 fn default_search_engine() -> String { "brave".into() }
@@ -647,6 +659,7 @@ impl Default for PersistedData {
             default_migrated_v0751: true,
             ext_cleaned_v07514: true,
             onboarding_completed: false,
+            passwords: Vec::new(),
         }
     }
 }
@@ -676,10 +689,16 @@ impl Storage {
             .join("zen-rust-browser");
         let _ = fs::create_dir_all(&root);
         let data_path = root.join("data.json");
+        let existed_on_disk = data_path.exists();
         let mut data = fs::read_to_string(&data_path)
             .ok()
             .and_then(|s| serde_json::from_str::<PersistedData>(&s).ok())
             .unwrap_or_default();
+        // Only treat a brand-new profile (no data.json on disk) as a fresh install.
+        // Updates and reopens must never re-pop the Welcome onboarding page.
+        if existed_on_disk {
+            data.onboarding_completed = true;
+        }
 
         if data.shortcuts.is_empty() {
             data.shortcuts = default_shortcuts();

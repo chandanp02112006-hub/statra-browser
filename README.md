@@ -31,3 +31,9 @@ Pre-built binaries are published automatically on the **[Releases](https://githu
 ```bash
 sudo dnf install gtk3-devel webkit2gtk4.1-devel pkg-config
 cargo run --release
+```
+
+### Windows / macOS
+```bash
+cargo run --release
+```

@@ -39,8 +39,8 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          cargo build --release
-          Copy-Item target\release\statra-browser.exe "statra-browser-$ver-windows-x64.exe"
+          cargo build --profile dist
+          Copy-Item target\dist\statra-browser.exe "statra-browser-$ver-windows-x64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: statra-browser-windows-x64-exe
@@ -56,8 +56,8 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          cargo build --release
-          Copy-Item target\release\statra-browser.exe "statra-browser-$ver-windows-arm64.exe"
+          cargo build --profile dist
+          Copy-Item target\dist\statra-browser.exe "statra-browser-$ver-windows-arm64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: statra-browser-windows-arm64-exe
@@ -72,13 +72,22 @@ jobs:
       - name: Build macOS Apple Silicon App & DMG
         run: |
           VER="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-          cargo build --release
+          cargo build --profile dist
           APP="target/statra-browser.app"
-          rm -rf "$APP"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp target/release/statra-browser "$APP/Contents/MacOS/statra-browser"
+          rm -rf "$APP" target/statra.iconset
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" target/statra.iconset
+          cp target/dist/statra-browser "$APP/Contents/MacOS/statra-browser"
           chmod +x "$APP/Contents/MacOS/statra-browser"
-          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict>' '<key>CFBundleName</key><string>statra-browser</string>' '<key>CFBundleDisplayName</key><string>statra-browser</string>' '<key>CFBundleIdentifier</key><string>app.statra.browser</string>' "<key>CFBundleVersion</key><string>${VER}</string>" "<key>CFBundleShortVersionString</key><string>${VER}</string>" '<key>CFBundleExecutable</key><string>statra-browser</string>' '<key>CFBundlePackageType</key><string>APPL</string>' '<key>NSHighResolutionCapable</key><true/>' '</dict></plist>' > "$APP/Contents/Info.plist"
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz assets/statra-browser.png --out "target/statra.iconset/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            if [ $sz2 -le 512 ]; then
+              sips -z $sz2 $sz2 assets/statra-browser.png --out "target/statra.iconset/icon_${sz}x${sz}@2x.png" >/dev/null
+            fi
+          done
+          cp assets/statra-browser.png "target/statra.iconset/icon_512x512@2x.png"
+          iconutil -c icns target/statra.iconset -o "$APP/Contents/Resources/statra-browser.icns"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict>' '<key>CFBundleName</key><string>statra-browser</string>' '<key>CFBundleDisplayName</key><string>statra-browser</string>' '<key>CFBundleIdentifier</key><string>app.statra.browser</string>' "<key>CFBundleVersion</key><string>${VER}</string>" "<key>CFBundleShortVersionString</key><string>${VER}</string>" '<key>CFBundleExecutable</key><string>statra-browser</string>' '<key>CFBundleIconFile</key><string>statra-browser.icns</string>' '<key>CFBundlePackageType</key><string>APPL</string>' '<key>NSHighResolutionCapable</key><true/>' '</dict></plist>' > "$APP/Contents/Info.plist"
           hdiutil create -volname "statra-browser ${VER}" -srcfolder "$APP" -ov -format UDZO "statra-browser-${VER}-macos-apple-silicon.dmg"
       - uses: actions/upload-artifact@v4
         with:

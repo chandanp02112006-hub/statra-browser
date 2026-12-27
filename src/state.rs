@@ -86,6 +86,7 @@ pub struct UiSnapshot {
     pub active_blocked_count: u64,
     pub active_bookmarked: bool,
     pub bookmarks: Vec<Bookmark>,
+    pub detected_browsers: Vec<crate::importer::DetectedBrowser>,
     pub history: Vec<HistoryEntry>,
     pub downloads: Vec<DownloadItem>,
     pub downloading_active: bool,
@@ -109,6 +110,7 @@ pub struct UiSnapshot {
     pub voice_status: String,
     pub sync: SyncSettings,
     pub sync_status: String,
+    pub update_status: crate::updater::UpdateStatus,
     pub prefs: ZenPrefs,
     pub shortcuts: Vec<ShortcutEntry>,
     pub flags: Vec<FlagEntry>,
@@ -136,6 +138,7 @@ pub struct BrowserState {
     pub tts_playing: bool,
     pub voice_status: String,
     pub sync_status: String,
+    pub update_status: crate::updater::UpdateStatus,
     pub next_tab_id: u64,
 }
 
@@ -245,6 +248,7 @@ impl BrowserState {
             tts_playing: false,
             voice_status: String::new(),
             sync_status: String::new(),
+            update_status: crate::updater::UpdateStatus::default(),
             next_tab_id: 1,
         }
     }

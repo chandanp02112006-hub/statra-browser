@@ -14,7 +14,7 @@
     --zen-radius: 11px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--zen-font); }
-  html, body { width: 100%; height: 100%; background: #0e0e16; color: var(--zen-text); overflow: hidden; user-select: none; }
+  html, body { width: 100%; height: 100%; background: var(--zen-bg); background-color: #0e0e16; color: var(--zen-text); overflow: hidden; user-select: none; }
   @keyframes popoverUp { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
   @keyframes dlBounce {
     0%, 100% { transform: translateY(0); box-shadow: 0 0 0 0 color-mix(in srgb, var(--zen-accent) 65%, transparent); }
@@ -28,7 +28,7 @@
   body.compact-collapsed #sidebar { display: none; }
   #compact-handle {
     display: none; height: 100%; width: 100%;
-    background: #0e0e16;
+    background: var(--zen-bg);
     border-right: 2px solid color-mix(in srgb, var(--zen-accent) 55%, #0e0e16);
     cursor: pointer; align-items: center; justify-content: center;
   }
@@ -45,10 +45,9 @@
 
   #sidebar {
     width: 100%; min-width: 0; height: 100%;
-    background: var(--zen-bg);
+    background: transparent;
     display: flex; flex-direction: column; gap: 8px; padding: 10px 11px 8px;
     border-right: 1px solid rgba(255,255,255,0.07);
-    will-change: transform;
   }
 
   #incognito-banner {
@@ -113,7 +112,7 @@
   .private-btn { width: 34px; border-radius: var(--zen-radius); border: none; background: var(--zen-surface); color: var(--zen-muted); cursor: pointer; font-size: 13px; }
   .private-btn:hover { background: var(--zen-surface-hover); color: #c084fc; }
 
-  .tabs-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; }
+  .tabs-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; contain: layout style; }
 
   /* Collapsible Tab Folders */
   .folder-group { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
@@ -339,7 +338,7 @@
   body.layout-horizontal.compact-collapsed #horiz-bar > * { opacity: 0; pointer-events: none; }
   .hz-row1 { display: flex; align-items: center; gap: 6px; height: 36px; min-height: 36px; overflow: hidden; }
   .hz-tabs-wrap { flex: 1; display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
-  .hz-tabs { scroll-behavior: smooth; flex: 0 1 auto; display: flex; align-items: center; gap: 5px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; }
+  .hz-tabs { scroll-behavior: smooth; flex: 0 1 auto; display: flex; align-items: center; gap: 5px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; contain: layout style; }
   .hz-add-btn { flex-shrink: 0; width: 26px; height: 26px; font-size: 15px; }
   .hz-tabs::-webkit-scrollbar { display: none; }
   .hz-tab { display: inline-flex; align-items: center; gap: 7px; max-width: 190px; min-width: 96px; height: 30px; padding: 0 9px; border-radius: 9px; background: rgba(255,255,255,0.05); border: 1px solid transparent; color: #d1d5db; font-size: 12px; cursor: pointer; flex-shrink: 0; transition: background .12s; }
@@ -505,7 +504,7 @@
 
   /* Translucent Floating Bar — ONLY active when hovering/peeking in Zen Mode */
   body.zen-translucent-hover, html:has(body.zen-translucent-hover) {
-    background: transparent !important;
+    background: rgba(14, 16, 22, 0.92) !important;
   }
   body.zen-translucent-hover #sidebar,
   body.zen-translucent-hover #horiz-bar {
@@ -693,6 +692,10 @@
   }
   function openSbBmHover() {
     cancelCloseSbBmHover();
+    ["app-menu-pop", "dl-popover", "tab-ctx-menu"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove("open");
+    });
     const p = document.getElementById("bm-hover-pop");
     if (!p || !LAST_STATE) return;
     p.textContent = "";
@@ -887,6 +890,10 @@
 
   function toggleAppMenu(ev) {
     if (ev) ev.stopPropagation();
+    if (document.body.classList.contains("layout-horizontal")) {
+      send({ cmd: "open_app_menu" });
+      return;
+    }
     const pop = document.getElementById("app-menu-pop");
     if (!pop) { send({ cmd: "open_app_menu" }); return; }
     if (pop.classList.contains("open")) { pop.classList.remove("open"); return; }
@@ -894,6 +901,8 @@
     if (dl) dl.classList.remove("open");
     const ctx = document.getElementById("tab-ctx-menu");
     if (ctx) ctx.classList.remove("open");
+    const bm = document.getElementById("bm-hover-pop");
+    if (bm) bm.classList.remove("open");
     pop.textContent = "";
     const cur = LAST_STATE && LAST_STATE.tabs.find(t => t.id === LAST_STATE.active_tab);
     let zoomVal = (cur && cur.zoom) || 1;

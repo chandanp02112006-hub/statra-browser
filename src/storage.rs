@@ -445,7 +445,7 @@ fn default_close_tab_act() -> String { "mru".into() }
 fn default_sidebar_w() -> f64 { 268.0 }
 fn default_corner_radius() -> u32 { 10 }
 fn default_ui_scale() -> u32 { 100 }
-fn default_hibernate_mins() -> u64 { 15 }
+fn default_hibernate_mins() -> u64 { 60 }
 fn default_max_live_tabs() -> usize { 0 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -6,14 +6,15 @@ APPDIR="target/statra-browser.AppDir"
 OUT="statra-browser-${VERSION}-x86_64.AppImage"
 
 echo "[1/4] Building release binary..."
-cargo build --release
+cargo build --profile dist
 
 echo "[2/4] Assembling AppDir..."
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
-cp target/release/statra-browser "$APPDIR/usr/bin/statra-browser"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/512x512/apps" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
+cp target/dist/statra-browser "$APPDIR/usr/bin/statra-browser"
 chmod +x "$APPDIR/usr/bin/statra-browser"
-cp assets/statra-browser.svg "$APPDIR/statra-browser.svg"
+cp assets/statra-browser.png "$APPDIR/statra-browser.png"
+cp assets/statra-browser.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/statra-browser.png"
 cp assets/statra-browser.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/statra-browser.svg"
 
 cat > "$APPDIR/statra-browser.desktop" << 'DESK'

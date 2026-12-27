@@ -1022,6 +1022,7 @@
       rafId = requestAnimationFrame(step);
     }
 
+    let cachedWheelTarget = null, cachedScroller = null, cachedScrollerTs = 0;
     window.addEventListener('wheel', (e) => {
       if (!__zenSmoothEnabled || e.defaultPrevented || e.ctrlKey || e.metaKey) return;
       if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1040,7 +1041,15 @@
       if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }
       if (Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return;
 
-      const scroller = findScroller(e.target, dx, dy);
+      let scroller = null;
+      if (e.target === cachedWheelTarget && (now - cachedScrollerTs) < 180 && cachedScroller && (cachedScroller === document.scrollingElement || cachedScroller.isConnected)) {
+        scroller = cachedScroller;
+      } else {
+        scroller = findScroller(e.target, dx, dy);
+        cachedWheelTarget = e.target;
+        cachedScroller = scroller;
+        cachedScrollerTs = now;
+      }
       if (!scroller) return;
       const root = isRoot(scroller);
       const maxY = Math.max(0, (root ? (document.documentElement.scrollHeight - window.innerHeight) : (scroller.scrollHeight - scroller.clientHeight)));
@@ -1269,7 +1278,8 @@
       const sig = (document.title || '') + '|' + (heroUrl || '') + '|' + titleLine;
       if (window.__zenLastPreviewSig === sig) return;
       window.__zenLastPreviewSig = sig;
-      const dataUrl = c.toDataURL('image/jpeg', 0.60);
+      if (document.visibilityState !== 'visible') return;
+      const dataUrl = c.toDataURL('image/jpeg', 0.42);
       ipc({ cmd: 'tab_preview', preview: dataUrl || '', preview_img: heroUrl || '' });
     } catch (_) {}
   }

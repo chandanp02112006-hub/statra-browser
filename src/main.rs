@@ -233,7 +233,7 @@ fn main() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
-    let win_title = if incognito { "Statra — INCOGNITO" } else { "Statra" };
+    let win_title = if incognito { "statra-browser — INCOGNITO" } else { "statra-browser" };
     let window = std::rc::Rc::new(
         WindowBuilder::new()
             .with_title(win_title)

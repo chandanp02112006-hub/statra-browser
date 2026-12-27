@@ -2,8 +2,8 @@
 set -euo pipefail
 
 VERSION="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
-APPDIR="target/Statra.AppDir"
-OUT="Statra-${VERSION}-x86_64.AppImage"
+APPDIR="target/statra-browser.AppDir"
+OUT="statra-browser-${VERSION}-x86_64.AppImage"
 
 echo "[1/4] Building release binary..."
 cargo build --release
@@ -19,7 +19,7 @@ cp assets/statra-browser.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/stat
 cat > "$APPDIR/statra-browser.desktop" << 'DESK'
 [Desktop Entry]
 Type=Application
-Name=Statra
+Name=statra-browser
 Comment=Fast Rust desktop browser with Brave Shields and Zen UI
 Exec=statra-browser %U
 Icon=statra-browser

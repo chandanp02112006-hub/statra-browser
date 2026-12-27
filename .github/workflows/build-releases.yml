@@ -1,4 +1,4 @@
-name: Build Statra (Linux, Windows x64 & ARM64, macOS Apple Silicon)
+name: Build statra-browser (Linux, Windows x64 & ARM64, macOS Apple Silicon)
 
 on:
   workflow_dispatch:
@@ -26,8 +26,8 @@ jobs:
           ./build-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Statra-Linux-x86_64-AppImage
-          path: Statra-*.AppImage
+          name: statra-browser-linux-x86_64-appimage
+          path: statra-browser-*.AppImage
 
   windows-x64:
     runs-on: windows-latest
@@ -40,11 +40,11 @@ jobs:
         run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           cargo build --release
-          Copy-Item target\release\statra-browser.exe "Statra-$ver-windows-x64.exe"
+          Copy-Item target\release\statra-browser.exe "statra-browser-$ver-windows-x64.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: Statra-Windows-x64-EXE
-          path: Statra-*-windows-x64.exe
+          name: statra-browser-windows-x64-exe
+          path: statra-browser-*-windows-x64.exe
 
   windows-arm64:
     runs-on: windows-11-arm
@@ -57,11 +57,11 @@ jobs:
         run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
           cargo build --release
-          Copy-Item target\release\statra-browser.exe "Statra-$ver-windows-arm64.exe"
+          Copy-Item target\release\statra-browser.exe "statra-browser-$ver-windows-arm64.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: Statra-Windows-ARM64-EXE
-          path: Statra-*-windows-arm64.exe
+          name: statra-browser-windows-arm64-exe
+          path: statra-browser-*-windows-arm64.exe
 
   macos-apple-silicon:
     runs-on: macos-latest
@@ -73,17 +73,17 @@ jobs:
         run: |
           VER="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
           cargo build --release
-          APP="target/Statra.app"
+          APP="target/statra-browser.app"
           rm -rf "$APP"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/release/statra-browser "$APP/Contents/MacOS/statra-browser"
           chmod +x "$APP/Contents/MacOS/statra-browser"
-          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict>' '<key>CFBundleName</key><string>Statra</string>' '<key>CFBundleDisplayName</key><string>Statra</string>' '<key>CFBundleIdentifier</key><string>app.statra.browser</string>' "<key>CFBundleVersion</key><string>${VER}</string>" "<key>CFBundleShortVersionString</key><string>${VER}</string>" '<key>CFBundleExecutable</key><string>statra-browser</string>' '<key>CFBundlePackageType</key><string>APPL</string>' '<key>NSHighResolutionCapable</key><true/>' '</dict></plist>' > "$APP/Contents/Info.plist"
-          hdiutil create -volname "Statra ${VER}" -srcfolder "$APP" -ov -format UDZO "Statra-${VER}-macos-apple-silicon.dmg"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict>' '<key>CFBundleName</key><string>statra-browser</string>' '<key>CFBundleDisplayName</key><string>statra-browser</string>' '<key>CFBundleIdentifier</key><string>app.statra.browser</string>' "<key>CFBundleVersion</key><string>${VER}</string>" "<key>CFBundleShortVersionString</key><string>${VER}</string>" '<key>CFBundleExecutable</key><string>statra-browser</string>' '<key>CFBundlePackageType</key><string>APPL</string>' '<key>NSHighResolutionCapable</key><true/>' '</dict></plist>' > "$APP/Contents/Info.plist"
+          hdiutil create -volname "statra-browser ${VER}" -srcfolder "$APP" -ov -format UDZO "statra-browser-${VER}-macos-apple-silicon.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: Statra-macOS-AppleSilicon-DMG
-          path: Statra-*-macos-apple-silicon.dmg
+          name: statra-browser-macos-apple-silicon-dmg
+          path: statra-browser-*-macos-apple-silicon.dmg
 
   publish-release:
     needs: [ linux-appimage, windows-x64, windows-arm64, macos-apple-silicon ]

@@ -1,0 +1,1530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Statra Settings</title>
+<style>
+  :root {
+    --bg: #18181b;
+    --sidebar: #141417;
+    --card: #1f1f24;
+    --card-2: #24242a;
+    --border: rgba(255,255,255,0.09);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #38bdf8;
+    --accent-bg: rgba(56,189,248,0.16);
+    --danger: #ef4444;
+    --ok: #22c55e;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    font-size: 13.5px; overflow: hidden;
+  }
+  .layout { display: grid; grid-template-columns: 248px 1fr; height: 100vh; }
+
+  /* Left Navigation matching Zen Settings (image_ff2bf2.png) */
+  .nav {
+    background: var(--sidebar); border-right: 1px solid var(--border);
+    padding: 14px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px;
+  }
+  .search-wrap { position: relative; margin-bottom: 10px; }
+  .search-wrap span { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); opacity: .55; font-size: 13px; }
+  .search-in {
+    width: 100%; background: #1e1e23; border: 1px solid rgba(56,189,248,0.45);
+    color: var(--text); border-radius: 10px; padding: 8px 10px 8px 32px; font-size: 13px; outline: none;
+  }
+  .search-in:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,0.2); }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 11px; border-radius: 8px;
+    color: #d4d4d8; cursor: pointer; font-size: 13px; border: none; background: transparent;
+    width: 100%; text-align: left; transition: background .12s;
+  }
+  .nav-item:hover { background: rgba(255,255,255,0.06); color: #fff; }
+  .nav-item.active { background: rgba(255,255,255,0.11); color: #fff; font-weight: 600; }
+  .nav-item .ic { width: 18px; text-align: center; opacity: .82; }
+  .nav-item .ext-arr { margin-left: auto; opacity: .45; font-size: 11px; }
+  .nav-sep { height: 1px; background: var(--border); margin: 8px 6px; }
+
+  /* Right Content */
+  .main { overflow-y: auto; padding: 28px 40px 64px; }
+  .page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  h2 { margin: 22px 0 10px; font-size: 13.5px; font-weight: 600; color: #e4e4e7; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    overflow: hidden; margin-bottom: 14px;
+  }
+  .row {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 13px 16px; border-bottom: 1px solid var(--border);
+  }
+  .row:last-child { border-bottom: none; }
+  .row-l { flex: 1; min-width: 0; }
+  .row-title { font-weight: 500; color: var(--text); font-size: 13.5px; }
+  .row-sub { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.4; }
+  .banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 16px; margin-bottom: 16px;
+  }
+  .acct-av {
+    width: 38px; height: 38px; border-radius: 50%; background: #2c2d35;
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px; color: #fff;
+  }
+
+  /* Fix unreadable white-background selects in WebKitGTK (image_ff3338.png) */
+  select, input[type="text"], input[type="password"], input[type="number"], textarea {
+    appearance: none; -webkit-appearance: none; color-scheme: dark;
+    background-color: #16171c !important; color: #f3f4f6 !important;
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 8px;
+    padding: 7px 11px; font-size: 13px; outline: none; font-family: inherit;
+  }
+  select {
+    padding-right: 30px; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23d1d5db' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 10px center;
+  }
+  select option { background-color: #181920 !important; color: #f3f4f6 !important; }
+  select:focus, input:focus, textarea:focus { border-color: var(--accent); }
+
+  /* Zen Blue Pill Toggle Switch */
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; cursor: pointer; inset: 0; background: #3a3b44;
+    transition: .18s; border-radius: 999px;
+  }
+  .slider:before {
+    position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px;
+    background: #fff; transition: .18s; border-radius: 50%;
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(18px); }
+
+  .btn {
+    background: #2b2c34; color: #f3f4f6; border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 8px; padding: 7px 13px; font-size: 12.5px; font-weight: 500;
+    cursor: pointer; transition: background .12s;
+  }
+  .btn:hover { background: #363842; }
+  .btn.primary { background: var(--accent); color: #091018; border-color: transparent; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.danger { background: rgba(239,68,68,0.16); color: #fca5a5; border-color: rgba(239,68,68,0.3); }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px;
+    padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,0.08); color: #d1d5db;
+  }
+  .pill.ok { background: rgba(34,197,94,0.16); color: #86efac; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .theme-card {
+    background: var(--card); border: 2px solid var(--border); border-radius: 11px;
+    padding: 12px; cursor: pointer; display: flex; align-items: center; gap: 10px;
+  }
+  .theme-card.active { border-color: var(--accent); }
+  .swatch { width: 28px; height: 28px; border-radius: 8px; flex-shrink: 0; }
+  .kbd-in { width: 155px; text-align: center; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+  .sec { display: none; }
+  .sec.active { display: block; }
+  .search-results { display: none; }
+  .search-results.active { display: block; }
+  .status-box {
+    margin-top: 10px; padding: 9px 12px; border-radius: 9px;
+    background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.28);
+    color: #bae6fd; font-size: 12.5px;
+  }
+  .code-area { width: 100%; min-height: 90px; font-family: "JetBrains Mono", monospace; font-size: 12px; }
+  .space-icon-img { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="nav">
+    <div class="search-wrap">
+      <span>🔍</span>
+      <input id="settings-search" class="search-in" placeholder="Search settings..." />
+    </div>
+    <button class="nav-item active" data-sec="general"><span class="ic">⚙</span>General</button>
+    <button class="nav-item" data-sec="appearance"><span class="ic">🎨</span>Appearance</button>
+    <button class="nav-item" data-sec="vivaldi"><span class="ic">🎛</span>Customization</button>
+    <button class="nav-item" data-sec="tabs"><span class="ic">🗂</span>Tabs</button>
+    <button class="nav-item" data-sec="spaces"><span class="ic">📦</span>Containers &amp; Spaces</button>
+    <button class="nav-item" data-sec="links"><span class="ic">🔗</span>Links</button>
+    <button class="nav-item" data-sec="search"><span class="ic">🔍</span>Search</button>
+    <button class="nav-item" data-sec="language"><span class="ic">🔊</span>Language &amp; Read Aloud</button>
+    <button class="nav-item" data-sec="shortcuts"><span class="ic">⌨</span>Shortcuts</button>
+    <button class="nav-item" data-sec="advanced"><span class="ic">🚩</span>Advanced &amp; Flags</button>
+    <div class="nav-sep"></div>
+    <button class="nav-item" data-sec="privacy"><span class="ic">🛡</span>Privacy &amp; Security<span class="ext-arr">↗</span></button>
+    <button class="nav-item" data-sec="passwords"><span class="ic">🔑</span>Passwords &amp; Autofill<span class="ext-arr">↗</span></button>
+    <button class="nav-item" data-sec="permissions"><span class="ic">🎚</span>Permissions<span class="ext-arr">↗</span></button>
+    <button class="nav-item" data-sec="accessibility"><span class="ic">♿</span>Accessibility<span class="ext-arr">↗</span></button>
+    <div class="nav-sep"></div>
+    <button class="nav-item" data-sec="mods"><span class="ic">🖌</span>Mods<span class="ext-arr">↗</span></button>
+    <button class="nav-item" data-sec="ai_ext"><span class="ic">🧩</span>AI &amp; Extensions<span class="ext-arr">↗</span></button>
+    <button class="nav-item" data-sec="sync"><span class="ic">☁</span>Cloud Sync</button>
+    <button class="nav-item" data-sec="donate"><span class="ic">♡</span>Donate</button>
+    <button class="nav-item" data-sec="about"><span class="ic">ⓘ</span>About Statra</button>
+  </aside>
+
+  <main class="main">
+    <div id="search-results" class="search-results">
+      <div class="page-head"><h1 id="search-heading">Search Results</h1></div>
+      <div id="search-list" class="card"></div>
+    </div>
+
+    <!-- GENERAL -->
+    <section id="sec-general" class="sec active">
+      <div class="page-head"><h1>General</h1></div>
+      <div class="banner">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="color:#f43f5e;font-size:16px">♥</span>
+          <span>Statra works best as your default browser</span>
+        </div>
+        <button class="btn" id="btn-default-browser">Set Statra as Default</button>
+      </div>
+
+      <h2>Account</h2>
+      <div class="card">
+        <div class="row">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="acct-av" id="acct-initial">Z</div>
+            <div>
+              <div class="row-title" id="acct-name">Statra Profile</div>
+              <div class="row-sub" id="acct-email">Not connected — configure in Cloud Sync</div>
+            </div>
+          </div>
+          <button class="btn" onclick="openSection('sync')">Manage Account</button>
+        </div>
+        <div class="row">
+          <div class="row-title">Sync</div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="row-sub" id="gen-sync-time">● Ready</span>
+            <button class="btn" onclick="openSection('sync')">Sync Settings...</button>
+          </div>
+        </div>
+      </div>
+
+      <h2>Startup</h2>
+      <div class="card">
+        <div class="row" data-search="open previous windows and tabs restore session startup">
+          <div class="row-l">
+            <div class="row-title">Open previous windows and tabs</div>
+            <div class="row-sub">Restore all spaces, folders, and open tabs automatically after restart</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-restore"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="continue where you left off startup">
+          <div class="row-l">
+            <div class="row-title">Continue where you left off</div>
+            <div class="row-sub">Reopen the exact last active tab and sidebar customization on launch</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-continue"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="always check if zen is your default browser">
+          <div class="row-l"><div class="row-title">Always check if Statra is your default browser</div></div>
+          <label class="switch"><input type="checkbox" id="chk-default-check"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="warn before quitting with ctrl+q">
+          <div class="row-l"><div class="row-title">Warn before quitting with Ctrl+Q</div></div>
+          <label class="switch"><input type="checkbox" id="chk-warn-quit"><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <h2>Downloads</h2>
+      <div class="card">
+        <div class="row" data-search="download location folder">
+          <div class="row-l">
+            <div class="row-title">Download location</div>
+            <div class="row-sub" id="dl-path-sub">~/Downloads</div>
+          </div>
+          <input type="text" id="inp-dl-dir" style="width:240px" />
+        </div>
+      </div>
+    </section>
+
+    <!-- APPEARANCE -->
+    <section id="sec-appearance" class="sec">
+      <div class="page-head"><h1>Appearance</h1></div>
+      <h2>Themes</h2>
+      <div class="grid-2" id="theme-grid"></div>
+      <div class="card" style="margin-top:12px">
+        <div class="row" data-search="custom theme accent color picker">
+          <div class="row-l">
+            <div class="row-title">Custom Space Accent Color</div>
+            <div class="row-sub">Pick any custom color for the active Space theme</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="color" id="custom-theme-color" value="#8b5cf6" style="width:42px;height:32px;border:none;background:none;cursor:pointer" />
+            <button class="btn sm primary" onclick="send({cmd:'set_theme',theme:'custom',accent:document.getElementById('custom-theme-color').value})">Apply Color</button>
+          </div>
+        </div>
+      </div>
+      <h2>Browser Border &amp; Image Themes</h2>
+      <div class="grid-2" id="img-theme-grid"></div>
+      <div class="card" style="margin-top:10px">
+        <div class="row" data-search="upload custom image theme wallpaper edge">
+          <div class="row-l">
+            <div class="row-title">Upload Custom Image Theme</div>
+            <div class="row-sub">Use any local photo or wallpaper as your browser border &amp; chrome frame</div>
+          </div>
+          <input type="file" id="inp-custom-img-theme" accept="image/*" style="width:210px;font-size:11.5px" />
+        </div>
+      </div>
+
+      <h2>Tab Bar Layout (Vertical / Horizontal + Zen Mode)</h2>
+      <div class="card">
+        <div class="row" data-search="vertical horizontal tab bar layout zen chrome edge">
+          <div class="row-l">
+            <div class="row-title">Tab Bar Orientation</div>
+            <div class="row-sub">Switch between Vertical Sidebar and uncluttered Horizontal Top Bar (both support Compact Mode)</div>
+          </div>
+          <select id="sel-tab-layout">
+            <option value="vertical">Vertical Sidebar</option>
+            <option value="horizontal">Horizontal Top Bar (Default)</option>
+          </select>
+        </div>
+      </div>
+
+      <h2>Customize Sidebar &amp; Horizontal Toolbar (Chrome / Edge Style)</h2>
+      <div class="card">
+        <div class="row" data-search="toolbar back forward buttons"><div class="row-l"><div class="row-title">Back &amp; Forward Buttons</div></div><label class="switch"><input type="checkbox" id="tb-bf"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar split view button"><div class="row-l"><div class="row-title">Split View Button</div></div><label class="switch"><input type="checkbox" id="tb-split"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar read aloud button"><div class="row-l"><div class="row-title">Read Aloud Button (Edge TTS)</div></div><label class="switch"><input type="checkbox" id="tb-read"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar ai summarize button"><div class="row-l"><div class="row-title">AI Summarize Button</div></div><label class="switch"><input type="checkbox" id="tb-ai"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar brave shields button"><div class="row-l"><div class="row-title">Brave Shields Counter</div></div><label class="switch"><input type="checkbox" id="tb-shields"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar incognito window button"><div class="row-l"><div class="row-title">Incognito Window Button</div></div><label class="switch"><input type="checkbox" id="tb-incog"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar downloads button"><div class="row-l"><div class="row-title">Downloads Button</div></div><label class="switch"><input type="checkbox" id="tb-dl"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar spaces bar"><div class="row-l"><div class="row-title">Spaces Bar</div></div><label class="switch"><input type="checkbox" id="tb-spaces"><span class="slider"></span></label></div>
+        <div class="row" data-search="toolbar pinned apps essentials"><div class="row-l"><div class="row-title">Pinned Apps (Essentials)</div></div><label class="switch"><input type="checkbox" id="tb-ess"><span class="slider"></span></label></div>
+      </div>
+
+      <h2>Typography &amp; Compact Mode Motion</h2>
+      <div class="card">
+        <div class="row" data-search="ui font family jetbrains mono inter serif">
+          <div class="row-l">
+            <div class="row-title">UI Font</div>
+            <div class="row-sub">Applies to sidebar, menus, and settings</div>
+          </div>
+          <select id="sel-font">
+            <option value="system">System Sans</option>
+            <option value="serif">Classic Serif (Statra Custom uiFont)</option>
+            <option value="mono">JetBrains Mono</option>
+            <option value="inter">Inter</option>
+          </select>
+        </div>
+        <div class="row" data-search="compact mode animation speed duration ms">
+          <div class="row-l">
+            <div class="row-title">Compact Mode Animation Speed</div>
+            <div class="row-sub">Synchronized sidebar + webpage slide duration (<span id="lbl-anim-ms">320</span> ms)</div>
+          </div>
+          <input type="range" id="rng-anim" min="150" max="550" step="10" style="width:180px" />
+        </div>
+      </div>
+    </section>
+
+
+    <!-- VIVALDI CUSTOMIZATION -->
+    <section id="sec-vivaldi" class="sec">
+      <div class="page-head">
+        <h1>Customization</h1>
+        <button class="btn sm" onclick="send({cmd:'reset_vivaldi'})">Reset Defaults</button>
+      </div>
+
+      <h2>Tab Bar &amp; Interface Layout</h2>
+      <div class="card">
+        <div class="row" data-search="minimal mode centered search bar inline tabs single row">
+          <div class="row-l">
+            <div class="row-title">Minimal Mode</div>
+            <div class="row-sub">Place tabs and the search bar side-by-side in one sleek row with the search bar centered</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-minimal"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="show hide bookmarks bar toggle ctrl shift b">
+          <div class="row-l">
+            <div class="row-title">Show Bookmarks</div>
+            <div class="row-sub">Show or hide bookmarks across the browser (toggle anytime with Ctrl+Shift+B)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-show-bm" checked><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="bookmarks bar folders stacked hover library popover style">
+          <div class="row-l">
+            <div class="row-title">Bookmarks Display Style</div>
+            <div class="row-sub">Show bookmarks as a separate bar (default), grouped in folders, stacked like Spaces, or as a hover Library popover</div>
+          </div>
+          <select id="viv-bm-mode">
+            <option value="bar">Bookmarks Bar (Default)</option>
+            <option value="folders">Bookmark Folders Bar</option>
+            <option value="stacked">Stacked Pill (like Spaces)</option>
+            <option value="hover">Hover Library Popover</option>
+            <option value="hidden">Hidden (Do Not Show)</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi tab bar position left right top bottom">
+          <div class="row-l">
+            <div class="row-title">Tab Bar Position</div>
+            <div class="row-sub">Place the tab bar on any of the 4 window edges (all support Compact Mode)</div>
+          </div>
+          <select id="viv-tab-pos">
+            <option value="left">Left (Vertical)</option>
+            <option value="right">Right Side</option>
+            <option value="top">Top (Horizontal Default)</option>
+            <option value="bottom">Bottom (Horizontal)</option>
+          </select>
+        </div>
+        <div class="row" data-search="default startup layout tab bar reset position">
+          <div class="row-l">
+            <div class="row-title">Default Layout (Used on Reset)</div>
+            <div class="row-sub">Horizontal Top (Standard) is the factory default — change it here anytime</div>
+          </div>
+          <select id="viv-def-pos">
+            <option value="top">Top Horizontal (Standard Default)</option>
+            <option value="left">Left Vertical</option>
+            <option value="right">Right Vertical</option>
+            <option value="bottom">Bottom Horizontal</option>
+          </select>
+        </div>
+        <div class="row" data-search="default startup zen compact mode non zen">
+          <div class="row-l">
+            <div class="row-title">Start in Compact Mode by Default</div>
+            <div class="row-sub">Off by default (standard bar); turn on to auto-hide bar on launch</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-def-compact"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="zen mode float overlay sidebar horizontal bar do not move page">
+          <div class="row-l">
+            <div class="row-title">Float Bar Over Page in Zen Mode</div>
+            <div class="row-sub">In Zen Mode (Vertical or Horizontal), peeking the sidebar or top bar floats over the open page without moving or resizing it</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-zen-float"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="zen mode translucent transparent glass hover sidebar horizontal bar">
+          <div class="row-l">
+            <div class="row-title">Translucent Bar on Hover (Zen Mode)</div>
+            <div class="row-sub">Make the vertical sidebar and horizontal top bar translucent only while peeking on hover in Zen Mode</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-zen-translucent"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi sidebar width size px">
+          <div class="row-l">
+            <div class="row-title">Sidebar Width</div>
+            <div class="row-sub">Adjust vertical sidebar width (<span id="lbl-viv-sbw">268</span> px)</div>
+          </div>
+          <input type="range" id="viv-sbw" min="220" max="360" step="4" style="width:180px" />
+        </div>
+        <div class="row" data-search="vivaldi address bar position top bottom">
+          <div class="row-l">
+            <div class="row-title">Address Bar Position</div>
+            <div class="row-sub">Show the URL bar at the top or bottom in Horizontal mode (vertical sidebar always keeps it at the top)</div>
+          </div>
+          <select id="viv-addr-pos">
+            <option value="top">Top (Default)</option>
+            <option value="bottom">Bottom</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi corner rounding border radius">
+          <div class="row-l">
+            <div class="row-title">Corner Rounding</div>
+            <div class="row-sub">Adjust roundness of tabs, buttons, and address bar (<span id="lbl-viv-rad">10</span> px)</div>
+          </div>
+          <input type="range" id="viv-rad" min="0" max="18" step="1" style="width:180px" />
+        </div>
+        <div class="row" data-search="vivaldi ui density compact normal spacious">
+          <div class="row-l">
+            <div class="row-title">User Interface Density</div>
+            <div class="row-sub">Control spacing around tabs and controls</div>
+          </div>
+          <select id="viv-density">
+            <option value="single">Ultra-Compact (Single Row Minimal)</option>
+            <option value="compact">Compact (Slim Interface)</option>
+            <option value="normal">Regular (Default)</option>
+            <option value="spacious">Spacious</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi ui zoom scale interface size">
+          <div class="row-l">
+            <div class="row-title">User Interface Zoom</div>
+            <div class="row-sub">Scale sidebar and toolbar size (<span id="lbl-viv-scale">100</span>%)</div>
+          </div>
+          <input type="range" id="viv-scale" min="85" max="125" step="5" style="width:180px" />
+        </div>
+        <div class="row" data-search="vivaldi status bar bottom zoom shields">
+          <div class="row-l">
+            <div class="row-title">Show Status Bar</div>
+            <div class="row-sub">Display compact tab count, zoom %, and Shields counter at bottom of sidebar</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-status"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi panel auto close compact">
+          <div class="row-l">
+            <div class="row-title">Auto-Close Compact Panel on Tab Click</div>
+            <div class="row-sub">Immediately tuck away the peeking bar when you pick a tab</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-autoclose"><span class="slider"></span></label>
+        </div>
+      </div>
+
+      <h2>Tab Behavior &amp; Memory Saver</h2>
+      <div class="card">
+        <div class="row" data-search="vivaldi new tab position end after active">
+          <div class="row-l">
+            <div class="row-title">New Tab Position</div>
+            <div class="row-sub">Where newly opened tabs appear in the tab list</div>
+          </div>
+          <select id="viv-newtab-pos">
+            <option value="end">As Last Tab (Default)</option>
+            <option value="after_active">After Active Tab</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi close tab activation recently used mru previous">
+          <div class="row-l">
+            <div class="row-title">Close Tab Activation</div>
+            <div class="row-sub">Which tab activates when you close the current tab</div>
+          </div>
+          <select id="viv-close-act">
+            <option value="mru">Activate Recently Used Tab (MRU)</option>
+            <option value="previous">Activate Last Tab in List</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi double click close tab">
+          <div class="row-l">
+            <div class="row-title">Close Tab on Double-Click</div>
+            <div class="row-sub">Double-click any tab in the bar to close it</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-dblclose"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi show tab close button x">
+          <div class="row-l">
+            <div class="row-title">Display Close Button on Tabs</div>
+            <div class="row-sub">Show the × button on tabs (hide for cleaner look)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-showx"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi hibernate unload idle tabs ram memory saver">
+          <div class="row-l">
+            <div class="row-title">Auto-Hibernate Inactive Tabs</div>
+            <div class="row-sub">Automatically sleep background tabs to save RAM and battery</div>
+          </div>
+          <select id="viv-hibernate">
+            <option value="5">After 5 minutes</option>
+            <option value="15">After 15 minutes (Default)</option>
+            <option value="30">After 30 minutes</option>
+            <option value="60">After 60 minutes</option>
+            <option value="0">Never (Manual Unload Only)</option>
+          </select>
+        </div>
+        <div class="row" data-search="vivaldi max live tabs ram budget memory">
+          <div class="row-l">
+            <div class="row-title">Max Live Tabs in RAM</div>
+            <div class="row-sub">Enter 0 for Unlimited live tabs, or any number you want as your RAM cap</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <input type="number" id="viv-maxlive" min="0" step="1" style="width:92px" placeholder="0" />
+            <button class="btn sm" onclick="document.getElementById('viv-maxlive').value='0';saveVivaldi();">Unlimited</button>
+          </div>
+        </div>
+      </div>
+
+      <h2>Mouse Gestures &amp; Quick Commands</h2>
+      <div class="card">
+        <div class="row" data-search="vivaldi mouse gestures right click drag back forward">
+          <div class="row-l">
+            <div class="row-title">Mouse Gestures</div>
+            <div class="row-sub">Hold Right-Click + drag Left (Back), Right (Forward), Up (New Tab), Down (Close Tab)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-mg"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi rocker gestures mouse back forward">
+          <div class="row-l">
+            <div class="row-title">Rocker Gestures</div>
+            <div class="row-sub">Hold Right-Click + tap Left-Click (Back); hold Left + tap Right (Forward)</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-rg"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="vivaldi quick commands f2 spotlight">
+          <div class="row-l">
+            <div class="row-title">Quick Commands (F2)</div>
+            <div class="row-sub">Press F2 on any page to open Spotlight Quick Commands</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="viv-f2"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- TABS -->
+    <section id="sec-tabs" class="sec">
+      <div class="page-head"><h1>Tabs</h1></div>
+      <div class="card">
+        <div class="row" data-search="alt+tab ctrl+tab tab switcher preview strip">
+          <div class="row-l">
+            <div class="row-title">Visual Alt+Tab / Ctrl+Tab Preview Switcher</div>
+            <div class="row-sub">Show horizontal preview strip over the page and auto-open on key release</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-alttab"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="cycle include tabs in other spaces">
+          <div class="row-l">
+            <div class="row-title">Include tabs from other Spaces when cycling</div>
+            <div class="row-sub">Allow Alt+Tab / Ctrl+Tab to switch across all Spaces</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-cycle-spaces"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="cycle include unloaded tabs sleeping">
+          <div class="row-l">
+            <div class="row-title">Include unloaded tabs when cycling</div>
+            <div class="row-sub">Unloaded tabs appear greyed out and wake automatically if selected</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-cycle-unloaded"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- CONTAINERS & SPACES -->
+    <section id="sec-spaces" class="sec">
+      <div class="page-head"><h1>Containers &amp; Spaces</h1><span class="pill" id="space-count-pill">3 / 6 Spaces</span></div>
+      <div class="card" id="spaces-list"></div>
+      <h2>Create New Space</h2>
+      <div class="card">
+        <div class="row">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%">
+            <input type="text" id="new-ws-name" placeholder="Space name (e.g. Work)" style="flex:1;min-width:140px" />
+            <input type="text" id="new-ws-icon" placeholder="Emoji / Symbol" value="✨" style="width:90px;text-align:center" />
+            <input type="file" id="new-ws-img" accept="image/*" style="width:170px;font-size:11px" title="Convert image to icon" />
+            <input type="color" id="new-ws-color" value="#38bdf8" style="width:40px;height:34px;border:none;background:none" />
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px">
+              <input type="checkbox" id="new-ws-iso" /> Isolated Account
+            </label>
+            <button class="btn primary" id="btn-create-ws">+ Add Space</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LINKS -->
+    <section id="sec-links" class="sec">
+      <div class="page-head"><h1>Links</h1></div>
+      <div class="card">
+        <div class="row" data-search="open links in tabs instead of new windows">
+          <div class="row-l"><div class="row-title">Open external links in tabs instead of new windows</div></div>
+          <label class="switch"><input type="checkbox" id="chk-links-tabs"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="open links in background">
+          <div class="row-l"><div class="row-title">Open new links in background tabs</div></div>
+          <label class="switch"><input type="checkbox" id="chk-links-bg"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- SEARCH -->
+    <section id="sec-search" class="sec">
+      <div class="page-head"><h1>Search</h1></div>
+      <div class="card">
+        <div class="row" data-search="default search engine brave duckduckgo google startpage">
+          <div class="row-l">
+            <div class="row-title">Default Search Engine</div>
+            <div class="row-sub">Used by Spotlight Search, the URL bar, and right-click direct Search</div>
+          </div>
+          <select id="sel-engine">
+            <option value="brave">Brave Search (Private)</option>
+            <option value="ddg">DuckDuckGo</option>
+            <option value="google">Google</option>
+            <option value="startpage">Startpage</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- LANGUAGE & BUILT-IN EDGE TTS VOICE DOWNLOADER -->
+    <section id="sec-language" class="sec">
+      <div class="page-head"><h1>Language &amp; Built-in Read Aloud (Edge TTS)</h1></div>
+      <div class="card">
+        <div class="row" data-search="browser language spellcheck">
+          <div class="row-l">
+            <div class="row-title">Browser Language</div>
+            <div class="row-sub">Preferred language for pages and spellchecking</div>
+          </div>
+          <select id="sel-lang">
+            <option value="en-US">English (United States)</option>
+            <option value="en-IN">English (India)</option>
+            <option value="en-GB">English (United Kingdom)</option>
+            <option value="hi-IN">Hindi (India)</option>
+            <option value="kn-IN">Kannada (India)</option>
+          </select>
+        </div>
+        <div class="row" data-search="read aloud speed rate edge tts">
+          <div class="row-l">
+            <div class="row-title">Read-Aloud Speaking Speed</div>
+            <div class="row-sub">Applies to built-in Edge Neural TTS on the active page</div>
+          </div>
+          <select id="sel-tts-rate">
+            <option value="-20%">0.8x (Slower)</option>
+            <option value="+0%">1.0x (Normal)</option>
+            <option value="+15%">1.15x (Crisp)</option>
+            <option value="+30%">1.3x (Fast)</option>
+            <option value="+50%">1.5x (Very Fast)</option>
+          </select>
+        </div>
+      </div>
+
+      <h2>Download Edge TTS Voices Individually (Keeps Browser Small)</h2>
+      <div class="row-sub" style="margin-bottom:10px">
+        No terminal commands needed. Download only the voices you want — the first download automatically sets up the lightweight Edge TTS engine inside Statra.
+      </div>
+      <div id="voice-status-box" class="status-box" style="display:none"></div>
+      <div class="card" id="voices-list" style="margin-top:10px"></div>
+    </section>
+
+    <!-- KEYBOARD SHORTCUTS (MANUAL TYPE + RECORD + RESET) -->
+    <section id="sec-shortcuts" class="sec">
+      <div class="page-head">
+        <h1>Keyboard Shortcuts</h1>
+        <button class="btn" id="btn-reset-all-shortcuts">Reset All to Defaults</button>
+      </div>
+      <div class="row-sub" style="margin-bottom:12px">
+        Type any shortcut manually (e.g. <code>Ctrl+Shift+K</code> or <code>Alt+P</code>) and press Enter or click Save. Standard shortcuts like <code>Ctrl+1..6</code> (Spaces) and <code>F5</code> (Reload) also work automatically.
+      </div>
+      <div class="card" id="shortcuts-list"></div>
+    </section>
+
+    <!-- ADVANCED & FLAGS -->
+    <section id="sec-advanced" class="sec">
+      <div class="page-head">
+        <h1>Advanced &amp; Browser Flags (statra://flags)</h1>
+        <button class="btn" id="btn-reset-flags">Reset All Flags</button>
+      </div>
+      <h2>Network &amp; Privacy Routing</h2>
+      <div class="card">
+        <div class="row" data-search="dns over https doh cloudflare quad9">
+          <div class="row-l"><div class="row-title">DNS over HTTPS (DoH)</div></div>
+          <label class="switch"><input type="checkbox" id="chk-doh"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="force https upgrades">
+          <div class="row-l"><div class="row-title">Always Force HTTPS</div></div>
+          <label class="switch"><input type="checkbox" id="chk-force-https"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="user agent preset firefox chrome">
+          <div class="row-l"><div class="row-title">User-Agent Masking</div></div>
+          <select id="sel-ua">
+            <option value="default">Default (Statra WebKit)</option>
+            <option value="firefox">Firefox Linux</option>
+            <option value="chrome">Chrome Linux</option>
+          </select>
+        </div>
+        <div class="row" data-search="proxy mode host">
+          <div class="row-l"><div class="row-title">Proxy</div></div>
+          <div style="display:flex;gap:8px">
+            <select id="sel-proxy">
+              <option value="system">System Proxy</option>
+              <option value="direct">Direct (No Proxy)</option>
+              <option value="manual">Manual</option>
+            </select>
+            <input type="text" id="inp-proxy-host" placeholder="http://127.0.0.1:8080" style="width:180px" />
+          </div>
+        </div>
+      </div>
+
+      <h2>Experimental Flags</h2>
+      <div class="card" id="flags-list"></div>
+    </section>
+
+    <!-- PRIVACY & SECURITY (BRAVE SHIELDS) -->
+    <section id="sec-privacy" class="sec">
+      <div class="page-head"><h1>Privacy &amp; Security (Brave Shields)</h1></div>
+      <div class="card">
+        <div class="row" data-search="brave shields tracking protection ads trackers">
+          <div class="row-l">
+            <div class="row-title">Brave Shields Enabled for <span id="sh-host">current site</span></div>
+            <div class="row-sub">Powered by native Rust adblock-rust engine</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="sh-en"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="block ads and trackers">
+          <div class="row-l"><div class="row-title">Block Ads &amp; Trackers</div></div>
+          <label class="switch"><input type="checkbox" id="sh-ads"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="fingerprint protection farbling">
+          <div class="row-l"><div class="row-title">Fingerprint Protection (Farbling)</div></div>
+          <label class="switch"><input type="checkbox" id="sh-fp"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="cookie banner blocker">
+          <div class="row-l"><div class="row-title">Block Cookie Consent Banners</div></div>
+          <label class="switch"><input type="checkbox" id="sh-cookie"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="strict script blocking">
+          <div class="row-l"><div class="row-title">Strict Script Blocking</div></div>
+          <label class="switch"><input type="checkbox" id="sh-scripts"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="clear browsing history">
+          <div class="row-l"><div class="row-title">Browsing History</div><div class="row-sub" id="hist-count">0 entries</div></div>
+          <button class="btn danger" id="btn-clear-hist">Clear History</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PASSWORDS & AUTOFILL -->
+    <section id="sec-passwords" class="sec">
+      <div class="page-head"><h1>Passwords &amp; Autofill</h1></div>
+      <div class="card">
+        <div class="row" data-search="autofill addresses forms passwords">
+          <div class="row-l">
+            <div class="row-title">Enable Form Autofill</div>
+            <div class="row-sub">Isolated per Space when Isolated Account is enabled</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-autofill"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- PERMISSIONS -->
+    <section id="sec-permissions" class="sec">
+      <div class="page-head"><h1>Site Permissions</h1></div>
+      <div class="card">
+        <div class="row">
+          <div class="row-l"><div class="row-title">Microphone (<span id="perm-host-1">site</span>)</div></div>
+          <label class="switch"><input type="checkbox" id="perm-mic"><span class="slider"></span></label>
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Notifications (<span id="perm-host-2">site</span>)</div></div>
+          <label class="switch"><input type="checkbox" id="perm-notif"><span class="slider"></span></label>
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Camera (<span id="perm-host-3">site</span>)</div></div>
+          <label class="switch"><input type="checkbox" id="perm-cam"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACCESSIBILITY -->
+    <section id="sec-accessibility" class="sec">
+      <div class="page-head"><h1>Accessibility</h1></div>
+      <div class="card">
+        <div class="row" data-search="smooth scrolling accessibility">
+          <div class="row-l"><div class="row-title">Smooth Scrolling</div></div>
+          <label class="switch"><input type="checkbox" id="chk-smooth"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="reduce motion animations accessibility">
+          <div class="row-l"><div class="row-title">Reduce Motion</div></div>
+          <label class="switch"><input type="checkbox" id="chk-reduced"><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="spellcheck accessibility">
+          <div class="row-l"><div class="row-title">Check Spelling as You Type</div></div>
+          <label class="switch"><input type="checkbox" id="chk-spell"><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODS -->
+    <section id="sec-mods" class="sec">
+      <div class="page-head"><h1>Statra Mods</h1></div>
+      <div class="card" id="mods-list"></div>
+      <h2>Add Custom Mod</h2>
+      <div class="card">
+        <div class="row" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div style="display:flex;gap:8px">
+            <input type="text" id="mod-name" placeholder="Mod name" style="flex:1" />
+            <input type="text" id="mod-desc" placeholder="Short description" style="flex:2" />
+          </div>
+          <textarea id="mod-css" class="code-area" placeholder="Custom CSS rules..."></textarea>
+          <div><button class="btn primary" id="btn-add-mod">+ Add Mod</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI & EXTENSIONS -->
+    <section id="sec-ai_ext" class="sec">
+      <div class="page-head"><h1>Extensions &amp; AI</h1></div>
+      <div class="card" style="padding:14px 16px;margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+          <div>
+            <div class="row-title">Compatible Web Stores</div>
+            <div class="row-sub">Supports content-script &amp; CSS WebExtensions (.xpi from Firefox AMO, .crx / .zip / unpacked from Chrome Web Store) and .user.js userscripts.</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn" onclick="send({cmd:'new_tab',url:'https://addons.mozilla.org'})">Firefox Add-ons</button>
+            <button class="btn" onclick="send({cmd:'new_tab',url:'https://chromewebstore.google.com'})">Chrome Web Store</button>
+            <button class="btn" onclick="send({cmd:'new_tab',url:'https://greasyfork.org'})">GreasyFork</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input type="text" id="ext-install-path" placeholder="Path to downloaded .xpi, .crx, .zip, .user.js, or unpacked folder (e.g. ~/Downloads/ext.xpi)" style="flex:1" />
+          <button class="btn primary" id="btn-install-ext">Install</button>
+        </div>
+      </div>
+      <h2>Installed Extensions</h2>
+      <div class="card" id="ext-list"></div>
+      <h2>AI Assistant (Page Summary &amp; Explain)</h2>
+      <div class="card">
+        <div class="row">
+          <div class="row-l"><div class="row-title">AI Provider</div></div>
+          <select id="sel-ai-prov">
+            <option value="gemini">Google Gemini API (gemini-2.5-flash)</option>
+            <option value="ollama">Local Ollama (localhost:11434)</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Gemini API Key</div></div>
+          <input type="password" id="inp-ai-key" placeholder="AIza..." style="width:280px" />
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Ollama Model</div></div>
+          <input type="text" id="inp-ollama-model" placeholder="llama3.2" style="width:200px" />
+        </div>
+        <div class="row">
+          <div class="row-l"></div>
+          <button class="btn primary" id="btn-save-ai">Save AI Settings</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CLOUD SYNC -->
+    <section id="sec-sync" class="sec">
+      <div class="page-head"><h1>Cloud Sync</h1></div>
+      <div class="card">
+        <div class="row">
+          <div class="row-l"><div class="row-title">Sync Provider</div><div class="row-sub">Replaces/deletes previous snapshot automatically when saving a new one</div></div>
+          <select id="sel-sync-prov">
+            <option value="github">GitHub Gist (Private)</option>
+            <option value="gdrive">Google Drive</option>
+            <option value="local">Email / Portable Local JSON</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Account Name</div></div>
+          <input type="text" id="inp-sync-name" placeholder="Your name" style="width:260px" />
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Email</div></div>
+          <input type="text" id="inp-sync-email" placeholder="you@example.com" style="width:260px" />
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Access Token (GitHub PAT / Google OAuth)</div></div>
+          <input type="password" id="inp-sync-token" placeholder="Token..." style="width:260px" />
+        </div>
+        <div class="row">
+          <div class="row-l"><div class="row-title">Remote Snapshot File / Gist ID</div></div>
+          <input type="text" id="inp-sync-fid" placeholder="Auto-filled after first sync" style="width:260px" />
+        </div>
+        <div class="row">
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="btn-save-sync">Save Account</button>
+            <button class="btn primary" id="btn-sync-now">☁ Sync Now</button>
+            <button class="btn" id="btn-sync-restore">⬇ Restore Backup</button>
+          </div>
+          <span class="row-sub" id="sync-last">Never synced</span>
+        </div>
+      </div>
+      <div id="sync-status-box" class="status-box" style="display:none"></div>
+    </section>
+
+    <!-- DONATE -->
+    <section id="sec-donate" class="sec">
+      <div class="page-head"><h1>Support Statra</h1></div>
+      <div class="card">
+        <div class="row">
+          <div class="row-l">
+            <div class="row-title">100% Pure Rust, Open &amp; Privacy-First</div>
+            <div class="row-sub">Support independent development and help keep Statra fast and ad-free.</div>
+          </div>
+          <button class="btn primary" onclick="send({cmd:'new_tab', url:'https://github.com/sponsors'})">♥ Sponsor Project</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABOUT -->
+    <section id="sec-about" class="sec">
+      <div class="page-head"><h1>About Statra</h1></div>
+      <div class="card">
+        <div class="row"><div class="row-title">Version</div><span class="pill ok" id="about-ver">v0.73</span></div>
+        <div class="row"><div class="row-title">Engine</div><span class="row-sub">100% Pure Rust · tao + wry + adblock-rust</span></div>
+        <div class="row"><div class="row-title">Config Directory</div><span class="row-sub" id="about-dir">~/.config/zen-rust-browser</span></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+let SNAP = null;
+let pendingWsImg = '';
+
+function send(payload) {
+  if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
+}
+
+function openSection(sec) {
+  document.getElementById('settings-search').value = '';
+  document.getElementById('search-results').classList.remove('active');
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.sec === sec));
+  document.querySelectorAll('.sec').forEach(s => s.classList.toggle('active', s.id === 'sec-' + sec));
+}
+window.__ZEN_SETTINGS_SECTION = openSection;
+
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.onclick = () => openSection(btn.dataset.sec);
+});
+
+// Live Settings Search across all sections
+document.getElementById('settings-search').addEventListener('input', (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  const sr = document.getElementById('search-results');
+  const sl = document.getElementById('search-list');
+  if (!q) {
+    sr.classList.remove('active');
+    const activeNav = document.querySelector('.nav-item.active');
+    openSection(activeNav ? activeNav.dataset.sec : 'general');
+    return;
+  }
+  document.querySelectorAll('.sec').forEach(s => s.classList.remove('active'));
+  sr.classList.add('active');
+  const matches = [];
+  document.querySelectorAll('.sec').forEach(sec => {
+    const secId = sec.id.replace('sec-', '');
+    const secTitle = (sec.querySelector('h1') || {}).textContent || secId;
+    sec.querySelectorAll('.row').forEach(row => {
+      const hay = ((row.dataset.search || '') + ' ' + row.textContent).toLowerCase();
+      if (hay.includes(q)) {
+        const title = (row.querySelector('.row-title') || {}).textContent || row.textContent.slice(0, 60);
+        const sub = (row.querySelector('.row-sub') || {}).textContent || '';
+        matches.push({ secId, secTitle, title, sub });
+      }
+    });
+  });
+  document.getElementById('search-heading').textContent = `Search Results (${matches.length})`;
+  sl.innerHTML = matches.length
+    ? matches.map(m => `
+        <div class="row" style="cursor:pointer" onclick="openSection('${m.secId}')">
+          <div class="row-l">
+            <div class="row-title">${m.title.replace(/</g,'&lt;')}</div>
+            <div class="row-sub">${m.secTitle} ${m.sub ? '· ' + m.sub.replace(/</g,'&lt;') : ''}</div>
+          </div>
+          <span class="pill">Open →</span>
+        </div>`).join('')
+    : '<div class="row"><div class="row-sub">No matching settings found.</div></div>';
+});
+
+// Image to icon cropper for Spaces
+document.getElementById('new-ws-img').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = 48; c.height = 48;
+      c.getContext('2d').drawImage(img, 0, 0, 48, 48);
+      pendingWsImg = c.toDataURL('image/png');
+    };
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+});
+
+const THEMES = [
+  { id: 'midnight', name: 'Midnight Statra', accent: '#8b5cf6', bg: '#11121a' },
+  { id: 'obsidian', name: 'Obsidian Slate', accent: '#38bdf8', bg: '#0f1419' },
+  { id: 'forest', name: 'Deep Emerald', accent: '#10b981', bg: '#0e1714' },
+  { id: 'crimson', name: 'Nocturne Rose', accent: '#f43f5e', bg: '#191014' },
+  { id: 'amber', name: 'Warm Amber', accent: '#f59e0b', bg: '#18140e' },
+  { id: 'nord', name: 'Nord Frost', accent: '#88c0d0', bg: '#1a202c' },
+  { id: 'catppuccin', name: 'Catppuccin Mocha', accent: '#cba6f7', bg: '#1e1e2e' },
+  { id: 'tokyo', name: 'Tokyo Night', accent: '#7aa2f7', bg: '#1a1b26' },
+  { id: 'multicolour', name: 'Multicolour Prism', accent: '#ec4899', bg: '#11121a', swatch: 'linear-gradient(135deg,#ec4899,#8b5cf6,#38bdf8,#10b981,#f59e0b)' },
+  { id: 'gruvbox', name: 'Gruvbox Dark', accent: '#fe8019', bg: '#282828' },
+  { id: 'dracula', name: 'Dracula', accent: '#ff79c6', bg: '#282a36' },
+  { id: 'solarized', name: 'Solarized Dark', accent: '#2aa198', bg: '#002b36' },
+  { id: 'oled', name: 'OLED Pitch Black', accent: '#e4e4e7', bg: '#050507' },
+  { id: 'sakura', name: 'Sakura Dusk', accent: '#f472b6', bg: '#1d121a' },
+  { id: 'cyber', name: 'Cyber Teal', accent: '#14b8a6', bg: '#0c181a' },
+];
+
+function collectPrefs() {
+  return {
+    continue_where_left_off: document.getElementById('chk-continue').checked,
+    check_default_browser: document.getElementById('chk-default-check').checked,
+    warn_on_quit: document.getElementById('chk-warn-quit').checked,
+    download_location: document.getElementById('inp-dl-dir').value.trim(),
+    language: document.getElementById('sel-lang').value,
+    spellcheck: document.getElementById('chk-spell').checked,
+    smooth_scroll: document.getElementById('chk-smooth').checked,
+    reduced_motion: document.getElementById('chk-reduced').checked,
+    open_links_in_tabs: document.getElementById('chk-links-tabs').checked,
+    open_links_in_background: document.getElementById('chk-links-bg').checked,
+    autofill_enabled: document.getElementById('chk-autofill').checked,
+    compact_mode_saved: SNAP ? SNAP.compact_mode : false,
+  };
+}
+function savePrefs() { send({ cmd: 'update_prefs', prefs: collectPrefs() }); }
+
+['chk-continue','chk-default-check','chk-warn-quit','sel-lang','chk-spell','chk-smooth','chk-reduced','chk-links-tabs','chk-links-bg','chk-autofill'].forEach(id => {
+  document.getElementById(id).addEventListener('change', savePrefs);
+});
+document.getElementById('inp-dl-dir').addEventListener('change', savePrefs);
+document.getElementById('btn-default-browser').onclick = () => alert('Statra is registered as your Linux browser session.');
+
+document.getElementById('chk-restore').onchange = (e) => send({ cmd: 'set_restore_session', enabled: e.target.checked });
+
+const IMG_THEMES = [
+  { id: 'none', name: 'None (Solid Theme)', grad: 'linear-gradient(135deg,#18181b,#0e0e14)' },
+  { id: 'aurora', name: 'Aurora Borealis', grad: 'linear-gradient(135deg,#10b981,#8b5cf6,#0ea5e9)' },
+  { id: 'alpine', name: 'Alpine Peaks', grad: 'linear-gradient(135deg,#1e293b,#4c1d95,#0f172a)' },
+  { id: 'ocean', name: 'Ocean Horizon', grad: 'linear-gradient(135deg,#0c4a6e,#0284c7,#041422)' },
+  { id: 'nebula', name: 'Starfield Nebula', grad: 'linear-gradient(135deg,#ec4899,#a855f7,#07060f)' },
+  { id: 'dunes', name: 'Desert Dunes', grad: 'linear-gradient(135deg,#c2410c,#7c2d12,#1c1917)' },
+  { id: 'cyber', name: 'Cyber Grid', grad: 'linear-gradient(135deg,#14b8a6,#0f172a,#070b10)' },
+  { id: 'multicolour', name: 'Multicolour Prism', grad: 'linear-gradient(135deg,#ec4899,#8b5cf6,#38bdf8,#10b981,#f59e0b)' },
+];
+
+document.getElementById('sel-tab-layout').onchange = (e) => send({ cmd: 'set_tab_layout', layout: e.target.value });
+document.getElementById('inp-custom-img-theme').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const maxW = 1280;
+      const scale = Math.min(1, maxW / img.width);
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.72);
+      send({ cmd: 'set_image_theme', theme: 'custom', custom_data: dataUrl });
+    };
+    img.src = r.result;
+  };
+  r.readAsDataURL(f);
+});
+
+function saveToolbar() {
+  send({
+    cmd: 'update_toolbar',
+    toolbar: {
+      show_back_forward: document.getElementById('tb-bf').checked,
+      show_split: document.getElementById('tb-split').checked,
+      show_read_aloud: document.getElementById('tb-read').checked,
+      show_ai: document.getElementById('tb-ai').checked,
+      show_shields: document.getElementById('tb-shields').checked,
+      show_incognito: document.getElementById('tb-incog').checked,
+      show_downloads: document.getElementById('tb-dl').checked,
+      show_spaces: document.getElementById('tb-spaces').checked,
+      show_essentials: document.getElementById('tb-ess').checked,
+    }
+  });
+}
+['tb-bf','tb-split','tb-read','tb-ai','tb-shields','tb-incog','tb-dl','tb-spaces','tb-ess'].forEach(id => {
+  document.getElementById(id).addEventListener('change', saveToolbar);
+});
+
+
+function saveVivaldi() {
+  send({
+    cmd: 'update_vivaldi',
+    vivaldi: {
+      tab_position: document.getElementById('viv-tab-pos').value,
+      sidebar_width: Number(document.getElementById('viv-sbw').value),
+      address_bar_pos: document.getElementById('viv-addr-pos').value,
+      corner_radius: Number(document.getElementById('viv-rad').value),
+      ui_density: document.getElementById('viv-density').value,
+      ui_scale: Number(document.getElementById('viv-scale').value),
+      new_tab_position: document.getElementById('viv-newtab-pos').value,
+      close_tab_activation: document.getElementById('viv-close-act').value,
+      double_click_close_tab: document.getElementById('viv-dblclose').checked,
+      show_tab_close_button: document.getElementById('viv-showx').checked,
+      tab_hibernate_mins: Number(document.getElementById('viv-hibernate').value),
+      max_live_tabs: Number(document.getElementById('viv-maxlive').value),
+      mouse_gestures: document.getElementById('viv-mg').checked,
+      rocker_gestures: document.getElementById('viv-rg').checked,
+      quick_commands_f2: document.getElementById('viv-f2').checked,
+      show_status_bar: document.getElementById('viv-status').checked,
+      panel_auto_close: document.getElementById('viv-autoclose').checked,
+      default_tab_position: document.getElementById('viv-def-pos').value,
+      default_compact_mode: document.getElementById('viv-def-compact').checked,
+      minimal_mode: document.getElementById('viv-minimal').checked,
+      zen_float_bar: document.getElementById('viv-zen-float').checked,
+      zen_translucent_bar: document.getElementById('viv-zen-translucent').checked,
+      show_bookmarks: document.getElementById('viv-show-bm').checked,
+      bookmarks_mode: document.getElementById('viv-bm-mode').value,
+    }
+  });
+}
+['viv-tab-pos','viv-sbw','viv-addr-pos','viv-rad','viv-density','viv-scale','viv-newtab-pos','viv-close-act','viv-dblclose','viv-showx','viv-hibernate','viv-maxlive','viv-mg','viv-rg','viv-f2','viv-status','viv-autoclose','viv-def-pos','viv-def-compact','viv-minimal','viv-zen-float','viv-zen-translucent','viv-show-bm','viv-bm-mode'].forEach(id => {
+  document.getElementById(id).addEventListener('change', saveVivaldi);
+});
+document.getElementById('viv-show-bm').addEventListener('change', (e) => {
+  if (e.target.checked && document.getElementById('viv-bm-mode').value === 'hidden') {
+    document.getElementById('viv-bm-mode').value = 'bar';
+  }
+  saveVivaldi();
+});
+document.getElementById('viv-bm-mode').addEventListener('change', (e) => {
+  document.getElementById('viv-show-bm').checked = (e.target.value !== 'hidden');
+  saveVivaldi();
+});
+document.getElementById('viv-sbw').addEventListener('input', (e) => { document.getElementById('lbl-viv-sbw').textContent = e.target.value; });
+document.getElementById('viv-rad').addEventListener('input', (e) => { document.getElementById('lbl-viv-rad').textContent = e.target.value; });
+document.getElementById('viv-scale').addEventListener('input', (e) => { document.getElementById('lbl-viv-scale').textContent = e.target.value; });
+
+document.getElementById('sel-font').onchange = (e) => send({ cmd: 'set_ui_font', font: e.target.value });
+document.getElementById('rng-anim').oninput = (e) => { document.getElementById('lbl-anim-ms').textContent = e.target.value; };
+document.getElementById('rng-anim').onchange = (e) => send({ cmd: 'set_anim_ms', ms: Number(e.target.value) });
+document.getElementById('chk-alttab').onchange = (e) => send({ cmd: 'set_alt_tab_switcher', enabled: e.target.checked });
+document.getElementById('chk-cycle-spaces').onchange = () => send({
+  cmd: 'set_cycle_options',
+  other_spaces: document.getElementById('chk-cycle-spaces').checked,
+  unloaded: document.getElementById('chk-cycle-unloaded').checked
+});
+document.getElementById('chk-cycle-unloaded').onchange = document.getElementById('chk-cycle-spaces').onchange;
+document.getElementById('sel-engine').onchange = (e) => send({ cmd: 'set_search_engine', engine: e.target.value });
+document.getElementById('sel-tts-rate').onchange = (e) => {
+  if (!SNAP) return;
+  const tts = Object.assign({}, SNAP.tts, { rate: e.target.value });
+  send({ cmd: 'update_ai_tts', ai: SNAP.ai, tts });
+};
+
+document.getElementById('btn-create-ws').onclick = () => {
+  const name = document.getElementById('new-ws-name').value.trim();
+  if (!name) return;
+  const icon = pendingWsImg || document.getElementById('new-ws-icon').value.trim() || '✨';
+  const color = document.getElementById('new-ws-color').value;
+  const isolated_account = document.getElementById('new-ws-iso').checked;
+  send({ cmd: 'create_workspace', name, icon, color, isolated_account });
+  document.getElementById('new-ws-name').value = '';
+  pendingWsImg = '';
+};
+
+function saveNet() {
+  send({
+    cmd: 'update_network',
+    network: {
+      proxy_mode: document.getElementById('sel-proxy').value,
+      proxy_host: document.getElementById('inp-proxy-host').value.trim(),
+      dns_over_https: document.getElementById('chk-doh').checked,
+      doh_provider: 'cloudflare',
+      user_agent_preset: document.getElementById('sel-ua').value,
+      force_https: document.getElementById('chk-force-https').checked,
+    }
+  });
+}
+['sel-proxy','inp-proxy-host','chk-doh','sel-ua','chk-force-https'].forEach(id => {
+  document.getElementById(id).addEventListener('change', saveNet);
+});
+
+function saveShield() {
+  if (!SNAP) return;
+  send({
+    cmd: 'update_shield',
+    host: SNAP.active_host,
+    config: {
+      enabled: document.getElementById('sh-en').checked,
+      block_ads_trackers: document.getElementById('sh-ads').checked,
+      upgrade_https: document.getElementById('chk-force-https').checked,
+      block_fingerprinting: document.getElementById('sh-fp').checked,
+      block_cookie_banners: document.getElementById('sh-cookie').checked,
+      block_scripts: document.getElementById('sh-scripts').checked,
+    }
+  });
+}
+['sh-en','sh-ads','sh-fp','sh-cookie','sh-scripts'].forEach(id => {
+  document.getElementById(id).addEventListener('change', saveShield);
+});
+document.getElementById('btn-clear-hist').onclick = () => send({ cmd: 'clear_history' });
+
+['perm-mic','perm-notif','perm-cam'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    if (!SNAP) return;
+    const map = { 'perm-mic': 'microphone', 'perm-notif': 'notifications', 'perm-cam': 'camera' };
+    send({ cmd: 'toggle_site_permission', host: SNAP.active_host, field: map[id] });
+  });
+});
+
+document.getElementById('btn-add-mod').onclick = () => {
+  const name = document.getElementById('mod-name').value.trim();
+  const description = document.getElementById('mod-desc').value.trim();
+  const css = document.getElementById('mod-css').value;
+  if (!name) return;
+  send({ cmd: 'add_mod', name, description, css });
+  document.getElementById('mod-name').value = '';
+  document.getElementById('mod-desc').value = '';
+  document.getElementById('mod-css').value = '';
+};
+
+document.getElementById('btn-install-ext').onclick = () => {
+  const inp = document.getElementById('ext-install-path');
+  const p = inp.value.trim();
+  if (!p) return;
+  send({ cmd: 'install_extension', path: p });
+  inp.value = '';
+};
+
+document.getElementById('btn-save-ai').onclick = () => {
+  if (!SNAP) return;
+  send({
+    cmd: 'update_ai_tts',
+    ai: {
+      provider: document.getElementById('sel-ai-prov').value,
+      api_key: document.getElementById('inp-ai-key').value.trim(),
+      ollama_model: document.getElementById('inp-ollama-model').value.trim() || 'llama3.2',
+    },
+    tts: SNAP.tts
+  });
+};
+
+function readSyncForm() {
+  return {
+    provider: document.getElementById('sel-sync-prov').value,
+    account_name: document.getElementById('inp-sync-name').value.trim(),
+    email: document.getElementById('inp-sync-email').value.trim(),
+    token: document.getElementById('inp-sync-token').value.trim(),
+    remote_file_id: document.getElementById('inp-sync-fid').value.trim(),
+    last_synced: SNAP && SNAP.sync ? SNAP.sync.last_synced : '',
+  };
+}
+document.getElementById('btn-save-sync').onclick = () => send({ cmd: 'update_sync', sync: readSyncForm() });
+document.getElementById('btn-sync-now').onclick = () => { send({ cmd: 'update_sync', sync: readSyncForm() }); send({ cmd: 'sync_now' }); };
+document.getElementById('btn-sync-restore').onclick = () => { send({ cmd: 'update_sync', sync: readSyncForm() }); send({ cmd: 'sync_restore' }); };
+document.getElementById('btn-reset-all-shortcuts').onclick = () => send({ cmd: 'reset_all_shortcuts' });
+document.getElementById('btn-reset-flags').onclick = () => send({ cmd: 'reset_all_flags' });
+
+window.__ZEN_SETTINGS_RENDER = function (snap) {
+  SNAP = snap;
+  document.getElementById('about-ver').textContent = 'v' + (snap.version || '0.73');
+  document.getElementById('about-dir').textContent = snap.config_dir || '';
+
+  // Account card in General
+  const aname = (snap.sync && snap.sync.account_name) || 'Statra Profile';
+  const aemail = (snap.sync && snap.sync.email) || 'Not connected — configure in Cloud Sync';
+  document.getElementById('acct-name').textContent = aname;
+  document.getElementById('acct-email').textContent = aemail;
+  document.getElementById('acct-initial').textContent = (aname[0] || 'Z').toUpperCase();
+  document.getElementById('gen-sync-time').textContent = snap.sync && snap.sync.last_synced ? '● ' + snap.sync.last_synced : '● Ready';
+
+  // Startup & Prefs
+  document.getElementById('chk-restore').checked = !!snap.restore_session;
+  document.getElementById('chk-continue').checked = !!(snap.prefs && snap.prefs.continue_where_left_off);
+  document.getElementById('chk-default-check').checked = !!(snap.prefs && snap.prefs.check_default_browser);
+  document.getElementById('chk-warn-quit').checked = !!(snap.prefs && snap.prefs.warn_on_quit);
+  document.getElementById('inp-dl-dir').value = (snap.prefs && snap.prefs.download_location) || '~/Downloads';
+  document.getElementById('dl-path-sub').textContent = (snap.prefs && snap.prefs.download_location) || '~/Downloads';
+  document.getElementById('sel-lang').value = (snap.prefs && snap.prefs.language) || 'en-US';
+  document.getElementById('chk-spell').checked = !!(snap.prefs && snap.prefs.spellcheck);
+  document.getElementById('chk-smooth').checked = !!(snap.prefs && snap.prefs.smooth_scroll);
+  document.getElementById('chk-reduced').checked = !!(snap.prefs && snap.prefs.reduced_motion);
+  document.getElementById('chk-links-tabs').checked = !!(snap.prefs && snap.prefs.open_links_in_tabs);
+  document.getElementById('chk-links-bg').checked = !!(snap.prefs && snap.prefs.open_links_in_background);
+  document.getElementById('chk-autofill').checked = !!(snap.prefs && snap.prefs.autofill_enabled);
+
+  // Appearance
+  document.getElementById('sel-font').value = snap.ui_font || 'system';
+  document.getElementById('rng-anim').value = snap.sidebar_anim_ms || 320;
+  document.getElementById('lbl-anim-ms').textContent = Math.round(snap.sidebar_anim_ms || 320);
+  document.getElementById('theme-grid').innerHTML = THEMES.map(t => `
+    <div class="theme-card ${snap.theme_preset === t.id ? 'active' : ''}" onclick="send({cmd:'set_theme',theme:'${t.id}',accent:'${t.accent}'})">
+      <div class="swatch" style="background:${t.swatch || `linear-gradient(135deg,${t.accent},${t.bg})`}"></div>
+      <div><div class="row-title">${t.name}</div><div class="row-sub">${t.accent}</div></div>
+    </div>`).join('');
+  document.getElementById('img-theme-grid').innerHTML = IMG_THEMES.map(im => `
+    <div class="theme-card ${(snap.image_theme || 'none') === im.id ? 'active' : ''}" onclick="send({cmd:'set_image_theme',theme:'${im.id}',custom_data:''})">
+      <div class="swatch" style="background:${im.grad}"></div>
+      <div><div class="row-title">${im.name}</div><div class="row-sub">Browser Border Theme</div></div>
+    </div>`).join('');
+  document.getElementById('sel-tab-layout').value = snap.tab_layout || 'vertical';
+  if (snap.toolbar) {
+    document.getElementById('tb-bf').checked = !!snap.toolbar.show_back_forward;
+    document.getElementById('tb-split').checked = !!snap.toolbar.show_split;
+    document.getElementById('tb-read').checked = !!snap.toolbar.show_read_aloud;
+    document.getElementById('tb-ai').checked = !!snap.toolbar.show_ai;
+    document.getElementById('tb-shields').checked = !!snap.toolbar.show_shields;
+    document.getElementById('tb-incog').checked = !!snap.toolbar.show_incognito;
+    document.getElementById('tb-dl').checked = !!snap.toolbar.show_downloads;
+    document.getElementById('tb-spaces').checked = !!snap.toolbar.show_spaces;
+    document.getElementById('tb-ess').checked = !!snap.toolbar.show_essentials;
+  }
+
+  if (snap.vivaldi) {
+    const v = snap.vivaldi;
+    document.getElementById('viv-tab-pos').value = v.tab_position || 'top';
+    document.getElementById('viv-def-pos').value = v.default_tab_position || 'top';
+    document.getElementById('viv-def-compact').checked = !!v.default_compact_mode;
+    document.getElementById('viv-minimal').checked = !!v.minimal_mode;
+    document.getElementById('viv-zen-float').checked = v.zen_float_bar !== false;
+    document.getElementById('viv-zen-translucent').checked = !!v.zen_translucent_bar;
+    const bmShown = v.show_bookmarks !== false && v.bookmarks_mode !== 'hidden';
+    document.getElementById('viv-show-bm').checked = bmShown;
+    document.getElementById('viv-bm-mode').value = v.bookmarks_mode || 'bar';
+    document.getElementById('viv-sbw').value = Math.round(v.sidebar_width || 268);
+    document.getElementById('lbl-viv-sbw').textContent = Math.round(v.sidebar_width || 268);
+    document.getElementById('viv-addr-pos').value = v.address_bar_pos || 'top';
+    document.getElementById('viv-rad').value = v.corner_radius ?? 10;
+    document.getElementById('lbl-viv-rad').textContent = v.corner_radius ?? 10;
+    document.getElementById('viv-density').value = v.ui_density || 'normal';
+    document.getElementById('viv-scale').value = v.ui_scale || 100;
+    document.getElementById('lbl-viv-scale').textContent = v.ui_scale || 100;
+    document.getElementById('viv-newtab-pos').value = v.new_tab_position || 'end';
+    document.getElementById('viv-close-act').value = v.close_tab_activation || 'mru';
+    document.getElementById('viv-dblclose').checked = !!v.double_click_close_tab;
+    document.getElementById('viv-showx').checked = v.show_tab_close_button !== false;
+    document.getElementById('viv-hibernate').value = String(v.tab_hibernate_mins ?? 15);
+    document.getElementById('viv-maxlive').value = String(v.max_live_tabs ?? 0);
+    document.getElementById('viv-mg').checked = v.mouse_gestures !== false;
+    document.getElementById('viv-rg').checked = !!v.rocker_gestures;
+    document.getElementById('viv-f2').checked = v.quick_commands_f2 !== false;
+    document.getElementById('viv-status').checked = !!v.show_status_bar;
+    document.getElementById('viv-autoclose').checked = !!v.panel_auto_close;
+  }
+
+  // Tabs & Search
+  document.getElementById('chk-alttab').checked = !!snap.alt_tab_switcher_enabled;
+  document.getElementById('chk-cycle-spaces').checked = !!snap.cycle_other_spaces;
+  document.getElementById('chk-cycle-unloaded').checked = !!snap.cycle_unloaded_tabs;
+  document.getElementById('sel-engine').value = snap.search_engine || 'brave';
+
+  // Spaces
+  document.getElementById('space-count-pill').textContent = `${(snap.workspaces || []).length} / ${snap.max_workspaces || 6} Spaces`;
+  document.getElementById('spaces-list').innerHTML = (snap.workspaces || []).map(w => {
+    const ic = (w.icon || '').startsWith('data:image') ? `<img class="space-icon-img" src="${w.icon}" />` : `<span>${w.icon || '🚀'}</span>`;
+    return `<div class="row">
+      <div style="display:flex;align-items:center;gap:10px">${ic}
+        <div>
+          <div class="row-title">${w.name}</div>
+          <div class="row-sub">${w.isolated_account ? 'Isolated Account' : 'Shared Account'}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn sm" onclick="send({cmd:'update_workspace',id:'${w.id}',name:'${w.name.replace(/'/g,"\\'")}',icon:'${w.icon.replace(/'/g,"\\'")}',color:'${w.accent}',isolated_account:${!w.isolated_account}})">${w.isolated_account ? 'Switch to Shared' : 'Isolate Account'}</button>
+        <button class="btn sm danger" onclick="send({cmd:'delete_workspace',id:'${w.id}'})">Delete</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  // Individual Edge TTS Voices
+  document.getElementById('sel-tts-rate').value = (snap.tts && snap.tts.rate) || '+0%';
+  const installed = new Set((snap.tts && snap.tts.installed_voices) || []);
+  const activeVoice = (snap.tts && snap.tts.edge_voice) || 'en-US-AriaNeural';
+  const vst = document.getElementById('voice-status-box');
+  if (snap.voice_status) { vst.style.display = 'block'; vst.textContent = snap.voice_status; } else { vst.style.display = 'none'; }
+  document.getElementById('voices-list').innerHTML = (snap.voice_catalog || []).map(v => {
+    const isInst = installed.has(v.id);
+    const isAct = activeVoice === v.id;
+    return `<div class="row" data-search="voice edge tts ${v.label} ${v.locale}">
+      <div class="row-l">
+        <div class="row-title">${v.label} ${isAct ? '<span class="pill ok">Active</span>' : ''}</div>
+        <div class="row-sub">${v.id} · ${v.locale} · ${v.gender} · ${v.size_label}</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        ${isInst
+          ? `<button class="btn sm ${isAct ? 'primary' : ''}" onclick="send({cmd:'select_tts_voice',voice_id:'${v.id}'})">${isAct ? 'Selected' : 'Use Voice'}</button>
+             <button class="btn sm danger" onclick="send({cmd:'remove_tts_voice',voice_id:'${v.id}'})">Remove</button>`
+          : `<button class="btn sm primary" onclick="send({cmd:'download_tts_voice',voice_id:'${v.id}'})">⬇ Download Voice</button>`}
+      </div>
+    </div>`;
+  }).join('');
+
+  // Shortcuts (Manual editable inputs)
+  document.getElementById('shortcuts-list').innerHTML = (snap.shortcuts || []).map(sc => `
+    <div class="row" data-search="shortcut keyboard ${sc.label} ${sc.category} ${sc.keys}">
+      <div class="row-l">
+        <div class="row-title">${sc.label}</div>
+        <div class="row-sub">${sc.category} · Default: ${sc.default_keys}</div>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" class="kbd-in" value="${sc.keys}" data-sc-id="${sc.id}"
+          onchange="send({cmd:'update_shortcut',id:'${sc.id}',keys:this.value.trim()})"
+          placeholder="e.g. Ctrl+Shift+K" />
+        <button class="btn sm" onclick="send({cmd:'update_shortcut',id:'${sc.id}',keys:'${sc.default_keys}'})">Reset</button>
+      </div>
+    </div>`).join('');
+
+  // Network & Flags
+  if (snap.network) {
+    document.getElementById('chk-doh').checked = !!snap.network.dns_over_https;
+    document.getElementById('chk-force-https').checked = !!snap.network.force_https;
+    document.getElementById('sel-ua').value = snap.network.user_agent_preset || 'default';
+    document.getElementById('sel-proxy').value = snap.network.proxy_mode || 'system';
+    document.getElementById('inp-proxy-host').value = snap.network.proxy_host || '';
+  }
+  document.getElementById('flags-list').innerHTML = (snap.flags || []).map(fl => `
+    <div class="row" data-search="flag experiment ${fl.name} ${fl.description}">
+      <div class="row-l">
+        <div class="row-title">${fl.name}</div>
+        <div class="row-sub">${fl.description}</div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" ${fl.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_flag',id:'${fl.id}',enabled:this.checked})" />
+        <span class="slider"></span>
+      </label>
+    </div>`).join('');
+
+  // Privacy & Permissions
+  document.getElementById('sh-host').textContent = snap.active_host || 'current site';
+  if (snap.active_shield) {
+    document.getElementById('sh-en').checked = !!snap.active_shield.enabled;
+    document.getElementById('sh-ads').checked = !!snap.active_shield.block_ads_trackers;
+    document.getElementById('sh-fp').checked = !!snap.active_shield.block_fingerprinting;
+    document.getElementById('sh-cookie').checked = !!snap.active_shield.block_cookie_banners;
+    document.getElementById('sh-scripts').checked = !!snap.active_shield.block_scripts;
+  }
+  document.getElementById('hist-count').textContent = `${(snap.history || []).length} entries`;
+  ['perm-host-1','perm-host-2','perm-host-3'].forEach(id => { document.getElementById(id).textContent = snap.active_host || 'site'; });
+  if (snap.active_permissions) {
+    document.getElementById('perm-mic').checked = !!snap.active_permissions.microphone;
+    document.getElementById('perm-notif').checked = !!snap.active_permissions.notifications;
+    document.getElementById('perm-cam').checked = !!snap.active_permissions.camera;
+  }
+
+  // Mods
+  document.getElementById('mods-list').innerHTML = (snap.mods || []).map(m => `
+    <div class="row" data-search="mod css ${m.name}">
+      <div class="row-l">
+        <div class="row-title">${m.name}</div>
+        <div class="row-sub">${m.description || ''}</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="btn sm" onclick="const c=prompt('Edit CSS for ${m.name.replace(/'/g,"\\'")}',''); if(c!==null) send({cmd:'edit_mod_css',id:'${m.id}',css:c});">Edit CSS</button>
+        <button class="btn sm" onclick="send({cmd:'reset_mod',id:'${m.id}'})">Reset</button>
+        <label class="switch"><input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_mod',id:'${m.id}'})" /><span class="slider"></span></label>
+      </div>
+    </div>`).join('');
+
+  // Extensions & AI
+  const extItems = snap.extensions || [];
+  document.getElementById('ext-list').innerHTML = extItems.length === 0
+    ? `<div class="row"><div class="row-l"><div class="row-title" style="opacity:0.75">No extensions installed</div><div class="row-sub">Download a .xpi (Firefox AMO), .crx / .zip (Chrome Web Store), or .user.js file and paste its path above.</div></div></div>`
+    : extItems.map(ex => `
+      <div class="row" data-search="extension ${ex.name} ${ex.source || ''}">
+        <div class="row-l">
+          <div class="row-title">${ex.name} <span style="font-size:11px;opacity:0.6;font-weight:400">${ex.version ? 'v' + ex.version : ''}</span></div>
+          <div class="row-sub">${ex.source || 'WebExtension'} · ${ex.enabled ? 'Enabled' : 'Disabled'}</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn sm" onclick="send({cmd:'remove_extension',id:'${ex.id}'})">Remove</button>
+          <label class="switch"><input type="checkbox" ${ex.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_extension',id:'${ex.id}'})" /><span class="slider"></span></label>
+        </div>
+      </div>`).join('');
+  if (snap.ai) {
+    document.getElementById('sel-ai-prov').value = snap.ai.provider || 'gemini';
+    document.getElementById('inp-ai-key').value = snap.ai.api_key || '';
+    document.getElementById('inp-ollama-model').value = snap.ai.ollama_model || 'llama3.2';
+  }
+
+  // Sync
+  if (snap.sync) {
+    document.getElementById('sel-sync-prov').value = snap.sync.provider || 'github';
+    document.getElementById('inp-sync-name').value = snap.sync.account_name || '';
+    document.getElementById('inp-sync-email').value = snap.sync.email || '';
+    document.getElementById('inp-sync-token').value = snap.sync.token || '';
+    document.getElementById('inp-sync-fid').value = snap.sync.remote_file_id || '';
+    document.getElementById('sync-last').textContent = snap.sync.last_synced ? 'Last synced: ' + snap.sync.last_synced : 'Never synced';
+  }
+  const sbox = document.getElementById('sync-status-box');
+  if (snap.sync_status) { sbox.style.display = 'block'; sbox.textContent = snap.sync_status; } else { sbox.style.display = 'none'; }
+};
+
+send({ cmd: 'settings_ready' });
+</script>
+</body>
+</html>

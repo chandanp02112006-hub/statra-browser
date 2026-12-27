@@ -1,0 +1,2812 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod mods;
+mod shields;
+mod state;
+mod storage;
+mod tts_ai_sync;
+
+use mods::ModManager;
+use serde::Deserialize;
+use shields::{extract_host, ShieldsEngine};
+use state::{make_gradient, normalize_url, BrowserState, Essential, UiSnapshot, Workspace, MAX_WORKSPACES};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use storage::{
+    default_flags, default_shortcuts, AiSettings, DownloadItem, ExtensionItem, NetworkSettings,
+    PersistedData, SavedTab, ShortcutEntry, SiteShieldConfig, Storage, SyncSettings, TabFolder, ToolbarConfig, VivaldiConfig,
+    TtsSettings, ZenPrefs,
+};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use tts_ai_sync::{TtsController, TtsProgress};
+use tao::{
+    dpi::{LogicalPosition, LogicalSize},
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::WindowBuilder,
+};
+use wry::{Rect, WebContext, WebView, WebViewBuilder};
+
+#[cfg(target_os = "linux")]
+use tao::platform::unix::WindowExtUnix;
+#[cfg(target_os = "linux")]
+use wry::WebViewBuilderExtUnix;
+
+const SIDEBAR_WIDTH: f64 = 268.0;
+const HORIZ_BAR_HEIGHT: f64 = 84.0;
+
+fn theme_border_css(storage: &Storage) -> String {
+    let it = storage.data.image_theme.as_str();
+    if it == "custom" && !storage.data.custom_image_theme.is_empty() {
+        return format!("url(\"{}\")", storage.data.custom_image_theme);
+    }
+    match it {
+        "aurora" => "linear-gradient(135deg, #10b981 0%, #0ea5e9 45%, #8b5cf6 100%)".into(),
+        "alpine" => "linear-gradient(135deg, #334155 0%, #6d28d9 55%, #0f172a 100%)".into(),
+        "ocean" => "linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #0c4a6e 100%)".into(),
+        "nebula" => "linear-gradient(135deg, #ec4899 0%, #a855f7 50%, #38bdf8 100%)".into(),
+        "dunes" => "linear-gradient(135deg, #f97316 0%, #c2410c 55%, #7c2d12 100%)".into(),
+        "cyber" => "linear-gradient(135deg, #14b8a6 0%, #38bdf8 50%, #6366f1 100%)".into(),
+        "multicolour" => "linear-gradient(135deg, #ec4899 0%, #8b5cf6 25%, #38bdf8 50%, #10b981 75%, #f59e0b 100%)".into(),
+        _ => {
+            if storage.data.theme_preset == "multicolour" {
+                "linear-gradient(135deg, #ec4899 0%, #8b5cf6 25%, #38bdf8 50%, #10b981 75%, #f59e0b 100%)".into()
+            } else {
+                String::new()
+            }
+        }
+    }
+}
+
+fn horiz_bar_height(v: &VivaldiConfig) -> f64 {
+    let bm_extra = if !v.minimal_mode && v.show_bookmarks && (v.bookmarks_mode == "bar" || v.bookmarks_mode == "folders") {
+        28.0
+    } else {
+        0.0
+    };
+    if v.minimal_mode {
+        return 46.0;
+    }
+    let base = match v.ui_density.as_str() {
+        "single" => 44.0,
+        "compact" => 68.0,
+        "spacious" => 96.0,
+        _ => HORIZ_BAR_HEIGHT,
+    };
+    base + bm_extra
+}
+const COMPACT_HANDLE_WIDTH: f64 = 8.0;
+const DARK_BG: (u8, u8, u8, u8) = (14, 14, 22, 255);
+const CHROME_HTML: &str = include_str!("chrome.html");
+const SETTINGS_HTML: &str = include_str!("settings.html");
+const NEWTAB_HTML: &str = include_str!("newtab.html");
+const PAGE_INJECT_JS: &str = include_str!("page_inject.js");
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+fn user_agent_for(preset: &str) -> Option<&'static str> {
+    match preset {
+        "firefox" => Some("Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0"),
+        "chrome" => Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum AppEvent {
+    ChromeReady,
+    SettingsReady,
+    NewtabReady,
+    OpenSettings { #[serde(default)] section: String },
+    OpenSpotlight { #[serde(default)] new_tab: bool },
+    OpenIncognitoWindow,
+    CycleSwitcher,
+    CommitSwitcher,
+    CancelSwitcher,
+    CompactPeek { peek: bool },
+    NewTab { #[serde(default)] url: String, #[serde(default)] private: bool },
+    SwitchTab { id: u64 },
+    CloseTab { id: u64 },
+    ReopenClosedTab,
+    ClearWorkspaceTabs,
+    TogglePin { id: u64 },
+    AddToEssentials { id: u64 },
+    RenameTab { id: u64, title: String },
+    CreateFolder { name: String },
+    ToggleFolder { id: String },
+    MoveTabToFolder { tab_id: u64, folder_id: Option<String> },
+    Navigate { url: String },
+    Back,
+    Forward,
+    Reload,
+    SwitchWorkspace { id: String },
+    CreateWorkspace { name: String, #[serde(default)] icon: String, color: String, #[serde(default)] isolated_account: bool },
+    UpdateWorkspace { id: String, name: String, icon: String, color: String, isolated_account: bool },
+    DeleteWorkspace { id: String },
+    UnloadSpace { id: String },
+    ToggleCompact,
+    ToggleSplit,
+    ToggleMod { id: String },
+    AddMod { name: String, description: String, css: String },
+    EditModCss { id: String, css: String },
+    ResetMod { id: String },
+    ToggleUnload { id: u64 },
+    ToggleMute { id: u64 },
+    ToggleBookmark,
+    ClearHistory,
+    FindInPage { query: String },
+    Zoom { delta: f64 },
+    SetWorkspaceColor { color: String },
+    SetTheme { theme: String, accent: String },
+    SetUiFont { font: String },
+    SetSearchEngine { engine: String },
+    SetAnimMs { ms: f64 },
+    SetRestoreSession { enabled: bool },
+    SetAltTabSwitcher { enabled: bool },
+    SetCycleOptions { other_spaces: bool, unloaded: bool },
+    UpdateNetwork { network: NetworkSettings },
+    UpdateAiTts { ai: AiSettings, tts: TtsSettings },
+    UpdateSync { sync: SyncSettings },
+    SyncNow,
+    SyncRestore,
+    SyncDone { file_id: String, msg: String },
+    SyncError { msg: String },
+    SyncRestored { data: Box<PersistedData> },
+    ReadAloud { text: String },
+    ReadActivePage,
+    TtsFallback { text: String },
+    AskAi { prompt: String },
+    SummarizeActivePage,
+    AiResult { title: String, body: String },
+    UpdateShield { host: String, config: SiteShieldConfig },
+    ShieldBlocked { #[serde(default)] tab_id: u64 },
+    TabAudio { #[serde(default)] tab_id: u64, playing: bool },
+    PageStarted { tab_id: u64, #[serde(default)] url: String },
+    PageLoaded { tab_id: u64 },
+    DownloadStarted { filename: String, url: String, path: String },
+    DownloadCompleted { url: String, success: bool },
+    OpenExtPanel,
+    ToggleExtension { id: String },
+    AddExtension { name: String, icon: String, color: String, css: String },
+    InstallExtension { path: String },
+    RemoveExtension { id: String },
+    ToggleSitePermission { host: String, field: String },
+    UpdatePrefs { prefs: ZenPrefs },
+    UpdateShortcut { id: String, keys: String },
+    ResetAllShortcuts,
+    ToggleFlag { id: String, enabled: bool },
+    ResetAllFlags,
+    DownloadTtsVoice { voice_id: String },
+    VoiceDownloaded { voice_id: String, msg: String },
+    VoiceError { msg: String },
+    SelectTtsVoice { voice_id: String },
+    RemoveTtsVoice { voice_id: String },
+    TtsPrev,
+    TtsPause,
+    TtsNext,
+    TtsStop,
+    TtsProgressUpdate { progress: TtsProgress },
+    TtsFallbackChunks { chunks: Vec<String>, index: usize },
+    CloseActiveTab,
+    DuplicateActiveTab,
+    TogglePinActive,
+    ToggleUnloadActive,
+    SwitchWorkspaceIndex { index: usize },
+    RequestQuit,
+    AddEssential { title: String, url: String },
+    RemoveEssential { id: String },
+    RenameFolder { id: String, name: String },
+    DeleteFolder { id: String },
+    TabPreview { #[serde(default)] tab_id: u64, #[serde(default)] preview: String, #[serde(default)] preview_img: String },
+    SetTabLayout { layout: String },
+    SetImageTheme { theme: String, #[serde(default)] custom_data: String },
+    UpdateToolbar { toolbar: ToolbarConfig },
+    UpdateVivaldi { vivaldi: VivaldiConfig },
+    ResetVivaldi,
+    OpenEssential { id: String },
+    OpenGlance { url: String },
+    CloseGlance,
+    PromoteGlanceToTab,
+    OpenAppMenu,
+    SetBookmarkFolder { url: String, folder: String },
+    RemoveBookmark { url: String },
+    ShowBookmarkHover { open: bool },
+    ToggleBookmarksBar,
+    TriggerFindInPage,
+    OpenDownloadsPanel,
+    ToggleFullscreen,
+    SetPageFullscreen { active: bool },
+    Relayout,
+}
+
+fn main() -> wry::Result<()> {
+    let incognito = std::env::args().any(|a| a == "--incognito");
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let win_title = if incognito { "Statra — INCOGNITO" } else { "Statra" };
+    let window = WindowBuilder::new()
+        .with_title(win_title)
+        .with_inner_size(LogicalSize::new(1320.0, 820.0))
+        .build(&event_loop)
+        .expect("failed to create main window");
+
+    #[cfg(target_os = "linux")]
+    let fixed = {
+        use gtk::prelude::*;
+        let provider = gtk::CssProvider::new();
+        let _ = provider.load_from_data(b"* { background-color: #0e0e16; }");
+        window.gtk_window().style_context().add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        let vbox = window.default_vbox().expect("tao linux window missing default_vbox");
+        vbox.style_context().add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        let fixed = gtk::Fixed::new();
+        fixed.style_context().add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        vbox.pack_start(&fixed, true, true, 0);
+        fixed.show_all();
+        let alloc_proxy = proxy.clone();
+        let last_alloc = std::cell::Cell::new((0i32, 0i32));
+        fixed.connect_size_allocate(move |_w, alloc| {
+            let cur = (alloc.width(), alloc.height());
+            if cur.0 > 100 && cur.1 > 100 && cur != last_alloc.get() {
+                last_alloc.set(cur);
+                let _ = alloc_proxy.send_event(AppEvent::Relayout);
+            }
+        });
+        fixed
+    };
+
+    let mut storage = Storage::load(incognito);
+    if !incognito && !storage.data.default_migrated_v0751 {
+        storage.data.tab_layout = "horizontal".into();
+        storage.data.vivaldi.tab_position = "top".into();
+        storage.data.vivaldi.default_tab_position = "top".into();
+        storage.data.vivaldi.default_compact_mode = false;
+        storage.data.default_migrated_v0751 = true;
+        storage.save();
+    }
+    let shared_shortcuts: Arc<Mutex<Vec<ShortcutEntry>>> =
+        Arc::new(Mutex::new(storage.data.shortcuts.clone()));
+
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+        let key_proxy = proxy.clone();
+        let key_shortcuts = Arc::clone(&shared_shortcuts);
+        window.gtk_window().connect_key_press_event(move |_win, ev| {
+            if ev.is_modifier() {
+                return gtk::glib::Propagation::Proceed;
+            }
+            let mods = ev.state();
+            let ctrl = mods.contains(gtk::gdk::ModifierType::CONTROL_MASK);
+            let alt = mods.contains(gtk::gdk::ModifierType::MOD1_MASK);
+            let shift = mods.contains(gtk::gdk::ModifierType::SHIFT_MASK);
+            let raw_name = ev.keyval().name().map(|s| s.to_string()).unwrap_or_default();
+            let low_name = ev.keyval().to_lower().name().map(|s| s.to_string()).unwrap_or_default();
+
+            let key_token: String = match raw_name.as_str() {
+                "Tab" | "ISO_Left_Tab" => "Tab".into(),
+                "Left" => "ArrowLeft".into(),
+                "Right" => "ArrowRight".into(),
+                "Up" => "ArrowUp".into(),
+                "Down" => "ArrowDown".into(),
+                "comma" => ",".into(),
+                "period" => ".".into(),
+                "equal" | "plus" | "KP_Add" => "=".into(),
+                "minus" | "underscore" | "KP_Subtract" => "-".into(),
+                "space" => "Space".into(),
+                "Escape" => "Escape".into(),
+                "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "F9" | "F10" | "F11" | "F12" => raw_name.clone(),
+                _ => {
+                    if low_name.len() == 1 {
+                        low_name.to_ascii_uppercase()
+                    } else if let Some(ch) = ev.keyval().to_lower().to_unicode() {
+                        if ch.is_ascii_alphanumeric() {
+                            ch.to_ascii_uppercase().to_string()
+                        } else {
+                            ch.to_string()
+                        }
+                    } else {
+                        raw_name.clone()
+                    }
+                }
+            };
+
+            if key_token == "F5" && !ctrl && !alt {
+                let _ = key_proxy.send_event(AppEvent::Reload);
+                return gtk::glib::Propagation::Stop;
+            }
+            if key_token == "F11" && !ctrl && !alt && !shift {
+                let _ = key_proxy.send_event(AppEvent::ToggleFullscreen);
+                return gtk::glib::Propagation::Stop;
+            }
+            if (ctrl || alt) && key_token == "Tab" {
+                let _ = key_proxy.send_event(AppEvent::CycleSwitcher);
+                return gtk::glib::Propagation::Stop;
+            }
+            if ctrl && !alt && !shift && key_token.len() == 1 {
+                if let Some(d) = key_token.chars().next() {
+                    if ('1'..='6').contains(&d) {
+                        let _ = key_proxy.send_event(AppEvent::SwitchWorkspaceIndex {
+                            index: (d as usize) - ('1' as usize),
+                        });
+                        return gtk::glib::Propagation::Stop;
+                    }
+                }
+            }
+
+            if !ctrl && !alt {
+                return gtk::glib::Propagation::Proceed;
+            }
+
+            let mut parts: Vec<&str> = Vec::new();
+            if ctrl { parts.push("Ctrl"); }
+            if alt { parts.push("Alt"); }
+            if shift { parts.push("Shift"); }
+            parts.push(&key_token);
+            let combo = parts.join("+").to_ascii_lowercase();
+            let alt_plus_combo = if ctrl && shift && !alt && key_token == "=" {
+                Some("ctrl+=".to_string())
+            } else {
+                None
+            };
+
+            let matched_id: Option<String> = key_shortcuts.lock().ok().and_then(|list| {
+                list.iter()
+                    .find(|s| {
+                        let sk = s.keys.trim().to_ascii_lowercase();
+                        sk == combo || alt_plus_combo.as_deref() == Some(sk.as_str())
+                    })
+                    .map(|s| s.id.clone())
+            });
+
+            if let Some(id) = matched_id {
+                let dispatched = match id.as_str() {
+                    "new_tab" => { let _ = key_proxy.send_event(AppEvent::OpenSpotlight { new_tab: true }); true }
+                    "close_tab" => { let _ = key_proxy.send_event(AppEvent::CloseActiveTab); true }
+                    "reopen_tab" => { let _ = key_proxy.send_event(AppEvent::ReopenClosedTab); true }
+                    "duplicate_tab" => { let _ = key_proxy.send_event(AppEvent::DuplicateActiveTab); true }
+                    "pin_tab" => { let _ = key_proxy.send_event(AppEvent::TogglePinActive); true }
+                    "unload_tab" => { let _ = key_proxy.send_event(AppEvent::ToggleUnloadActive); true }
+                    "spotlight" => { let _ = key_proxy.send_event(AppEvent::OpenSpotlight { new_tab: false }); true }
+                    "reload" => { let _ = key_proxy.send_event(AppEvent::Reload); true }
+                    "back" => { let _ = key_proxy.send_event(AppEvent::Back); true }
+                    "forward" => { let _ = key_proxy.send_event(AppEvent::Forward); true }
+                    "find_in_page" => { let _ = key_proxy.send_event(AppEvent::TriggerFindInPage); true }
+                    "bookmark" => { let _ = key_proxy.send_event(AppEvent::ToggleBookmark); true }
+                    "toggle_bookmarks_bar" => { let _ = key_proxy.send_event(AppEvent::ToggleBookmarksBar); true }
+                    "zoom_in" => { let _ = key_proxy.send_event(AppEvent::Zoom { delta: 0.1 }); true }
+                    "zoom_out" => { let _ = key_proxy.send_event(AppEvent::Zoom { delta: -0.1 }); true }
+                    "zoom_reset" => { let _ = key_proxy.send_event(AppEvent::Zoom { delta: -99.0 }); true }
+                    "toggle_compact" => { let _ = key_proxy.send_event(AppEvent::ToggleCompact); true }
+                    "toggle_split" => { let _ = key_proxy.send_event(AppEvent::ToggleSplit); true }
+                    "new_incognito" => { let _ = key_proxy.send_event(AppEvent::OpenIncognitoWindow); true }
+                    "open_settings" => { let _ = key_proxy.send_event(AppEvent::OpenSettings { section: "general".into() }); true }
+                    "read_aloud" => { let _ = key_proxy.send_event(AppEvent::ReadActivePage); true }
+                    "ai_summarize" => { let _ = key_proxy.send_event(AppEvent::SummarizeActivePage); true }
+                    "quit_browser" => { let _ = key_proxy.send_event(AppEvent::RequestQuit); true }
+                    _ => false,
+                };
+                if dispatched {
+                    return gtk::glib::Propagation::Stop;
+                }
+            }
+            gtk::glib::Propagation::Proceed
+        });
+
+        let rel_proxy = proxy.clone();
+        window.gtk_window().connect_key_release_event(move |_win, ev| {
+            let raw_name = ev.keyval().name().map(|s| s.to_string()).unwrap_or_default();
+            if matches!(raw_name.as_str(), "Alt_L" | "Alt_R" | "Control_L" | "Control_R") {
+                let _ = rel_proxy.send_event(AppEvent::CommitSwitcher);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+
+    let profiles_dir = storage.root.join("profiles");
+    let mut mod_mgr = ModManager::init();
+    let mut shields = ShieldsEngine::new(&storage.root);
+    let mut state = BrowserState::from_storage(&storage);
+    state.compact_mode = storage.data.vivaldi.default_compact_mode;
+    let mut tab_views: HashMap<u64, WebView> = HashMap::new();
+    let mut web_contexts: HashMap<String, WebContext> = HashMap::new();
+    {
+        let shared_dir = profiles_dir.join("shared");
+        let _ = std::fs::create_dir_all(&shared_dir);
+        web_contexts.insert("shared".to_string(), WebContext::new(Some(shared_dir)));
+    }
+    let mut pending_settings_section: Option<String> = None;
+    let mut glance_view: Option<WebView> = None;
+    let mut glance_url: Option<String> = None;
+    let mut last_chrome_css = String::new();
+
+    let mut switcher_active = false;
+    let mut window_fullscreen = false;
+    let mut page_fullscreen = false;
+    let mut switcher_index: usize = 1;
+    let mut switcher_ids: Vec<u64> = Vec::new();
+    let tts_ctrl = TtsController::new();
+
+    let sidebar_proxy = proxy.clone();
+    let sidebar_builder = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(CHROME_HTML)
+        .with_bounds(Rect {
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(SIDEBAR_WIDTH, 820.0).into(),
+        })
+        .with_ipc_handler(move |req| {
+            if let Ok(cmd) = serde_json::from_str::<AppEvent>(req.body()) {
+                let _ = sidebar_proxy.send_event(cmd);
+            }
+        });
+
+    #[cfg(target_os = "linux")]
+    let sidebar = sidebar_builder.build_gtk(&fixed)?;
+    #[cfg(not(target_os = "linux"))]
+    let sidebar = sidebar_builder.build_as_child(&window)?;
+
+    let spawn_proxy = proxy.clone();
+    let spawn_tab_view = move |tab_id: u64,
+                               url: &str,
+                               private: bool,
+                               profile_key: &str,
+                               profiles_root: &Path,
+                               web_ctxs: &mut HashMap<String, WebContext>,
+                               net_cfg: &NetworkSettings,
+                               shield_cfg: &SiteShieldConfig,
+                               shields_ref: &ShieldsEngine,
+                               mods_ref: &ModManager|
+     -> wry::Result<WebView> {
+        let ipc_proxy = spawn_proxy.clone();
+
+        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://settings") || url.starts_with("statra://newtab") {
+            let html = if url.starts_with("statra://settings") || url.starts_with("statra://settings") { SETTINGS_HTML } else { NEWTAB_HTML };
+            let builder = WebViewBuilder::new()
+                .with_background_color(DARK_BG)
+                .with_html(html)
+                .with_initialization_script(PAGE_INJECT_JS)
+                .with_bounds(Rect {
+                    position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                    size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+                })
+                .with_ipc_handler(move |req| {
+                    if let Ok(mut cmd) = serde_json::from_str::<AppEvent>(req.body()) {
+                        if let AppEvent::TabPreview { tab_id: tid, .. } = &mut cmd { *tid = tab_id; }
+                        let _ = ipc_proxy.send_event(cmd);
+                    }
+                });
+
+            #[cfg(target_os = "linux")]
+            let wv = {
+                use gtk::prelude::WidgetExt;
+                use wry::WebViewExtUnix;
+                let w = builder.build_gtk(&fixed)?;
+                w.webview().show();
+                w
+            };
+            #[cfg(not(target_os = "linux"))]
+            let wv = builder.build_as_child(&window)?;
+            return Ok(wv);
+        }
+
+        let upgraded = if net_cfg.force_https || shield_cfg.upgrade_https {
+            shields_ref.maybe_upgrade_https(url, shield_cfg)
+        } else {
+            url.to_string()
+        };
+
+        let init_js = format!(
+            "{}\n{}\n{}",
+            shields_ref.build_shields_script(shield_cfg),
+            mods_ref.build_page_init_script(),
+            PAGE_INJECT_JS
+        );
+
+        let dl_start_proxy = spawn_proxy.clone();
+        let dl_done_proxy = spawn_proxy.clone();
+        let load_proxy = spawn_proxy.clone();
+
+        let ctx_dir = profiles_root.join(profile_key);
+        let _ = std::fs::create_dir_all(&ctx_dir);
+        let ctx = web_ctxs
+            .entry(profile_key.to_string())
+            .or_insert_with(|| WebContext::new(Some(ctx_dir)));
+
+        let mut builder = WebViewBuilder::new_with_web_context(ctx)
+            .with_background_color(DARK_BG)
+            .with_url(&upgraded)
+            .with_incognito(private || incognito)
+            .with_initialization_script(&init_js)
+            .with_bounds(Rect {
+                position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+            })
+            .with_ipc_handler(move |req| {
+                if let Ok(mut ev) = serde_json::from_str::<AppEvent>(req.body()) {
+                    match &mut ev {
+                        AppEvent::ShieldBlocked { tab_id: tid } => *tid = tab_id,
+                        AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
+                        _ => {}
+                    }
+                    let _ = ipc_proxy.send_event(ev);
+                }
+            })
+            .with_on_page_load_handler(move |ev, url| {
+                match ev {
+                    wry::PageLoadEvent::Started => {
+                        let _ = load_proxy.send_event(AppEvent::PageStarted { tab_id, url });
+                    }
+                    wry::PageLoadEvent::Finished => {
+                        let _ = load_proxy.send_event(AppEvent::PageLoaded { tab_id });
+                    }
+                }
+            })
+            .with_download_started_handler(move |url, dest| {
+                let dl_dir = dirs::download_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+                let filename = url
+                    .split('/')
+                    .last()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("download.bin")
+                    .split('?')
+                    .next()
+                    .unwrap_or("download.bin")
+                    .to_string();
+                let target = dl_dir.join(&filename);
+                *dest = target.clone();
+                let _ = dl_start_proxy.send_event(AppEvent::DownloadStarted {
+                    filename,
+                    url,
+                    path: target.to_string_lossy().to_string(),
+                });
+                true
+            })
+            .with_download_completed_handler(move |url, _path, success| {
+                let _ = dl_done_proxy.send_event(AppEvent::DownloadCompleted { url, success });
+            })
+            .with_new_window_req_handler({
+                let nw_proxy = spawn_proxy.clone();
+                move |req_url, _features| {
+                    if req_url.starts_with("http://") || req_url.starts_with("https://") {
+                        let _ = nw_proxy.send_event(AppEvent::OpenGlance { url: req_url });
+                    }
+                    wry::NewWindowResponse::Deny
+                }
+            });
+
+        if let Some(ua) = user_agent_for(&net_cfg.user_agent_preset) {
+            builder = builder.with_user_agent(ua);
+        }
+
+        #[cfg(target_os = "linux")]
+        let wv = {
+            use gtk::prelude::WidgetExt;
+            use wry::WebViewExtUnix;
+            let w = builder.build_gtk(&fixed)?;
+            w.webview().show();
+            w
+        };
+        #[cfg(not(target_os = "linux"))]
+        let wv = builder.build_as_child(&window)?;
+        Ok(wv)
+    };
+
+    let profile_key_for = |st: &BrowserState, ws_id: &str| -> String {
+        if st.incognito {
+            return "incognito".to_string();
+        }
+        st.workspaces
+            .iter()
+            .find(|w| w.id == ws_id)
+            .filter(|w| w.isolated_account)
+            .map(|w| format!("space_{}", w.id))
+            .unwrap_or_else(|| "shared".to_string())
+    };
+
+    // Session restore (skipped in incognito)
+    if !incognito && storage.data.restore_session && !storage.data.saved_tabs.is_empty() {
+        let saved = storage.data.saved_tabs.clone();
+        for st_tab in saved {
+            if state.workspaces.iter().any(|w| w.id == st_tab.workspace_id) {
+                state.alloc_tab_in(
+                    st_tab.workspace_id,
+                    st_tab.url,
+                    st_tab.title,
+                    false,
+                    true,
+                    st_tab.pinned,
+                    st_tab.folder_id,
+                );
+            }
+        }
+        let target_id = state
+            .workspace_tabs()
+            .iter()
+            .find(|t| !storage.data.last_active_tab_url.is_empty() && t.url == storage.data.last_active_tab_url)
+            .map(|t| t.id)
+            .or_else(|| state.workspace_tabs().last().map(|t| t.id))
+            .or_else(|| state.tabs.last().map(|t| t.id));
+        if let Some(last_id) = target_id {
+            let wake_info = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == last_id) {
+                t.unloaded = false;
+                if t.url.starts_with("http://") || t.url.starts_with("https://") {
+                    t.loading = true;
+                }
+                Some((t.url.clone(), t.workspace_id.clone()))
+            } else {
+                None
+            };
+            if let Some((_, ref ws_id)) = wake_info {
+                state.active_workspace = ws_id.clone();
+            }
+            if let Some((url, ws_id)) = wake_info {
+                let pkey = profile_key_for(&state, &ws_id);
+                let cfg = storage.shield_for(&extract_host(&url));
+                state.active_tab = Some(last_id);
+                state.touch_mru(last_id);
+                if let Ok(wv) = spawn_tab_view(
+                    last_id, &url, false, &pkey, &profiles_dir,
+                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                ) {
+                    tab_views.insert(last_id, wv);
+                }
+            }
+        }
+    }
+
+    if state.active_tab.is_none() {
+        let first = state.alloc_tab("statra://newtab".into(), "New Tab".into(), incognito);
+        let cfg = SiteShieldConfig::default();
+        if let Ok(wv) = spawn_tab_view(
+            first.id, "statra://newtab", incognito, "shared", &profiles_dir,
+            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+        ) {
+            tab_views.insert(first.id, wv);
+        }
+    }
+
+    let init_pos = storage.data.vivaldi.tab_position.as_str();
+    let init_expanded = if init_pos == "top" || init_pos == "bottom" {
+        horiz_bar_height(&storage.data.vivaldi)
+    } else {
+        storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0)
+    };
+    let init_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { init_expanded };
+    let mut current_sb_w: f64 = init_w;
+    let mut anim_from_w: f64 = init_w;
+    let mut anim_to_w: f64 = init_w;
+    let mut anim_start: Option<Instant> = None;
+
+    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css);
+
+    event_loop.run(move |event, _, control_flow| {
+        if anim_start.is_some() {
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+        } else {
+            *control_flow = ControlFlow::Wait;
+        }
+
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                tts_ctrl.stop();
+                state.snapshot_to_storage(&mut storage);
+                storage.cleanup_incognito();
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. }
+            | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+            }
+            Event::MainEventsCleared => {
+                if let Some(start) = anim_start {
+                    let duration_ms = storage.data.sidebar_anim_ms.clamp(120.0, 650.0);
+                    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    let t = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
+                    let eased = ease_in_out_cubic(t);
+                    let pos = storage.data.vivaldi.tab_position.as_str();
+                    let expanded_sz = if pos == "top" || pos == "bottom" {
+                        horiz_bar_height(&storage.data.vivaldi)
+                    } else {
+                        storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0)
+                    };
+                    current_sb_w = anim_from_w + (anim_to_w - anim_from_w) * eased;
+                    let open_ratio = ((current_sb_w - COMPACT_HANDLE_WIDTH)
+                        / (expanded_sz - COMPACT_HANDLE_WIDTH))
+                        .clamp(0.0, 1.0);
+
+                    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    let _ = sidebar.evaluate_script(&format!(
+                        "window.__ZEN_ANIM_FRAME({open_ratio:.4});"
+                    ));
+
+                    if t >= 1.0 {
+                        current_sb_w = anim_to_w;
+                        anim_start = None;
+                        let fully_collapsed = state.compact_mode && !state.compact_peek;
+                        let _ = sidebar.evaluate_script(&format!(
+                            "window.__ZEN_SET_COMPACT({},{},{});",
+                            state.compact_mode, state.compact_peek, fully_collapsed
+                        ));
+                        *control_flow = ControlFlow::Wait;
+                    } else {
+                        *control_flow = ControlFlow::WaitUntil(
+                            Instant::now() + Duration::from_millis(4),
+                        );
+                    }
+                }
+            }
+            Event::UserEvent(ev) => {
+                let mut needs_full_ui = true;
+                let mut needs_layout = true;
+                let mut save_session = false;
+
+                match ev {
+                    AppEvent::ChromeReady => {
+                        if let Some(aid) = state.active_tab {
+                            if !tab_views.contains_key(&aid) {
+                                let wake = state.tabs.iter_mut().find(|t| t.id == aid).map(|t| {
+                                    t.unloaded = false;
+                                    if t.url.starts_with("http://") || t.url.starts_with("https://") { t.loading = true; }
+                                    (t.url.clone(), t.private, t.workspace_id.clone())
+                                });
+                                if let Some((url, private, ws_id)) = wake {
+                                    let pkey = profile_key_for(&state, &ws_id);
+                                    let cfg = storage.shield_for(&extract_host(&url));
+                                    if let Ok(wv) = spawn_tab_view(
+                                        aid, &url, private, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(aid, wv);
+                                    }
+                                }
+                            }
+                        }
+                        needs_layout = true;
+                    }
+                    AppEvent::NewtabReady => {
+                        needs_layout = false;
+                    }
+                    AppEvent::SettingsReady => {
+                        if let Some(sec) = pending_settings_section.take() {
+                            if let Ok(sec_json) = serde_json::to_string(&sec) {
+                                for t in &state.tabs {
+                                    if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                                        if let Some(wv) = tab_views.get(&t.id) {
+                                            let _ = wv.evaluate_script(&format!(
+                                                "window.__ZEN_SETTINGS_SECTION({sec_json});"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenSpotlight { new_tab } => {
+                        let mut items: Vec<serde_json::Value> = Vec::new();
+                        let mut seen = std::collections::HashSet::new();
+                        for t in state.workspace_tabs() {
+                            if !(t.url.starts_with("statra://") || t.url.starts_with("zen://")) && seen.insert(t.url.clone()) {
+                                items.push(serde_json::json!({ "title": t.title, "url": t.url, "tab_id": t.id }));
+                            }
+                        }
+                        if !state.incognito {
+                            for h in storage.data.history.iter().take(4) {
+                                if seen.insert(h.url.clone()) {
+                                    items.push(serde_json::json!({ "title": h.title, "url": h.url }));
+                                }
+                            }
+                            for e in &state.essentials {
+                                if seen.insert(e.url.clone()) {
+                                    items.push(serde_json::json!({ "title": e.title, "url": e.url }));
+                                }
+                            }
+                            // Fill up to 6 with popular recommendations if user has few history/pinned items
+                            let recs = [
+                                ("GitHub", "https://github.com"),
+                                ("YouTube", "https://www.youtube.com"),
+                                ("Wikipedia", "https://en.wikipedia.org"),
+                                ("Brave Search", "https://search.brave.com"),
+                            ];
+                            for (rt, ru) in recs {
+                                if items.len() >= 6 { break; }
+                                if seen.insert(ru.to_string()) {
+                                    items.push(serde_json::json!({ "title": rt, "url": ru }));
+                                }
+                            }
+                        }
+                        items.truncate(7);
+                        if let Some(id) = state.active_tab {
+                            if !tab_views.contains_key(&id) {
+                                if let Some((url, private, ws_id)) = state.tabs.iter().find(|t| t.id == id).map(|t| (t.url.clone(), t.private, t.workspace_id.clone())) {
+                                    let pkey = profile_key_for(&state, &ws_id);
+                                    let cfg = storage.shield_for(&extract_host(&url));
+                                    if let Ok(wv) = spawn_tab_view(
+                                        id, &url, private, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                            t.unloaded = false;
+                                        }
+                                        tab_views.insert(id, wv);
+                                        needs_layout = true;
+                                    }
+                                }
+                            }
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.focus();
+                                if let Ok(json) = serde_json::to_string(&items) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab});"));
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenIncognitoWindow => {
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).arg("--incognito").spawn();
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::CycleSwitcher => {
+                        let mru = state.mru_filtered_tabs(
+                            storage.data.cycle_other_spaces,
+                            storage.data.cycle_unloaded_tabs,
+                        );
+                        if mru.len() >= 2 {
+                            if !storage.data.alt_tab_switcher_enabled {
+                                let target_id = mru[1].id;
+                                let _ = proxy.send_event(AppEvent::SwitchTab { id: target_id });
+                            } else {
+                                if !switcher_active {
+                                    switcher_active = true;
+                                    switcher_index = 1;
+                                    switcher_ids = mru.iter().map(|t| t.id).collect();
+                                } else {
+                                    switcher_index = (switcher_index + 1) % mru.len();
+                                }
+                                if let Some(active_id) = state.active_tab {
+                                    if let Some(wv) = tab_views.get(&active_id) {
+                                        if let Ok(json) = serde_json::to_string(&mru) {
+                                            let _ = wv.evaluate_script(&format!(
+                                                "window.__ZEN_SHOW_SWITCHER({json},{switcher_index});"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::CommitSwitcher => {
+                        if switcher_active {
+                            switcher_active = false;
+                            if let Some(active_id) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&active_id) {
+                                    let _ = wv.evaluate_script("window.__ZEN_HIDE_SWITCHER();");
+                                }
+                            }
+                            if let Some(&target_id) = switcher_ids.get(switcher_index) {
+                                let _ = proxy.send_event(AppEvent::SwitchTab { id: target_id });
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::CancelSwitcher => {
+                        switcher_active = false;
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenSettings { section } => {
+                        let sec = if section.is_empty() { "general".to_string() } else { section };
+                        if let Some(existing) = state
+                            .workspace_tabs()
+                            .into_iter()
+                            .find(|t| t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings"))
+                        {
+                            state.active_tab = Some(existing.id);
+                            state.touch_mru(existing.id);
+                            if !tab_views.contains_key(&existing.id) {
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == existing.id) {
+                                    t.unloaded = false;
+                                }
+                                let cfg = SiteShieldConfig::default();
+                                if let Ok(wv) = spawn_tab_view(
+                                    existing.id, "statra://settings", false, "shared", &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(existing.id, wv);
+                                }
+                                pending_settings_section = Some(sec.clone());
+                            }
+                            if let Ok(sec_json) = serde_json::to_string(&sec) {
+                                if let Some(wv) = tab_views.get(&existing.id) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__ZEN_SETTINGS_SECTION({sec_json});"
+                                    ));
+                                }
+                            }
+                        } else {
+                            let tab = state.alloc_tab("statra://settings".into(), "Statra Settings".into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, "statra://settings", false, "shared", &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                            pending_settings_section = Some(sec);
+                        }
+                    }
+                    AppEvent::NewTab { url, private } => {
+                        let clean = normalize_url(&url, &storage.data.search_engine);
+                        let pkey = profile_key_for(&state, &state.active_workspace);
+                        if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
+                            let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
+                        } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
+                            let tab = state.alloc_tab(clean.clone(), title.into(), private);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, &clean, private, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                        } else {
+                            let host = extract_host(&clean);
+                            let cfg = storage.shield_for(&host);
+                            let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                            let tab = state.alloc_tab(final_url.clone(), host.clone(), private);
+                            if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
+                                t.loading = true;
+                            }
+                            if !private {
+                                storage.add_history(host, final_url.clone());
+                            }
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, &final_url, private, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::SwitchTab { id } => {
+                        switcher_active = false;
+                        if page_fullscreen {
+                            page_fullscreen = false;
+                            if !window_fullscreen {
+                                window.set_fullscreen(None);
+                            }
+                        }
+                        let tab_info = if let Some(tab) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            let info = (tab.unloaded, tab.url.clone(), tab.private, tab.workspace_id.clone());
+                            tab.unloaded = false;
+                            Some(info)
+                        } else {
+                            None
+                        };
+                        if let Some((needs_wake, url, private, ws_id)) = tab_info {
+                            // If switching to a tab in another Space (e.g. from cross-space Alt+Tab), switch Space too
+                            state.active_workspace = ws_id.clone();
+                            if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == ws_id) {
+                                ws.unloaded = false;
+                            }
+                            state.active_tab = Some(id);
+                            state.touch_mru(id);
+                            if state.split_tab == Some(id) {
+                                state.split_tab = None;
+                            }
+                            let _ = needs_wake;
+                            if !tab_views.contains_key(&id) {
+                                let pkey = profile_key_for(&state, &ws_id);
+                                let cfg = storage.shield_for(&extract_host(&url));
+                                if let Ok(wv) = spawn_tab_view(
+                                    id, &url, private, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(id, wv);
+                                }
+                            }
+                        }
+                    }
+                    AppEvent::CloseTab { id } => {
+                        if let Some(t) = state.tabs.iter().find(|t| t.id == id).cloned() {
+                            if !(t.url.starts_with("statra://") || t.url.starts_with("zen://")) {
+                                state.closed_tabs.push(SavedTab {
+                                    workspace_id: t.workspace_id,
+                                    title: t.title,
+                                    url: t.url,
+                                    private: t.private,
+                                    pinned: t.pinned,
+                                    folder_id: t.folder_id,
+                                });
+                            }
+                        }
+                        state.tabs.retain(|t| t.id != id);
+                        state.mru_order.retain(|x| *x != id);
+                        tab_views.remove(&id);
+                        if state.split_tab == Some(id) {
+                            state.split_tab = None;
+                        }
+                        if state.active_tab == Some(id) {
+                            if storage.data.vivaldi.close_tab_activation == "mru" {
+                                let ws_ids: Vec<u64> = state.workspace_tabs().iter().map(|t| t.id).collect();
+                                state.active_tab = state.mru_order.iter().copied().find(|x| ws_ids.contains(x))
+                                    .or_else(|| ws_ids.last().copied());
+                            } else {
+                                state.active_tab = state.workspace_tabs().last().map(|t| t.id);
+                            }
+                            if let Some(next_id) = state.active_tab {
+                                if !tab_views.contains_key(&next_id) {
+                                    let wake = state.tabs.iter_mut().find(|t| t.id == next_id).map(|t| {
+                                        t.unloaded = false;
+                                        if t.url.starts_with("http://") || t.url.starts_with("https://") { t.loading = true; }
+                                        (t.url.clone(), t.private, t.workspace_id.clone())
+                                    });
+                                    if let Some((url, private, ws_id)) = wake {
+                                        let pkey = profile_key_for(&state, &ws_id);
+                                        let cfg = storage.shield_for(&extract_host(&url));
+                                        if let Ok(wv) = spawn_tab_view(
+                                            next_id, &url, private, &pkey, &profiles_dir,
+                                            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                        ) {
+                                            tab_views.insert(next_id, wv);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::ReopenClosedTab => {
+                        if let Some(last) = state.closed_tabs.pop() {
+                            let pkey = profile_key_for(&state, &last.workspace_id);
+                            let cfg = storage.shield_for(&extract_host(&last.url));
+                            let tab = state.alloc_tab_in(
+                                last.workspace_id, last.url.clone(), last.title, last.private, false, last.pinned, last.folder_id,
+                            );
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, &last.url, last.private, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                            save_session = true;
+                        }
+                    }
+                    AppEvent::ClearWorkspaceTabs => {
+                        let ws = state.active_workspace.clone();
+                        let to_remove: Vec<u64> = state
+                            .tabs
+                            .iter()
+                            .filter(|t| t.workspace_id == ws && !t.pinned && !(t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings")))
+                            .map(|t| t.id)
+                            .collect();
+                        for id in to_remove {
+                            tab_views.remove(&id);
+                            state.mru_order.retain(|x| *x != id);
+                        }
+                        state.tabs.retain(|t| t.workspace_id != ws || t.pinned || (t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings")));
+                        state.split_tab = None;
+                        if state.workspace_tabs().is_empty() {
+                            let nt = state.alloc_tab("statra://newtab".into(), "New Tab".into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                nt.id, "statra://newtab", false, "shared", &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(nt.id, wv);
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::TogglePin { id } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            t.pinned = !t.pinned;
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::AddToEssentials { id } => {
+                        if let Some(t) = state.tabs.iter().find(|t| t.id == id).cloned() {
+                            if !(t.url.starts_with("statra://") || t.url.starts_with("zen://")) && state.essentials.len() < 12 {
+                                let icon = t.title.chars().take(2).collect::<String>().to_uppercase();
+                                state.essentials.push(Essential {
+                                    id: format!("ess-{}", chrono::Utc::now().timestamp_millis()),
+                                    title: t.title,
+                                    url: t.url,
+                                    icon,
+                                });
+                                save_session = true;
+                            }
+                        }
+                    }
+                    AppEvent::RenameTab { id, title } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            t.title = title;
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::CreateFolder { name } => {
+                        let fid = format!("fld-{}", state.folders.len() + 1);
+                        state.folders.push(TabFolder {
+                            id: fid,
+                            workspace_id: state.active_workspace.clone(),
+                            name,
+                            collapsed: false,
+                        });
+                        save_session = true;
+                    }
+                    AppEvent::ToggleFolder { id } => {
+                        if let Some(f) = state.folders.iter_mut().find(|f| f.id == id) {
+                            f.collapsed = !f.collapsed;
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::MoveTabToFolder { tab_id, folder_id } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            t.folder_id = folder_id;
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::Navigate { url } => {
+                        let clean = normalize_url(&url, &storage.data.search_engine);
+                        let pkey = profile_key_for(&state, &state.active_workspace);
+                        if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
+                            let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
+                        } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
+                            let tab = state.alloc_tab(clean.clone(), title.into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, &clean, false, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                        } else {
+                            let host = extract_host(&clean);
+                            let cfg = storage.shield_for(&host);
+                            if shields.should_block_navigation(&clean, &clean, &cfg) {
+                                if let Some(id) = state.active_tab {
+                                    shields.record_block(id);
+                                }
+                            } else {
+                                let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                                if let Some(id) = state.active_tab {
+                                    let was_internal = state
+                                        .tabs
+                                        .iter()
+                                        .find(|t| t.id == id)
+                                        .map(|t| (t.url.starts_with("statra://") || t.url.starts_with("zen://")) || t.unloaded)
+                                        .unwrap_or(false);
+                                    shields.reset_tab(id);
+                                    if was_internal {
+                                        tab_views.remove(&id);
+                                        if let Ok(wv) = spawn_tab_view(
+                                            id, &final_url, false, &pkey, &profiles_dir,
+                                            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                        ) {
+                                            tab_views.insert(id, wv);
+                                        }
+                                    } else if let Some(wv) = tab_views.get(&id) {
+                                        let _ = wv.load_url(&final_url);
+                                    }
+                                    if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                        t.url = final_url.clone();
+                                        t.title = host.clone();
+                                        t.loading = true;
+                                        t.unloaded = false;
+                                        t.can_go_back = true;
+                                        if !t.private {
+                                            storage.add_history(host, final_url);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::Back => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script("history.back()");
+                            }
+                            if let Some(t) = state.active_tab_mut() {
+                                t.can_go_forward = true;
+                            }
+                        }
+                    }
+                    AppEvent::Forward => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script("history.forward()");
+                            }
+                        }
+                    }
+                    AppEvent::Reload => {
+                        if let Some(id) = state.active_tab {
+                            shields.reset_tab(id);
+                            if let Some(t) = state.active_tab_mut() {
+                                t.loading = true;
+                            }
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script("location.reload()");
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::SwitchWorkspace { id } => {
+                        state.active_workspace = id.clone();
+                        state.split_tab = None;
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == id) {
+                            ws.unloaded = false;
+                        }
+                        if let Some(first) = state.workspace_tabs().first().cloned() {
+                            state.active_tab = Some(first.id);
+                            state.touch_mru(first.id);
+                            if first.unloaded && !tab_views.contains_key(&first.id) {
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == first.id) {
+                                    t.unloaded = false;
+                                }
+                                let pkey = profile_key_for(&state, &id);
+                                let cfg = storage.shield_for(&extract_host(&first.url));
+                                if let Ok(wv) = spawn_tab_view(
+                                    first.id, &first.url, first.private, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(first.id, wv);
+                                }
+                            }
+                        } else {
+                            let tab = state.alloc_tab("statra://newtab".into(), "New Tab".into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, "statra://newtab", false, "shared", &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::CreateWorkspace { name, icon, color, isolated_account } => {
+                        if !incognito && state.workspaces.len() < MAX_WORKSPACES {
+                            let slug = name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+                            let ws_id = if slug.is_empty() || state.workspaces.iter().any(|w| w.id == slug) {
+                                format!("space-{}", state.workspaces.len() + 1)
+                            } else {
+                                slug
+                            };
+                            let ws_icon = if icon.trim().is_empty() { "✨".to_string() } else { icon };
+                            state.workspaces.push(Workspace {
+                                id: ws_id.clone(),
+                                name,
+                                icon: ws_icon,
+                                accent: color.clone(),
+                                gradient: make_gradient(&color),
+                                isolated_account,
+                                unloaded: false,
+                            });
+                            state.active_workspace = ws_id;
+                            let tab = state.alloc_tab("statra://newtab".into(), "New Tab".into(), false);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, "statra://newtab", false, "shared", &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
+                            save_session = true;
+                        }
+                    }
+                    AppEvent::UpdateWorkspace { id, name, icon, color, isolated_account } => {
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == id) {
+                            ws.name = name;
+                            ws.icon = icon;
+                            ws.accent = color.clone();
+                            ws.gradient = make_gradient(&color);
+                            ws.isolated_account = isolated_account;
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::DeleteWorkspace { id } => {
+                        if state.workspaces.len() > 1 {
+                            let drop_ids: Vec<u64> = state.tabs.iter().filter(|t| t.workspace_id == id).map(|t| t.id).collect();
+                            for tid in drop_ids {
+                                tab_views.remove(&tid);
+                                state.mru_order.retain(|x| *x != tid);
+                            }
+                            state.tabs.retain(|t| t.workspace_id != id);
+                            state.workspaces.retain(|w| w.id != id);
+                            if state.active_workspace == id {
+                                state.active_workspace = state.workspaces[0].id.clone();
+                                state.active_tab = state.workspace_tabs().first().map(|t| t.id);
+                            }
+                            save_session = true;
+                        }
+                    }
+                    AppEvent::UnloadSpace { id } => {
+                        for t in state.tabs.iter_mut().filter(|t| t.workspace_id == id && !(t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings"))) {
+                            t.unloaded = true;
+                            t.playing_audio = false;
+                            tab_views.remove(&t.id);
+                            if state.split_tab == Some(t.id) {
+                                state.split_tab = None;
+                            }
+                        }
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == id) {
+                            ws.unloaded = true;
+                        }
+                    }
+                    AppEvent::CompactPeek { peek } => {
+                        if state.compact_peek != peek {
+                            state.compact_peek = peek;
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                            let desired_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
+                            anim_from_w = current_sb_w;
+                            anim_to_w = desired_w;
+                            anim_start = Some(Instant::now());
+                            let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleCompact => {
+                        state.compact_mode = !state.compact_mode;
+                        state.compact_peek = false;
+                        let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                        let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
+                        anim_from_w = current_sb_w;
+                        anim_to_w = desired_w;
+                        anim_start = Some(Instant::now());
+                        let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
+                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        save_session = true;
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleSplit => {
+                        if state.split_tab.is_some() {
+                            state.split_tab = None;
+                        } else {
+                            state.split_tab = state.workspace_tabs().into_iter().find(|t| Some(t.id) != state.active_tab && !t.unloaded).map(|t| t.id);
+                        }
+                    }
+                    AppEvent::ToggleMod { id } => mod_mgr.toggle_mod(&id),
+                    AppEvent::AddMod { name, description, css } => mod_mgr.add_custom_mod(name, description, css),
+                    AppEvent::EditModCss { id, css } => mod_mgr.update_mod_css(&id, css),
+                    AppEvent::ResetMod { id } => mod_mgr.reset_mod(&id),
+                    AppEvent::ToggleUnload { id } => {
+                        let wake_info = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            if t.unloaded {
+                                t.unloaded = false;
+                                Some((t.url.clone(), t.private, t.workspace_id.clone()))
+                            } else {
+                                t.unloaded = true;
+                                t.playing_audio = false;
+                                tab_views.remove(&id);
+                                if state.split_tab == Some(id) { state.split_tab = None; }
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some((url, private, ws_id)) = wake_info {
+                            if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == ws_id) { ws.unloaded = false; }
+                            let pkey = profile_key_for(&state, &ws_id);
+                            let cfg = storage.shield_for(&extract_host(&url));
+                            if let Ok(wv) = spawn_tab_view(
+                                id, &url, private, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(id, wv);
+                            }
+                        }
+                    }
+                    AppEvent::ToggleMute { id } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            t.muted = !t.muted;
+                            let muted = t.muted;
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script(&format!("document.querySelectorAll('audio,video').forEach(m => m.muted = {muted});"));
+                            }
+                        }
+                    }
+                    AppEvent::ToggleBookmark => {
+                        if let Some(t) = state.active_tab_ref() {
+                            storage.toggle_bookmark(t.title.clone(), t.url.clone());
+                        }
+                    }
+                    AppEvent::ClearHistory => storage.clear_history(),
+                    AppEvent::FindInPage { query } => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let q = serde_json::to_string(&query).unwrap_or_else(|_| String::from("\"\""));
+                                let _ = wv.evaluate_script(&format!("window.find({q});"));
+                            }
+                        }
+                    }
+                    AppEvent::Zoom { delta } => {
+                        if let Some(t) = state.active_tab_mut() {
+                            t.zoom = if delta < -10.0 { 1.0 } else { (t.zoom + delta).clamp(0.5, 2.5) };
+                            let z = t.zoom;
+                            let id = t.id;
+                            if let Some(wv) = tab_views.get(&id) { let _ = wv.zoom(z); }
+                        }
+                    }
+                    AppEvent::SetWorkspaceColor { color } => {
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == state.active_workspace) {
+                            ws.accent = color.clone();
+                            ws.gradient = make_gradient(&color);
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::SetTheme { theme, accent } => {
+                        storage.data.theme_preset = theme;
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == state.active_workspace) {
+                            ws.accent = accent.clone();
+                            ws.gradient = make_gradient(&accent);
+                        }
+                        if let Ok(tb_json) = serde_json::to_string(&theme_border_css(&storage)) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_THEME_BORDER && window.__ZEN_SET_THEME_BORDER({tb_json});"));
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::SetUiFont { font } => { storage.data.ui_font = font; storage.save(); }
+                    AppEvent::SetSearchEngine { engine } => storage.set_search_engine(engine),
+                    AppEvent::SetAnimMs { ms } => storage.set_sidebar_anim_ms(ms),
+                    AppEvent::SetRestoreSession { enabled } => { storage.data.restore_session = enabled; storage.save(); }
+                    AppEvent::SetAltTabSwitcher { enabled } => { storage.data.alt_tab_switcher_enabled = enabled; storage.save(); }
+                    AppEvent::SetCycleOptions { other_spaces, unloaded } => {
+                        storage.data.cycle_other_spaces = other_spaces;
+                        storage.data.cycle_unloaded_tabs = unloaded;
+                        storage.save();
+                    }
+                    AppEvent::UpdateNetwork { network } => { storage.data.network = network; storage.save(); }
+                    AppEvent::UpdateAiTts { ai, tts } => {
+                        storage.data.ai = ai;
+                        storage.data.tts = tts;
+                        storage.save();
+                    }
+                    AppEvent::UpdateSync { sync } => {
+                        storage.data.sync = sync;
+                        storage.save();
+                    }
+                    AppEvent::SyncNow => {
+                        state.snapshot_to_storage(&mut storage);
+                        let data_clone = storage.data.clone();
+                        let sync_cfg = storage.data.sync.clone();
+                        let tx = proxy.clone();
+                        state.sync_status = "Syncing to cloud...".into();
+                        std::thread::spawn(move || {
+                            match tts_ai_sync::cloud_sync_upload(&data_clone, &sync_cfg) {
+                                Ok((fid, msg)) => { let _ = tx.send_event(AppEvent::SyncDone { file_id: fid, msg }); }
+                                Err(e) => { let _ = tx.send_event(AppEvent::SyncError { msg: e }); }
+                            }
+                        });
+                    }
+                    AppEvent::SyncRestore => {
+                        let sync_cfg = storage.data.sync.clone();
+                        let tx = proxy.clone();
+                        state.sync_status = "Restoring from cloud...".into();
+                        std::thread::spawn(move || {
+                            match tts_ai_sync::cloud_sync_restore(&sync_cfg) {
+                                Ok(data) => { let _ = tx.send_event(AppEvent::SyncRestored { data: Box::new(data) }); }
+                                Err(e) => { let _ = tx.send_event(AppEvent::SyncError { msg: e }); }
+                            }
+                        });
+                    }
+                    AppEvent::SyncDone { file_id, msg } => {
+                        if file_id != "local" {
+                            storage.data.sync.remote_file_id = file_id;
+                        }
+                        storage.data.sync.last_synced = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+                        storage.save();
+                        state.sync_status = msg;
+                    }
+                    AppEvent::SyncError { msg } => {
+                        state.sync_status = format!("Error: {msg}");
+                    }
+                    AppEvent::SyncRestored { data } => {
+                        storage.data = *data;
+                        storage.save();
+                        state = BrowserState::from_storage(&storage);
+                        state.sync_status = "Restored cloud backup! Restart or switch spaces to view all restored tabs.".into();
+                    }
+                    AppEvent::ReadAloud { text } => {
+                        let chunks = tts_ai_sync::split_sentences(&text);
+                        if !chunks.is_empty() {
+                            tts_ctrl.stop();
+                            if let Ok(mut c) = tts_ctrl.chunks.lock() { *c = chunks.clone(); }
+                            if let Ok(mut i) = tts_ctrl.index.lock() { *i = 0; }
+                            state.tts_playing = true;
+                            let gen = tts_ctrl.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                            let ctrl = tts_ctrl.clone();
+                            let root = storage.root.clone();
+                            let cfg = storage.data.tts.clone();
+                            let tx = proxy.clone();
+                            std::thread::spawn(move || {
+                                let total = chunks.len();
+                                let mut idx = 0usize;
+                                while idx < total {
+                                    if ctrl.generation.load(Ordering::SeqCst) != gen { return; }
+                                    if let Ok(mut ii) = ctrl.index.lock() { *ii = idx; }
+                                    let chunk_txt = chunks[idx].clone();
+                                    let _ = tx.send_event(AppEvent::TtsProgressUpdate {
+                                        progress: TtsProgress {
+                                            active: true,
+                                            paused: false,
+                                            index: idx,
+                                            total,
+                                            text: chunk_txt.clone(),
+                                            voice: cfg.edge_voice.clone(),
+                                            using_fallback: false,
+                                        },
+                                    });
+                                    match ctrl.play_chunk_edge(gen, &root, &chunk_txt, &cfg) {
+                                        Ok(true) => { idx += 1; }
+                                        _ => {
+                                            let _ = tx.send_event(AppEvent::TtsFallbackChunks { chunks, index: idx });
+                                            return;
+                                        }
+                                    }
+                                }
+                                if ctrl.generation.load(Ordering::SeqCst) == gen {
+                                    let _ = tx.send_event(AppEvent::TtsProgressUpdate {
+                                        progress: TtsProgress {
+                                            active: false, paused: false, index: 0, total,
+                                            text: String::new(), voice: cfg.edge_voice, using_fallback: false,
+                                        },
+                                    });
+                                }
+                            });
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ReadActivePage => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script(
+                                    "if(window.ipc) window.ipc.postMessage(JSON.stringify({cmd:'read_aloud', text:(document.body.innerText||'').trim().slice(0,2200)}));"
+                                );
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsFallback { text } => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                if let Ok(js_txt) = serde_json::to_string(&text) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SPEAK_FALLBACK({js_txt});"));
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::AskAi { prompt } => {
+                        let cfg = storage.data.ai.clone();
+                        let tx = proxy.clone();
+                        std::thread::spawn(move || {
+                            let res = tts_ai_sync::run_ai_prompt(&prompt, &cfg).unwrap_or_else(|e| e);
+                            let _ = tx.send_event(AppEvent::AiResult { title: "Statra AI".into(), body: res });
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SummarizeActivePage => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script(
+                                    "window.__ZEN_SHOW_TOAST('Statra AI Summary','Summarizing page...'); if(window.ipc) window.ipc.postMessage(JSON.stringify({cmd:'ask_ai', prompt:'Summarize this webpage in 4 crisp bullet points:\\n\\n'+(document.body.innerText||'').trim().slice(0,4000)}));"
+                                );
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::AiResult { title, body } => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                if let (Ok(tj), Ok(bj)) = (serde_json::to_string(&title), serde_json::to_string(&body)) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST({tj},{bj});"));
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::UpdateShield { host, config } => {
+                        storage.set_shield_for(host, config.clone());
+                        if let Some(t) = state.active_tab_ref() {
+                            if !(t.url.starts_with("statra://") || t.url.starts_with("zen://")) {
+                                let id = t.id;
+                                let url = t.url.clone();
+                                let private = t.private;
+                                let pkey = profile_key_for(&state, &t.workspace_id);
+                                tab_views.remove(&id);
+                                shields.reset_tab(id);
+                                if let Ok(wv) = spawn_tab_view(
+                                    id, &url, private, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &config, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(id, wv);
+                                }
+                            }
+                        }
+                    }
+                    AppEvent::ShieldBlocked { tab_id } => {
+                        let id = if tab_id == 0 { state.active_tab.unwrap_or(0) } else { tab_id };
+                        shields.record_block(id);
+                        if Some(id) == state.active_tab {
+                            let count = shields.count_for(id);
+                            let _ = sidebar.evaluate_script(&format!(
+                                "var el=document.getElementById('shield-count');if(el)el.textContent='{count}';"
+                            ));
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TabAudio { tab_id, playing } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) { t.playing_audio = playing; }
+                    }
+                    AppEvent::PageStarted { tab_id, url } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            t.loading = true;
+                            if (url.starts_with("http://") || url.starts_with("https://")) && t.url != url {
+                                t.url = url.clone();
+                                let h = extract_host(&url);
+                                if !h.is_empty() {
+                                    t.title = h;
+                                }
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::PageLoaded { tab_id } => {
+                        let host = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            t.loading = false;
+                            extract_host(&t.url)
+                        } else {
+                            String::new()
+                        };
+                        if let Some(wv) = tab_views.get(&tab_id) {
+                            if let Ok(sc_json) = serde_json::to_string(&storage.data.shortcuts) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SHORTCUTS({sc_json});"));
+                                if let Ok(tb_json) = serde_json::to_string(&theme_border_css(&storage)) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SET_THEME_BORDER && window.__ZEN_SET_THEME_BORDER({tb_json});"));
+                                }
+                            }
+                            if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SMOOTH_SCROLL && window.__ZEN_SET_SMOOTH_SCROLL({});", storage.data.prefs.smooth_scroll));
+                            }
+                            let ext_css = storage.combined_extensions_css(&host);
+                            if let Ok(css_json) = serde_json::to_string(&ext_css) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({css_json});"));
+                            }
+                        }
+                    }
+                    AppEvent::DownloadStarted { filename, url, path } => {
+                        state.downloading_active = true;
+                        storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                    }
+                    AppEvent::DownloadCompleted { url, success } => {
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            d.status = if success { "Completed".into() } else { "Failed".into() };
+                        }
+                        state.downloading_active = storage.downloads.iter().any(|d| d.status == "Downloading...");
+                    }
+                    AppEvent::OpenExtPanel => {
+                        if let Some(t) = state.active_tab_ref().cloned() {
+                            let host = extract_host(&t.url);
+                            let payload = serde_json::json!({
+                                "host": host,
+                                "secure": t.url.starts_with("https://") || (t.url.starts_with("statra://") || t.url.starts_with("zen://")),
+                                "bookmarked": storage.is_bookmarked(&t.url),
+                                "blocked": shields.count_for(t.id),
+                                "shield": storage.shield_for(&host),
+                                "permissions": storage.permissions_for(&host),
+                                "extensions": storage.data.extensions,
+                            });
+                            if let Some(wv) = tab_views.get(&t.id) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_EXT_PANEL({payload});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleExtension { id } => {
+                        if let Some(ex) = storage.data.extensions.iter_mut().find(|e| e.id == id) {
+                            ex.enabled = !ex.enabled;
+                        }
+                        storage.save();
+                        if let Some(t) = state.active_tab_ref() {
+                            let host = extract_host(&t.url);
+                            let css = storage.combined_extensions_css(&host);
+                            if let (Some(wv), Ok(cj)) = (tab_views.get(&t.id), serde_json::to_string(&css)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({cj});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::AddExtension { name, icon, color, css } => {
+                        let id = format!("ext-custom-{}", storage.data.extensions.len() + 1);
+                        storage.data.extensions.push(ExtensionItem {
+                            id, name, icon, color, enabled: true, badge: String::new(), css,
+                            version: "1.0".into(), source: "Custom".into(), install_dir: String::new(),
+                        });
+                        storage.save();
+                        needs_layout = false;
+                    }
+                    AppEvent::InstallExtension { path } => {
+                        match mod_mgr.install_extension_from_path(&path) {
+                            Ok((name, version, source, install_dir, css)) => {
+                                let id = format!("ext-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                                storage.data.extensions.push(ExtensionItem {
+                                    id,
+                                    name: name.clone(),
+                                    icon: String::new(),
+                                    color: "#9ca3af".into(),
+                                    enabled: true,
+                                    badge: String::new(),
+                                    css,
+                                    version: version.clone(),
+                                    source: source.clone(),
+                                    install_dir,
+                                });
+                                storage.save();
+                                if let Some(aid) = state.active_tab {
+                                    if let Some(wv) = tab_views.get(&aid) {
+                                        if let (Ok(t_js), Ok(m_js)) = (
+                                            serde_json::to_string("Extension Installed"),
+                                            serde_json::to_string(&format!("{name} v{version} ({source}) — reload pages to apply")),
+                                        ) {
+                                            let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({t_js},{m_js});"));
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                if let Some(aid) = state.active_tab {
+                                    if let Some(wv) = tab_views.get(&aid) {
+                                        if let (Ok(t_js), Ok(m_js)) = (
+                                            serde_json::to_string("Extension Install Failed"),
+                                            serde_json::to_string(&err),
+                                        ) {
+                                            let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({t_js},{m_js});"));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::RemoveExtension { id } => {
+                        if let Some(pos) = storage.data.extensions.iter().position(|e| e.id == id) {
+                            let removed = storage.data.extensions.remove(pos);
+                            mod_mgr.remove_installed_extension(&removed.install_dir);
+                            storage.save();
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleSitePermission { host, field } => {
+                        let mut perms = storage.permissions_for(&host);
+                        match field.as_str() {
+                            "microphone" => perms.microphone = !perms.microphone,
+                            "notifications" => perms.notifications = !perms.notifications,
+                            "camera" => perms.camera = !perms.camera,
+                            "location" => perms.location = !perms.location,
+                            "boost_enabled" => perms.boost_enabled = !perms.boost_enabled,
+                            _ => {}
+                        }
+                        storage.set_permissions_for(host.clone(), perms);
+                        if let Some(t) = state.active_tab_ref() {
+                            let css = storage.combined_extensions_css(&host);
+                            if let (Some(wv), Ok(cj)) = (tab_views.get(&t.id), serde_json::to_string(&css)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({cj});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::UpdatePrefs { prefs } => {
+                        storage.data.prefs = prefs;
+                        storage.save();
+                        let sm = storage.data.prefs.smooth_scroll;
+                        for wv in tab_views.values() {
+                            let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SMOOTH_SCROLL && window.__ZEN_SET_SMOOTH_SCROLL({sm});"));
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::UpdateShortcut { id, keys } => {
+                        if let Some(sc) = storage.data.shortcuts.iter_mut().find(|s| s.id == id) {
+                            sc.keys = if keys.is_empty() { sc.default_keys.clone() } else { keys };
+                        }
+                        if let Ok(mut guard) = shared_shortcuts.lock() {
+                            *guard = storage.data.shortcuts.clone();
+                        }
+                        storage.save();
+                        if let Ok(sc_json) = serde_json::to_string(&storage.data.shortcuts) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SHORTCUTS({sc_json});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ResetAllShortcuts => {
+                        storage.data.shortcuts = default_shortcuts();
+                        if let Ok(mut guard) = shared_shortcuts.lock() {
+                            *guard = storage.data.shortcuts.clone();
+                        }
+                        storage.save();
+                        if let Ok(sc_json) = serde_json::to_string(&storage.data.shortcuts) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SHORTCUTS({sc_json});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleFlag { id, enabled } => {
+                        if let Some(fl) = storage.data.flags.iter_mut().find(|f| f.id == id) {
+                            fl.enabled = enabled;
+                        }
+                        storage.save();
+                        if let Some(t) = state.active_tab_ref() {
+                            let host = extract_host(&t.url);
+                            let css = storage.combined_extensions_css(&host);
+                            if let (Some(wv), Ok(cj)) = (tab_views.get(&t.id), serde_json::to_string(&css)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({cj});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ResetAllFlags => {
+                        storage.data.flags = default_flags();
+                        storage.save();
+                        needs_layout = false;
+                    }
+                    AppEvent::DownloadTtsVoice { voice_id } => {
+                        state.voice_status = format!("Downloading {voice_id} inside Statra...");
+                        let root = storage.root.clone();
+                        let tx = proxy.clone();
+                        let vid = voice_id.clone();
+                        std::thread::spawn(move || {
+                            match tts_ai_sync::download_single_voice(&root, &vid) {
+                                Ok(msg) => { let _ = tx.send_event(AppEvent::VoiceDownloaded { voice_id: vid, msg }); }
+                                Err(msg) => { let _ = tx.send_event(AppEvent::VoiceError { msg }); }
+                            }
+                        });
+                        needs_layout = false;
+                    }
+                    AppEvent::VoiceDownloaded { voice_id, msg } => {
+                        storage.data.tts.engine_installed = true;
+                        if !storage.data.tts.installed_voices.contains(&voice_id) {
+                            storage.data.tts.installed_voices.push(voice_id.clone());
+                        }
+                        storage.data.tts.edge_voice = voice_id;
+                        storage.save();
+                        state.voice_status = msg;
+                        needs_layout = false;
+                    }
+                    AppEvent::VoiceError { msg } => {
+                        state.voice_status = format!("Error: {msg}");
+                        needs_layout = false;
+                    }
+                    AppEvent::SelectTtsVoice { voice_id } => {
+                        storage.data.tts.edge_voice = voice_id.clone();
+                        storage.save();
+                        state.voice_status = format!("Active Read-Aloud voice set to {voice_id}.");
+                        needs_layout = false;
+                    }
+                    AppEvent::RemoveTtsVoice { voice_id } => {
+                        tts_ai_sync::remove_single_voice(&storage.root, &voice_id);
+                        storage.data.tts.installed_voices.retain(|v| v != &voice_id);
+                        storage.save();
+                        state.voice_status = format!("Removed voice {voice_id}.");
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsPause => {
+                        let paused = tts_ctrl.toggle_pause();
+                        let (chunks_len, idx, txt) = {
+                            let c = tts_ctrl.chunks.lock().ok();
+                            let i = tts_ctrl.index.lock().ok().map(|g| *g).unwrap_or(0);
+                            let len = c.as_ref().map(|v| v.len()).unwrap_or(1);
+                            let t = c.as_ref().and_then(|v| v.get(i).cloned()).unwrap_or_default();
+                            (len, i, t)
+                        };
+                        let _ = proxy.send_event(AppEvent::TtsProgressUpdate {
+                            progress: TtsProgress {
+                                active: true, paused, index: idx, total: chunks_len,
+                                text: txt, voice: storage.data.tts.edge_voice.clone(), using_fallback: false,
+                            },
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsStop => {
+                        tts_ctrl.stop();
+                        state.tts_playing = false;
+                        let _ = proxy.send_event(AppEvent::TtsProgressUpdate {
+                            progress: TtsProgress {
+                                active: false, paused: false, index: 0, total: 0,
+                                text: String::new(), voice: String::new(), using_fallback: false,
+                            },
+                        });
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsPrev | AppEvent::TtsNext => {
+                        let step_back = matches!(ev, AppEvent::TtsPrev);
+                        let chunks = tts_ctrl.chunks.lock().ok().map(|g| g.clone()).unwrap_or_default();
+                        if !chunks.is_empty() {
+                            let cur = tts_ctrl.index.lock().ok().map(|g| *g).unwrap_or(0);
+                            let next_idx = if step_back { cur.saturating_sub(1) } else { (cur + 1).min(chunks.len() - 1) };
+                            tts_ctrl.stop();
+                            let gen = tts_ctrl.generation.fetch_add(1, Ordering::SeqCst) + 1;
+                            let ctrl = tts_ctrl.clone();
+                            let root = storage.root.clone();
+                            let cfg = storage.data.tts.clone();
+                            let tx = proxy.clone();
+                            std::thread::spawn(move || {
+                                let total = chunks.len();
+                                let mut idx = next_idx;
+                                while idx < total {
+                                    if ctrl.generation.load(Ordering::SeqCst) != gen { return; }
+                                    if let Ok(mut ii) = ctrl.index.lock() { *ii = idx; }
+                                    let chunk_txt = chunks[idx].clone();
+                                    let _ = tx.send_event(AppEvent::TtsProgressUpdate {
+                                        progress: TtsProgress {
+                                            active: true, paused: false, index: idx, total,
+                                            text: chunk_txt.clone(), voice: cfg.edge_voice.clone(), using_fallback: false,
+                                        },
+                                    });
+                                    match ctrl.play_chunk_edge(gen, &root, &chunk_txt, &cfg) {
+                                        Ok(true) => { idx += 1; }
+                                        _ => {
+                                            let _ = tx.send_event(AppEvent::TtsFallbackChunks { chunks, index: idx });
+                                            return;
+                                        }
+                                    }
+                                }
+                                if ctrl.generation.load(Ordering::SeqCst) == gen {
+                                    let _ = tx.send_event(AppEvent::TtsProgressUpdate {
+                                        progress: TtsProgress {
+                                            active: false, paused: false, index: 0, total,
+                                            text: String::new(), voice: cfg.edge_voice, using_fallback: false,
+                                        },
+                                    });
+                                }
+                            });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsProgressUpdate { progress } => {
+                        state.tts_playing = progress.active;
+                        if let Some(id) = state.active_tab {
+                            if let (Some(wv), Ok(pj)) = (tab_views.get(&id), serde_json::to_string(&progress)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_TTS_STATE({pj});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TtsFallbackChunks { chunks, index } => {
+                        if let Some(id) = state.active_tab {
+                            if let (Some(wv), Ok(cj)) = (tab_views.get(&id), serde_json::to_string(&chunks)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_TTS_FALLBACK_START({cj},{index});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::CloseActiveTab => {
+                        if let Some(id) = state.active_tab {
+                            let _ = proxy.send_event(AppEvent::CloseTab { id });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::DuplicateActiveTab => {
+                        if let Some(t) = state.active_tab_ref().cloned() {
+                            let _ = proxy.send_event(AppEvent::NewTab { url: t.url, private: t.private });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TogglePinActive => {
+                        if let Some(id) = state.active_tab {
+                            let _ = proxy.send_event(AppEvent::TogglePin { id });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleUnloadActive => {
+                        if let Some(id) = state.active_tab {
+                            let _ = proxy.send_event(AppEvent::ToggleUnload { id });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SwitchWorkspaceIndex { index } => {
+                        if let Some(ws) = state.workspaces.get(index).cloned() {
+                            let _ = proxy.send_event(AppEvent::SwitchWorkspace { id: ws.id });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RequestQuit => {
+                        tts_ctrl.stop();
+                        state.snapshot_to_storage(&mut storage);
+                        storage.cleanup_incognito();
+                        *control_flow = ControlFlow::Exit;
+                    }
+                    AppEvent::AddEssential { title, url } => {
+                        if !state.incognito && state.essentials.len() < 12 && !url.trim().is_empty() {
+                            let icon = title.chars().take(2).collect::<String>().to_uppercase();
+                            state.essentials.push(Essential {
+                                id: format!("ess-{}", chrono::Utc::now().timestamp_millis()),
+                                title,
+                                url,
+                                icon,
+                            });
+                            save_session = true;
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::RemoveEssential { id } => {
+                        state.essentials.retain(|e| e.id != id);
+                        let drop_ids: Vec<u64> = state.tabs.iter().filter(|t| t.essential_id.as_deref() == Some(id.as_str())).map(|t| t.id).collect();
+                        for tid in drop_ids {
+                            tab_views.remove(&tid);
+                            state.tabs.retain(|t| t.id != tid);
+                            state.mru_order.retain(|x| *x != tid);
+                            if state.active_tab == Some(tid) {
+                                state.active_tab = state.workspace_tabs().last().map(|t| t.id);
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::RenameFolder { id, name } => {
+                        if let Some(f) = state.folders.iter_mut().find(|f| f.id == id) {
+                            f.name = name;
+                        }
+                        save_session = true;
+                        needs_layout = false;
+                    }
+                    AppEvent::DeleteFolder { id } => {
+                        for t in state.tabs.iter_mut() {
+                            if t.folder_id.as_deref() == Some(id.as_str()) {
+                                t.folder_id = None;
+                            }
+                        }
+                        state.folders.retain(|f| f.id != id);
+                        save_session = true;
+                        needs_layout = false;
+                    }
+                    AppEvent::TabPreview { tab_id, preview, preview_img } => {
+                        let id = if tab_id == 0 { state.active_tab.unwrap_or(0) } else { tab_id };
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                            if !preview.is_empty() {
+                                t.preview = preview;
+                            }
+                            if !preview_img.is_empty() {
+                                t.preview_img = preview_img;
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SetTabLayout { layout } => {
+                        let clean = if layout == "horizontal" { "horizontal".to_string() } else { "vertical".to_string() };
+                        storage.data.tab_layout = clean.clone();
+                        storage.data.vivaldi.tab_position = if clean == "horizontal" { "top".into() } else { "left".into() };
+                        storage.save();
+                        anim_start = None;
+                        let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                        current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
+                        anim_from_w = current_sb_w;
+                        anim_to_w = current_sb_w;
+                    }
+                    AppEvent::UpdateVivaldi { mut vivaldi } => {
+                        vivaldi.sidebar_width = vivaldi.sidebar_width.clamp(220.0, 360.0);
+                        vivaldi.corner_radius = vivaldi.corner_radius.min(18);
+                        vivaldi.ui_scale = vivaldi.ui_scale.clamp(85, 125);
+                        if vivaldi.minimal_mode && vivaldi.tab_position != "top" && vivaldi.tab_position != "bottom" {
+                            vivaldi.tab_position = "top".into();
+                        }
+                        if vivaldi.bookmarks_mode == "hidden" {
+                            vivaldi.show_bookmarks = false;
+                        }
+                        let is_h = vivaldi.tab_position == "top" || vivaldi.tab_position == "bottom";
+                        storage.data.tab_layout = if is_h { "horizontal".into() } else { "vertical".into() };
+                        storage.data.vivaldi = vivaldi;
+                        storage.save();
+                        anim_start = None;
+                        let expanded_sz = if is_h { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width };
+                        current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
+                        anim_from_w = current_sb_w;
+                        anim_to_w = current_sb_w;
+                        if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                            }
+                        }
+                    }
+                    AppEvent::ResetVivaldi => {
+                        let def_pos = storage.data.vivaldi.default_tab_position.clone();
+                        let def_cmp = storage.data.vivaldi.default_compact_mode;
+                        let mut v = VivaldiConfig::default();
+                        v.tab_position = def_pos.clone();
+                        v.default_tab_position = def_pos.clone();
+                        v.default_compact_mode = def_cmp;
+                        let is_h = def_pos == "top" || def_pos == "bottom";
+                        storage.data.vivaldi = v;
+                        storage.data.tab_layout = if is_h { "horizontal".into() } else { "vertical".into() };
+                        state.compact_mode = def_cmp;
+                        state.compact_peek = false;
+                        storage.save();
+                        anim_start = None;
+                        let exp_sz = if is_h { horiz_bar_height(&storage.data.vivaldi) } else { SIDEBAR_WIDTH };
+                        current_sb_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { exp_sz };
+                        anim_from_w = current_sb_w;
+                        anim_to_w = current_sb_w;
+                        if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                            }
+                        }
+                    }
+                    AppEvent::SetImageTheme { theme, custom_data } => {
+                        storage.data.image_theme = theme;
+                        if !custom_data.is_empty() {
+                            storage.data.custom_image_theme = custom_data;
+                        }
+                        storage.save();
+                        if let Ok(tb_json) = serde_json::to_string(&theme_border_css(&storage)) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_THEME_BORDER && window.__ZEN_SET_THEME_BORDER({tb_json});"));
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::UpdateToolbar { toolbar } => {
+                        storage.data.toolbar = toolbar;
+                        storage.save();
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenEssential { id } => {
+                        if let Some(ess) = state.essentials.iter().find(|e| e.id == id).cloned() {
+                            if let Some(existing_id) = state.tabs.iter().find(|t| t.essential_id.as_deref() == Some(id.as_str())).map(|t| t.id) {
+                                let wake = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == existing_id) {
+                                    let was_unloaded = t.unloaded;
+                                    t.unloaded = false;
+                                    Some((was_unloaded, t.url.clone(), t.workspace_id.clone()))
+                                } else { None };
+                                state.active_tab = Some(existing_id);
+                                state.touch_mru(existing_id);
+                                if let Some((was_unloaded, url, ws_id)) = wake {
+                                    if was_unloaded && !tab_views.contains_key(&existing_id) {
+                                        let pkey = profile_key_for(&state, &ws_id);
+                                        let cfg = storage.shield_for(&extract_host(&url));
+                                        if let Ok(wv) = spawn_tab_view(
+                                            existing_id, &url, false, &pkey, &profiles_dir,
+                                            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                        ) {
+                                            tab_views.insert(existing_id, wv);
+                                        }
+                                    }
+                                }
+                            } else {
+                                let clean = normalize_url(&ess.url, &storage.data.search_engine);
+                                let host = extract_host(&clean);
+                                let cfg = storage.shield_for(&host);
+                                let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                                let pkey = profile_key_for(&state, &state.active_workspace);
+                                let tab = state.alloc_tab(final_url.clone(), ess.title.clone(), false);
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
+                                    t.essential_id = Some(id);
+                                    t.pinned = true;
+                                }
+                                if let Ok(wv) = spawn_tab_view(
+                                    tab.id, &final_url, false, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(tab.id, wv);
+                                }
+                                save_session = true;
+                            }
+                        }
+                    }
+                    AppEvent::OpenGlance { url } => {
+                        let clean = normalize_url(&url, &storage.data.search_engine);
+                        let host = extract_host(&clean);
+                        let cfg = storage.shield_for(&host);
+                        let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                        let pkey = profile_key_for(&state, &state.active_workspace);
+                        glance_view = None;
+                        glance_url = Some(final_url.clone());
+                        if let Ok(wv) = spawn_tab_view(
+                            999_999, &final_url, state.incognito, &pkey, &profiles_dir,
+                            &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                        ) {
+                            let _ = wv.evaluate_script("window.__ZEN_IS_GLANCE = true;");
+                            glance_view = Some(wv);
+                        }
+                        if let Some(aid) = state.active_tab {
+                            if let (Some(wv), Ok(uj)) = (tab_views.get(&aid), serde_json::to_string(&final_url)) {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_GLANCE_BACKDROP && window.__ZEN_GLANCE_BACKDROP(true, {uj});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                    }
+                    AppEvent::CloseGlance => {
+                        glance_view = None;
+                        glance_url = None;
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let _ = wv.evaluate_script("window.__ZEN_GLANCE_BACKDROP && window.__ZEN_GLANCE_BACKDROP(false, '');");
+                            }
+                        }
+                        needs_full_ui = false;
+                    }
+                    AppEvent::PromoteGlanceToTab => {
+                        let url_opt = glance_url.take();
+                        glance_view = None;
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let _ = wv.evaluate_script("window.__ZEN_GLANCE_BACKDROP && window.__ZEN_GLANCE_BACKDROP(false, '');");
+                            }
+                        }
+                        if let Some(u) = url_opt {
+                            let _ = proxy.send_event(AppEvent::NewTab { url: u, private: state.incognito });
+                        }
+                        needs_full_ui = false;
+                    }
+                    AppEvent::OpenAppMenu => {
+                        if let Some(t) = state.active_tab_ref() {
+                            let payload = serde_json::json!({
+                                "account_name": if storage.data.sync.account_name.is_empty() { "Statra Profile" } else { &storage.data.sync.account_name },
+                                "zoom": t.zoom,
+                            });
+                            if let Some(wv) = tab_views.get(&t.id) {
+                                let _ = wv.focus();
+                                let _ = wv.evaluate_script(&format!(
+                                    "if(window.__ZEN_OPEN_APP_MENU){{window.__ZEN_OPEN_APP_MENU({payload});}}else if(window.ipc){{window.ipc.postMessage(JSON.stringify({{cmd:'open_settings',section:'general'}}));}}"
+                                ));
+                            } else {
+                                let _ = proxy.send_event(AppEvent::OpenSettings { section: "general".into() });
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SetBookmarkFolder { url, folder } => {
+                        storage.set_bookmark_folder(&url, folder);
+                        needs_layout = false;
+                    }
+                    AppEvent::RemoveBookmark { url } => {
+                        storage.remove_bookmark(&url);
+                        needs_layout = false;
+                    }
+                    AppEvent::ShowBookmarkHover { open } => {
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                if open {
+                                    if let Ok(bm_json) = serde_json::to_string(&storage.data.bookmarks) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__ZEN_SHOW_BM_HOVER && window.__ZEN_SHOW_BM_HOVER(true, {bm_json});"
+                                        ));
+                                    }
+                                } else {
+                                    let _ = wv.evaluate_script("window.__ZEN_SHOW_BM_HOVER && window.__ZEN_SHOW_BM_HOVER(false, []);");
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleBookmarksBar => {
+                        storage.data.vivaldi.show_bookmarks = !storage.data.vivaldi.show_bookmarks;
+                        if storage.data.vivaldi.show_bookmarks && storage.data.vivaldi.bookmarks_mode == "hidden" {
+                            storage.data.vivaldi.bookmarks_mode = "bar".into();
+                        }
+                        storage.save();
+                        let pos = storage.data.vivaldi.tab_position.as_str();
+                        let is_h = pos == "top" || pos == "bottom";
+                        if is_h && !(state.compact_mode && !state.compact_peek) {
+                            current_sb_w = horiz_bar_height(&storage.data.vivaldi);
+                            anim_from_w = current_sb_w;
+                            anim_to_w = current_sb_w;
+                            anim_start = None;
+                        }
+                    }
+                    AppEvent::TriggerFindInPage => {
+                        let mut opened = false;
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let _ = wv.evaluate_script("window.__ZEN_OPEN_FIND_BAR && window.__ZEN_OPEN_FIND_BAR();");
+                                opened = true;
+                            }
+                        }
+                        if !opened {
+                            let _ = sidebar.evaluate_script("toggleFind && toggleFind();");
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenDownloadsPanel => {
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                if let Ok(dl_json) = serde_json::to_string(&storage.downloads) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__ZEN_SHOW_DOWNLOADS && window.__ZEN_SHOW_DOWNLOADS({dl_json});"
+                                    ));
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleFullscreen => {
+                        if page_fullscreen {
+                            page_fullscreen = false;
+                            window_fullscreen = false;
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let _ = wv.evaluate_script("if(document.fullscreenElement&&document.exitFullscreen){document.exitFullscreen();}else if(document.webkitFullscreenElement&&document.webkitExitFullscreen){document.webkitExitFullscreen();}");
+                                }
+                            }
+                        } else {
+                            window_fullscreen = !window_fullscreen;
+                        }
+                        let fs = if window_fullscreen {
+                            Some(tao::window::Fullscreen::Borderless(None))
+                        } else {
+                            None
+                        };
+                        window.set_fullscreen(fs);
+                        needs_full_ui = false;
+                    }
+                    AppEvent::SetPageFullscreen { active } => {
+                        page_fullscreen = active;
+                        let fs = if page_fullscreen || window_fullscreen {
+                            Some(tao::window::Fullscreen::Borderless(None))
+                        } else {
+                            None
+                        };
+                        window.set_fullscreen(fs);
+                        needs_full_ui = false;
+                    }
+                    AppEvent::Relayout => {
+                        needs_full_ui = false;
+                    }
+                }
+
+                if save_session {
+                    state.snapshot_to_storage(&mut storage);
+                }
+                if needs_layout {
+                    enforce_memory_budget(&mut state, &mut tab_views, &storage.data.vivaldi);
+                    sync_layout_width(&window, &sidebar, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    if let Some(gv) = &glance_view {
+                        let _ = gv.focus();
+                    } else if let Some(aid) = state.active_tab {
+                        if let Some(wv) = tab_views.get(&aid) {
+                            let _ = wv.focus();
+                        }
+                    }
+                }
+                if needs_full_ui {
+                    sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css);
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+fn position_glance(size: LogicalSize<f64>, content_x: f64, content_y: f64, content_w: f64, content_h: f64, glance_view: &Option<WebView>) {
+    if let Some(gv) = glance_view {
+        let gw = (content_w * 0.82).clamp(360.0, content_w - 32.0);
+        let gh = (content_h * 0.80).clamp(280.0, content_h - 68.0);
+        let gx = content_x + ((content_w - gw) / 2.0).max(16.0);
+        let gy = content_y + ((content_h - gh) / 2.0).max(52.0).min(size.height - gh - 12.0);
+        let _ = gv.set_visible(true);
+        let _ = gv.set_bounds(Rect {
+            position: LogicalPosition::new(gx, gy).into(),
+            size: LogicalSize::new(gw, gh).into(),
+        });
+    }
+}
+
+fn set_tab_webview_visibility(wv: &WebView, visible: bool, rect: Option<Rect>) {
+    if visible {
+        if let Some(r) = rect {
+            let _ = wv.set_bounds(r);
+        }
+        let _ = wv.set_visible(true);
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt;
+            use wry::WebViewExtUnix;
+            let webview = wv.webview();
+            webview.set_child_visible(true);
+            webview.show();
+            if webview.has_window() {
+                if let Some(gw) = webview.window() {
+                    gw.show();
+                    gw.raise();
+                }
+            }
+            webview.queue_draw();
+        }
+    } else {
+        let _ = wv.set_bounds(Rect {
+            position: LogicalPosition::new(-10000.0, -10000.0).into(),
+            size: LogicalSize::new(1.0, 1.0).into(),
+        });
+        let _ = wv.set_visible(false);
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt;
+            use wry::WebViewExtUnix;
+            let webview = wv.webview();
+            webview.set_child_visible(false);
+            webview.hide();
+            if webview.has_window() {
+                if let Some(gw) = webview.window() {
+                    gw.lower();
+                    gw.hide();
+                }
+            }
+        }
+    }
+}
+
+fn sync_layout_width(
+    window: &tao::window::Window,
+    sidebar: &WebView,
+    state: &BrowserState,
+    tab_views: &HashMap<u64, WebView>,
+    glance_view: &Option<WebView>,
+    sb_w: f64,
+    vivaldi: &VivaldiConfig,
+    is_fullscreen: bool,
+) {
+    let scale = window.scale_factor();
+    #[cfg(target_os = "linux")]
+    let size = {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        let gw = window.gtk_window();
+        let aw = gw.allocated_width() as f64;
+        let ah = gw.allocated_height() as f64;
+        if aw > 100.0 && ah > 100.0 {
+            LogicalSize::new(aw, ah)
+        } else {
+            window.inner_size().to_logical::<f64>(scale)
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let size = window.inner_size().to_logical::<f64>(scale);
+
+    if is_fullscreen {
+        set_tab_webview_visibility(sidebar, false, None);
+        let content_w = size.width.max(100.0);
+        let content_h = size.height.max(100.0);
+        for (id, wv) in tab_views {
+            if Some(*id) != state.active_tab && Some(*id) != state.split_tab {
+                set_tab_webview_visibility(wv, false, None);
+            }
+        }
+        if let Some(aid) = state.active_tab {
+            if let Some(wv) = tab_views.get(&aid) {
+                let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
+                set_tab_webview_visibility(wv, true, Some(Rect {
+                    position: LogicalPosition::new(0.0, 0.0).into(),
+                    size: LogicalSize::new(w, content_h).into(),
+                }));
+            }
+        }
+        if let Some(sid) = state.split_tab {
+            if let Some(wv) = tab_views.get(&sid) {
+                let half = content_w / 2.0;
+                set_tab_webview_visibility(wv, true, Some(Rect {
+                    position: LogicalPosition::new(half, 0.0).into(),
+                    size: LogicalSize::new(half, content_h).into(),
+                }));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt;
+            use tao::platform::unix::WindowExtUnix;
+            window.gtk_window().queue_draw();
+        }
+        position_glance(size, 0.0, 0.0, content_w, content_h, glance_view);
+        return;
+    }
+
+    let pos = vivaldi.tab_position.as_str();
+    let float_zen = state.compact_mode && (vivaldi.zen_float_bar || vivaldi.zen_translucent_bar);
+
+    if pos == "top" || pos == "bottom" {
+        let bar_h = sb_w.clamp(COMPACT_HANDLE_WIDTH, horiz_bar_height(vivaldi));
+        let content_w = size.width.max(100.0);
+        let (bar_y, content_y, content_h) = if float_zen {
+            let by = if pos == "bottom" { (size.height - bar_h).max(0.0) } else { 0.0 };
+            let cy = if pos == "bottom" { 0.0 } else { COMPACT_HANDLE_WIDTH };
+            (by, cy, (size.height - COMPACT_HANDLE_WIDTH).max(100.0))
+        } else if pos == "bottom" {
+            ((size.height - bar_h).max(0.0), 0.0, (size.height - bar_h).max(100.0))
+        } else {
+            (0.0, bar_h, (size.height - bar_h).max(100.0))
+        };
+
+        set_tab_webview_visibility(sidebar, true, Some(Rect {
+            position: LogicalPosition::new(0.0, bar_y).into(),
+            size: LogicalSize::new(content_w, bar_h).into(),
+        }));
+
+        for (id, wv) in tab_views {
+            if Some(*id) != state.active_tab && Some(*id) != state.split_tab {
+                set_tab_webview_visibility(wv, false, None);
+            }
+        }
+        if let Some(aid) = state.active_tab {
+            if let Some(wv) = tab_views.get(&aid) {
+                let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
+                set_tab_webview_visibility(wv, true, Some(Rect {
+                    position: LogicalPosition::new(0.0, content_y).into(),
+                    size: LogicalSize::new(w, content_h).into(),
+                }));
+            }
+        }
+        if let Some(sid) = state.split_tab {
+            if let Some(wv) = tab_views.get(&sid) {
+                let half = content_w / 2.0;
+                set_tab_webview_visibility(wv, true, Some(Rect {
+                    position: LogicalPosition::new(half, content_y).into(),
+                    size: LogicalSize::new(half, content_h).into(),
+                }));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::WidgetExt;
+            use tao::platform::unix::WindowExtUnix;
+            use wry::WebViewExtUnix;
+            if float_zen && state.compact_peek && sidebar.webview().has_window() {
+                if let Some(gw) = sidebar.webview().window() {
+                    gw.raise();
+                }
+            }
+            window.gtk_window().queue_draw();
+        }
+        position_glance(size, 0.0, content_y, content_w, content_h, glance_view);
+        return;
+    }
+
+    let max_sb = vivaldi.sidebar_width.clamp(220.0, 360.0);
+    let sb_w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
+    let (bar_x, content_x, content_w) = if float_zen {
+        let bx = if pos == "right" { (size.width - sb_w).max(0.0) } else { 0.0 };
+        let cx = if pos == "right" { 0.0 } else { COMPACT_HANDLE_WIDTH };
+        (bx, cx, (size.width - COMPACT_HANDLE_WIDTH).max(100.0))
+    } else if pos == "right" {
+        ((size.width - sb_w).max(0.0), 0.0, (size.width - sb_w + 1.0).max(100.0).min(size.width))
+    } else {
+        (0.0, (sb_w - 1.0).max(0.0), (size.width - sb_w + 1.0).max(100.0).min(size.width))
+    };
+
+    set_tab_webview_visibility(sidebar, true, Some(Rect {
+        position: LogicalPosition::new(bar_x, 0.0).into(),
+        size: LogicalSize::new(sb_w, size.height).into(),
+    }));
+
+    for (id, wv) in tab_views {
+        if Some(*id) != state.active_tab && Some(*id) != state.split_tab {
+            set_tab_webview_visibility(wv, false, None);
+        }
+    }
+    if let Some(aid) = state.active_tab {
+        if let Some(wv) = tab_views.get(&aid) {
+            let w = if state.split_tab.is_some() { content_w / 2.0 } else { content_w };
+            set_tab_webview_visibility(wv, true, Some(Rect {
+                position: LogicalPosition::new(content_x, 0.0).into(),
+                size: LogicalSize::new(w, size.height).into(),
+            }));
+        }
+    }
+    if let Some(sid) = state.split_tab {
+        if let Some(wv) = tab_views.get(&sid) {
+            let half = content_w / 2.0;
+            set_tab_webview_visibility(wv, true, Some(Rect {
+                position: LogicalPosition::new(content_x + half, 0.0).into(),
+                size: LogicalSize::new(half, size.height).into(),
+            }));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewExtUnix;
+        if float_zen && state.compact_peek && sidebar.webview().has_window() {
+            if let Some(gw) = sidebar.webview().window() {
+                gw.raise();
+            }
+        }
+        window.gtk_window().queue_draw();
+    }
+    position_glance(size, content_x, 0.0, content_w, size.height, glance_view);
+}
+
+fn enforce_memory_budget(state: &mut BrowserState, tab_views: &mut HashMap<u64, WebView>, vivaldi: &VivaldiConfig) {
+    let now = state::now_secs();
+    let active = state.active_tab;
+    let split = state.split_tab;
+    let max_live = vivaldi.max_live_tabs;
+    let idle_secs = vivaldi.tab_hibernate_mins.saturating_mul(60);
+
+    let mut candidates: Vec<(u64, u64)> = state
+        .tabs
+        .iter()
+        .filter(|t| {
+            !t.unloaded
+                && tab_views.contains_key(&t.id)
+                && Some(t.id) != active
+                && Some(t.id) != split
+                && !t.pinned
+                && !t.playing_audio
+                && !(t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings"))
+        })
+        .map(|t| (t.id, t.last_active_ts))
+        .collect();
+
+    candidates.sort_by_key(|&(_, ts)| ts);
+
+    for (tid, ts) in candidates {
+        let over_cap = max_live > 0 && tab_views.len() > max_live;
+        let idle_expired = idle_secs > 0 && now.saturating_sub(ts) >= idle_secs;
+        if over_cap || idle_expired {
+            tab_views.remove(&tid);
+            if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tid) {
+                t.unloaded = true;
+                t.playing_audio = false;
+            }
+        }
+    }
+}
+
+fn sync_chrome_ui(
+    sidebar: &WebView,
+    state: &BrowserState,
+    tab_views: &HashMap<u64, WebView>,
+    mod_mgr: &ModManager,
+    shields: &ShieldsEngine,
+    storage: &Storage,
+    last_chrome_css: &mut String,
+) {
+    let active_url = state
+        .active_tab_ref()
+        .filter(|t| !(t.url.starts_with("statra://") || t.url.starts_with("zen://")))
+        .map(|t| t.url.as_str())
+        .or_else(|| {
+            state
+                .tabs
+                .iter()
+                .rev()
+                .find(|t| t.workspace_id == state.active_workspace && !(t.url.starts_with("statra://") || t.url.starts_with("zen://")))
+                .map(|t| t.url.as_str())
+        })
+        .unwrap_or("https://search.brave.com");
+    let active_host = extract_host(active_url);
+    let active_tab_id = state.active_tab.unwrap_or(0);
+
+    let snapshot = UiSnapshot {
+        version: "0.75.2".into(),
+        incognito: state.incognito,
+        workspaces: state.workspaces.clone(),
+        active_workspace: state.active_workspace.clone(),
+        essentials: state.essentials.clone(),
+        folders: state.workspace_folders(),
+        tabs: state.workspace_tabs().into_iter().map(|mut t| { t.preview.clear(); t }).collect(),
+        all_tabs: state.tabs.iter().map(|t| { let mut c = t.clone(); c.preview.clear(); c }).collect(),
+        mru_tabs: state.mru_filtered_tabs(storage.data.cycle_other_spaces, storage.data.cycle_unloaded_tabs),
+        active_tab: state.active_tab,
+        split_tab: state.split_tab,
+        compact_mode: state.compact_mode,
+        compact_peek: state.compact_peek,
+        mods: mod_mgr.mod_infos(),
+        scripts_count: mod_mgr.userscripts.len(),
+        extensions_count: storage.data.extensions.len(),
+        extensions: storage.data.extensions.clone(),
+        active_host: active_host.clone(),
+        active_secure: active_url.starts_with("https://") || (active_url.starts_with("statra://") || active_url.starts_with("zen://")),
+        active_shield: storage.shield_for(&active_host),
+        active_permissions: storage.permissions_for(&active_host),
+        active_blocked_count: shields.count_for(active_tab_id),
+        active_bookmarked: storage.is_bookmarked(active_url),
+        bookmarks: storage.data.bookmarks.clone(),
+        history: storage.data.history.clone(),
+        downloads: storage.downloads.clone(),
+        downloading_active: state.downloading_active,
+        ui_font: storage.data.ui_font.clone(),
+        search_engine: storage.data.search_engine.clone(),
+        sidebar_anim_ms: storage.data.sidebar_anim_ms,
+        restore_session: storage.data.restore_session,
+        alt_tab_switcher_enabled: storage.data.alt_tab_switcher_enabled,
+        cycle_other_spaces: storage.data.cycle_other_spaces,
+        cycle_unloaded_tabs: storage.data.cycle_unloaded_tabs,
+        theme_preset: storage.data.theme_preset.clone(),
+        tab_layout: storage.data.tab_layout.clone(),
+        image_theme: storage.data.image_theme.clone(),
+        custom_image_theme: storage.data.custom_image_theme.clone(),
+        toolbar: storage.data.toolbar.clone(),
+        vivaldi: storage.data.vivaldi.clone(),
+        network: storage.data.network.clone(),
+        ai: storage.data.ai.clone(),
+        tts: storage.data.tts.clone(),
+        voice_catalog: tts_ai_sync::voice_catalog(),
+        voice_status: state.voice_status.clone(),
+        sync: storage.data.sync.clone(),
+        sync_status: state.sync_status.clone(),
+        prefs: storage.data.prefs.clone(),
+        shortcuts: storage.data.shortcuts.clone(),
+        flags: storage.data.flags.clone(),
+        tts_playing: state.tts_playing,
+        config_dir: storage.root.to_string_lossy().to_string(),
+        ctrl_tab_open: state.ctrl_tab_open,
+        max_workspaces: MAX_WORKSPACES,
+    };
+
+    if let Ok(json) = serde_json::to_string(&snapshot) {
+        let _ = sidebar.evaluate_script(&format!("window.__ZEN_RENDER({json});"));
+        for t in &state.tabs {
+            if Some(t.id) != state.active_tab && Some(t.id) != state.split_tab {
+                continue;
+            }
+            if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                if let Some(wv) = tab_views.get(&t.id) {
+                    let _ = wv.evaluate_script(&format!("window.__ZEN_SETTINGS_RENDER({json});"));
+                }
+            } else if t.url.starts_with("statra://newtab") || t.url.starts_with("zen://newtab") {
+                if let Some(wv) = tab_views.get(&t.id) {
+                    let _ = wv.evaluate_script(&format!("window.__ZEN_NEWTAB_RENDER({json});"));
+                }
+            }
+        }
+    }
+
+    let css = mod_mgr.combined_chrome_css();
+    if css != *last_chrome_css {
+        *last_chrome_css = css.clone();
+        if let Ok(css_json) = serde_json::to_string(&css) {
+            let _ = sidebar.evaluate_script(&format!("window.__ZEN_APPLY_CSS({css_json});"));
+        }
+    }
+}

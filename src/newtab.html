@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>New Tab</title>
+<style>
+  :root {
+    --bg: #0e0e14;
+    --surface: rgba(255,255,255,0.06);
+    --surface-h: rgba(255,255,255,0.12);
+    --border: rgba(255,255,255,0.10);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #38bdf8;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 12%, #13141b) 0%, #0c0d12 72%);
+    color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .wrap { width: min(640px, 90vw); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .clock { font-size: 56px; font-weight: 700; letter-spacing: 0.04em; color: #fff; font-variant-numeric: tabular-nums; }
+  .space-pill { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .space-pill img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; }
+  .search-form { width: 100%; }
+  .search-in {
+    width: 100%; padding: 14px 18px; border-radius: 14px;
+    background: rgba(22,24,32,0.88); border: 1px solid var(--border);
+    color: #fff; font-size: 15px; outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .search-in:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .apps {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 580px;
+  }
+  .app-tile {
+    display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px;
+    border-radius: 12px; background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: background .14s, transform .12s;
+  }
+  .app-tile:hover { background: var(--surface-h); transform: translateY(-1px); }
+  .app-tile img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+  .incog-tag {
+    display: none; padding: 6px 14px; border-radius: 999px;
+    background: rgba(168,85,247,0.18); border: 1px solid rgba(168,85,247,0.4);
+    color: #e9d5ff; font-size: 12px; font-weight: 600;
+  }
+  .incog-tag.show { display: inline-flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="incog-tag" class="incog-tag">🕵 INCOGNITO — Private session with no saved history or pinned apps</div>
+  <div class="clock" id="clock">00:00</div>
+  <div class="space-pill" id="space-label"></div>
+  <form class="search-form" id="search-form">
+    <input class="search-in" id="search-in" placeholder="Search or enter URL..." autocomplete="off" autofocus />
+  </form>
+  <div class="apps" id="pinned-apps"></div>
+</div>
+<script>
+function send(payload) {
+  if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
+}
+function favUrl(u) {
+  try { return "https://www.google.com/s2/favicons?sz=64&domain=" + encodeURIComponent(new URL(u).hostname); }
+  catch (_) { return ""; }
+}
+function tick() {
+  const d = new Date();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  document.getElementById("clock").textContent = hh + ":" + mm;
+}
+tick();
+setInterval(() => { if (!document.hidden) tick(); }, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+
+document.getElementById("search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const val = document.getElementById("search-in").value.trim();
+  if (val) send({ cmd: "navigate", url: val });
+});
+
+
+const IMAGE_THEMES = {
+  none: "",
+  aurora: "radial-gradient(ellipse at 20% 20%, rgba(16,185,129,0.42), transparent 55%), radial-gradient(ellipse at 80% 30%, rgba(139,92,246,0.45), transparent 55%), radial-gradient(ellipse at 50% 85%, rgba(14,165,233,0.32), transparent 60%), linear-gradient(180deg, #070b14 0%, #0d1526 100%)",
+  alpine: "linear-gradient(180deg, rgba(15,23,42,0.55), rgba(15,23,42,0.72)), url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%231e293b'/%3E%3Cstop offset='0.55' stop-color='%234c1d95'/%3E%3Cstop offset='1' stop-color='%230f172a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1440' height='900' fill='url(%23g)'/%3E%3Cpath d='M0 640 L260 420 L520 590 L820 340 L1140 560 L1440 410 L1440 900 L0 900 Z' fill='%23111827' opacity='0.78'/%3E%3Cpath d='M0 730 L340 530 L690 690 L1020 480 L1440 670 L1440 900 L0 900 Z' fill='%23090d16'/%3E%3C/svg%3E\")",
+  ocean: "linear-gradient(180deg, rgba(6,18,30,0.45), rgba(6,18,30,0.72)), url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'%3E%3Cdefs%3E%3ClinearGradient id='s' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%230c4a6e'/%3E%3Cstop offset='0.5' stop-color='%230284c7'/%3E%3Cstop offset='1' stop-color='%23082f49'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1440' height='900' fill='url(%23s)'/%3E%3Cpath d='M0 560 Q360 490 720 560 T1440 560 L1440 900 L0 900 Z' fill='%23062033' opacity='0.7'/%3E%3Cpath d='M0 650 Q360 590 720 650 T1440 650 L1440 900 L0 900 Z' fill='%23041422'/%3E%3C/svg%3E\")",
+  nebula: "radial-gradient(circle at 25% 35%, rgba(236,72,153,0.34), transparent 45%), radial-gradient(circle at 75% 60%, rgba(56,189,248,0.34), transparent 50%), radial-gradient(circle at 55% 20%, rgba(168,85,247,0.35), transparent 45%), linear-gradient(160deg, #07060f 0%, #110b22 100%)",
+  dunes: "linear-gradient(180deg, rgba(24,14,10,0.45), rgba(14,10,12,0.72)), url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900'%3E%3Cdefs%3E%3ClinearGradient id='d' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%237c2d12'/%3E%3Cstop offset='0.55' stop-color='%23c2410c'/%3E%3Cstop offset='1' stop-color='%231c1917'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='1440' height='900' fill='url(%23d)'/%3E%3Cpath d='M0 580 Q420 460 840 590 T1440 540 L1440 900 L0 900 Z' fill='%23431407' opacity='0.72'/%3E%3Cpath d='M0 690 Q480 600 960 700 T1440 660 L1440 900 L0 900 Z' fill='%231c110d'/%3E%3C/svg%3E\")",
+  cyber: "linear-gradient(rgba(56,189,248,0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.08) 1px, transparent 1px), radial-gradient(circle at 50% 30%, rgba(20,184,166,0.28), #070b10 72%)"
+};
+
+window.__ZEN_NEWTAB_RENDER = function (snap) {
+  if (!snap) return;
+  const ws = (snap.workspaces || []).find(w => w.id === snap.active_workspace);
+  if (ws && ws.accent) document.documentElement.style.setProperty("--accent", ws.accent);
+  const it = snap.image_theme || "none";
+  if (it === "custom" && snap.custom_image_theme) {
+    document.body.style.backgroundImage = `linear-gradient(rgba(10,12,18,0.48), rgba(10,12,18,0.62)), url("${snap.custom_image_theme}")`;
+    document.body.style.backgroundSize = "cover";
+    document.body.style.backgroundPosition = "center";
+  } else if (it !== "none" && IMAGE_THEMES[it]) {
+    document.body.style.backgroundImage = IMAGE_THEMES[it];
+    document.body.style.backgroundSize = it === "cyber" ? "36px 36px, 36px 36px, cover" : "cover";
+    document.body.style.backgroundPosition = "center";
+  } else {
+    document.body.style.backgroundImage = "";
+  }
+
+  const incog = document.getElementById("incog-tag");
+  incog.classList.toggle("show", !!snap.incognito);
+
+  const sl = document.getElementById("space-label");
+  if (ws) {
+    const ic = (ws.icon || "").startsWith("data:image")
+      ? `<img src="${ws.icon}" />`
+      : `<span>${ws.icon || ""}</span>`;
+    sl.innerHTML = `${ic}<span>${(ws.name || "").replace(/</g, "&lt;")}</span>`;
+  }
+
+  const appsEl = document.getElementById("pinned-apps");
+  if (snap.incognito) {
+    appsEl.innerHTML = "";
+    return;
+  }
+  const list = snap.essentials || [];
+  appsEl.innerHTML = list.map(e => `
+    <button class="app-tile" data-url="${(e.url || "").replace(/"/g, "&quot;")}">
+      <img src="${favUrl(e.url)}" onerror="this.style.display='none'" />
+      <span>${(e.title || e.url).replace(/</g, "&lt;")}</span>
+    </button>
+  `).join("");
+  appsEl.querySelectorAll(".app-tile").forEach(btn => {
+    btn.onclick = () => send({ cmd: "navigate", url: btn.dataset.url });
+  });
+};
+
+send({ cmd: "newtab_ready" });
+</script>
+</body>
+</html>

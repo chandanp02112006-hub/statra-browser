@@ -1,0 +1,432 @@
+use crate::storage::{
+    AiSettings, Bookmark, DownloadItem, ExtensionItem, FlagEntry, HistoryEntry, NetworkSettings,
+    SavedEssential, SavedTab, SavedWorkspace, ShortcutEntry, SitePermissions, SiteShieldConfig,
+    Storage, SyncSettings, TabFolder, ToolbarConfig, VivaldiConfig, TtsSettings, ZenPrefs,
+};
+use crate::tts_ai_sync::VoiceCatalogEntry;
+use serde::{Deserialize, Serialize};
+
+pub const MAX_WORKSPACES: usize = 6;
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Essential {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub accent: String,
+    pub gradient: String,
+    pub isolated_account: bool,
+    pub unloaded: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TabMeta {
+    pub id: u64,
+    pub workspace_id: String,
+    pub title: String,
+    pub url: String,
+    pub pinned: bool,
+    pub private: bool,
+    pub unloaded: bool,
+    pub playing_audio: bool,
+    pub muted: bool,
+    pub loading: bool,
+    pub zoom: f64,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub preview: String,
+    #[serde(default)]
+    pub preview_img: String,
+    #[serde(default)]
+    pub essential_id: Option<String>,
+    #[serde(skip)]
+    pub last_active_ts: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UiSnapshot {
+    pub version: String,
+    pub incognito: bool,
+    pub workspaces: Vec<Workspace>,
+    pub active_workspace: String,
+    pub essentials: Vec<Essential>,
+    pub folders: Vec<TabFolder>,
+    pub tabs: Vec<TabMeta>,
+    pub all_tabs: Vec<TabMeta>,
+    pub mru_tabs: Vec<TabMeta>,
+    pub active_tab: Option<u64>,
+    pub split_tab: Option<u64>,
+    pub compact_mode: bool,
+    pub compact_peek: bool,
+    pub mods: Vec<crate::mods::ModInfo>,
+    pub scripts_count: usize,
+    pub extensions_count: usize,
+    pub extensions: Vec<ExtensionItem>,
+    pub active_host: String,
+    pub active_secure: bool,
+    pub active_shield: SiteShieldConfig,
+    pub active_permissions: SitePermissions,
+    pub active_blocked_count: u64,
+    pub active_bookmarked: bool,
+    pub bookmarks: Vec<Bookmark>,
+    pub history: Vec<HistoryEntry>,
+    pub downloads: Vec<DownloadItem>,
+    pub downloading_active: bool,
+    pub ui_font: String,
+    pub search_engine: String,
+    pub sidebar_anim_ms: f64,
+    pub restore_session: bool,
+    pub alt_tab_switcher_enabled: bool,
+    pub cycle_other_spaces: bool,
+    pub cycle_unloaded_tabs: bool,
+    pub theme_preset: String,
+    pub tab_layout: String,
+    pub image_theme: String,
+    pub custom_image_theme: String,
+    pub toolbar: ToolbarConfig,
+    pub vivaldi: VivaldiConfig,
+    pub network: NetworkSettings,
+    pub ai: AiSettings,
+    pub tts: TtsSettings,
+    pub voice_catalog: Vec<VoiceCatalogEntry>,
+    pub voice_status: String,
+    pub sync: SyncSettings,
+    pub sync_status: String,
+    pub prefs: ZenPrefs,
+    pub shortcuts: Vec<ShortcutEntry>,
+    pub flags: Vec<FlagEntry>,
+    pub tts_playing: bool,
+    pub config_dir: String,
+    pub ctrl_tab_open: bool,
+    pub max_workspaces: usize,
+}
+
+pub struct BrowserState {
+    pub incognito: bool,
+    pub workspaces: Vec<Workspace>,
+    pub active_workspace: String,
+    pub essentials: Vec<Essential>,
+    pub folders: Vec<TabFolder>,
+    pub tabs: Vec<TabMeta>,
+    pub closed_tabs: Vec<SavedTab>,
+    pub mru_order: Vec<u64>,
+    pub active_tab: Option<u64>,
+    pub split_tab: Option<u64>,
+    pub compact_mode: bool,
+    pub compact_peek: bool,
+    pub ctrl_tab_open: bool,
+    pub downloading_active: bool,
+    pub tts_playing: bool,
+    pub voice_status: String,
+    pub sync_status: String,
+    pub next_tab_id: u64,
+}
+
+pub fn make_gradient(color: &str) -> String {
+    format!(
+        "linear-gradient(160deg, color-mix(in srgb, {color} 18%, #101216) 0%, #121419 65%, #0d0f13 100%)"
+    )
+}
+
+impl BrowserState {
+    pub fn from_storage(storage: &Storage) -> Self {
+        let workspaces = if storage.incognito {
+            vec![Workspace {
+                id: "incognito".into(),
+                name: "Incognito".into(),
+                icon: "🕵".into(),
+                accent: "#a855f7".into(),
+                gradient: make_gradient("#a855f7"),
+                isolated_account: true,
+                unloaded: false,
+            }]
+        } else if !storage.data.saved_workspaces.is_empty() {
+            storage
+                .data
+                .saved_workspaces
+                .iter()
+                .take(MAX_WORKSPACES)
+                .map(|w| Workspace {
+                    id: w.id.clone(),
+                    name: w.name.clone(),
+                    icon: if w.icon.is_empty() { "🚀".into() } else { w.icon.clone() },
+                    accent: w.accent.clone(),
+                    gradient: if w.gradient.is_empty() { make_gradient(&w.accent) } else { w.gradient.clone() },
+                    isolated_account: w.isolated_account,
+                    unloaded: false,
+                })
+                .collect()
+        } else {
+            vec![
+                Workspace {
+                    id: "personal".into(),
+                    name: "Personal".into(),
+                    icon: "🚀".into(),
+                    accent: "#8b5cf6".into(),
+                    gradient: make_gradient("#8b5cf6"),
+                    isolated_account: false,
+                    unloaded: false,
+                },
+                Workspace {
+                    id: "learn".into(),
+                    name: "Learn".into(),
+                    icon: "🎒".into(),
+                    accent: "#10b981".into(),
+                    gradient: make_gradient("#10b981"),
+                    isolated_account: false,
+                    unloaded: false,
+                },
+                Workspace {
+                    id: "dev".into(),
+                    name: "Dev".into(),
+                    icon: "🖥️".into(),
+                    accent: "#06b6d4".into(),
+                    gradient: make_gradient("#06b6d4"),
+                    isolated_account: true,
+                    unloaded: false,
+                },
+            ]
+        };
+
+        let active_workspace = if workspaces.iter().any(|w| w.id == storage.data.last_active_workspace) {
+            storage.data.last_active_workspace.clone()
+        } else {
+            workspaces[0].id.clone()
+        };
+
+        let essentials = if !storage.incognito && !storage.data.saved_essentials.is_empty() {
+            storage
+                .data
+                .saved_essentials
+                .iter()
+                .map(|e| Essential {
+                    id: e.id.clone(),
+                    title: e.title.clone(),
+                    url: e.url.clone(),
+                    icon: e.icon.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        Self {
+            incognito: storage.incognito,
+            workspaces,
+            active_workspace,
+            essentials,
+            folders: if storage.incognito { Vec::new() } else { storage.data.saved_folders.clone() },
+            tabs: Vec::new(),
+            closed_tabs: Vec::new(),
+            mru_order: Vec::new(),
+            active_tab: None,
+            split_tab: None,
+            compact_mode: if storage.incognito { false } else { storage.data.prefs.compact_mode_saved },
+            compact_peek: false,
+            ctrl_tab_open: false,
+            downloading_active: false,
+            tts_playing: false,
+            voice_status: String::new(),
+            sync_status: String::new(),
+            next_tab_id: 1,
+        }
+    }
+
+    pub fn touch_mru(&mut self, id: u64) {
+        self.mru_order.retain(|x| *x != id);
+        self.mru_order.insert(0, id);
+        let ts = now_secs();
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.last_active_ts = ts;
+        }
+    }
+
+    pub fn alloc_tab_in(
+        &mut self,
+        workspace_id: String,
+        url: String,
+        title: String,
+        private: bool,
+        unloaded: bool,
+        pinned: bool,
+        folder_id: Option<String>,
+    ) -> TabMeta {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let is_internal = url.starts_with("statra://") || url.starts_with("zen://");
+        let tab = TabMeta {
+            id,
+            workspace_id: workspace_id.clone(),
+            title,
+            url,
+            pinned,
+            private: private || self.incognito,
+            unloaded,
+            playing_audio: false,
+            muted: false,
+            loading: !is_internal && !unloaded,
+            zoom: 1.0,
+            can_go_back: false,
+            can_go_forward: false,
+            folder_id,
+            preview: String::new(),
+            preview_img: String::new(),
+            essential_id: None,
+            last_active_ts: now_secs(),
+        };
+        self.tabs.push(tab.clone());
+        if !unloaded {
+            if let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == workspace_id) {
+                ws.unloaded = false;
+            }
+            self.active_tab = Some(id);
+            self.touch_mru(id);
+        }
+        tab
+    }
+
+    pub fn alloc_tab(&mut self, url: String, title: String, private: bool) -> TabMeta {
+        let ws = self.active_workspace.clone();
+        self.alloc_tab_in(ws, url, title, private, false, false, None)
+    }
+
+    pub fn workspace_tabs(&self) -> Vec<TabMeta> {
+        self.tabs
+            .iter()
+            .filter(|t| t.workspace_id == self.active_workspace)
+            .cloned()
+            .collect()
+    }
+
+    pub fn workspace_folders(&self) -> Vec<TabFolder> {
+        self.folders
+            .iter()
+            .filter(|f| f.workspace_id == self.active_workspace)
+            .cloned()
+            .collect()
+    }
+
+    pub fn mru_filtered_tabs(&self, include_other_spaces: bool, include_unloaded: bool) -> Vec<TabMeta> {
+        let matches = |t: &TabMeta| -> bool {
+            (include_other_spaces || t.workspace_id == self.active_workspace)
+                && (include_unloaded || !t.unloaded || Some(t.id) == self.active_tab)
+        };
+        let mut out = Vec::new();
+        for id in &self.mru_order {
+            if let Some(t) = self.tabs.iter().find(|t| t.id == *id && matches(t)) {
+                out.push(t.clone());
+            }
+        }
+        for t in &self.tabs {
+            if matches(t) && !out.iter().any(|x| x.id == t.id) {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+
+    pub fn active_tab_ref(&self) -> Option<&TabMeta> {
+        self.active_tab.and_then(|id| self.tabs.iter().find(|t| t.id == id))
+    }
+
+    pub fn active_tab_mut(&mut self) -> Option<&mut TabMeta> {
+        self.active_tab.and_then(|id| self.tabs.iter_mut().find(|t| t.id == id))
+    }
+
+    pub fn snapshot_to_storage(&self, storage: &mut Storage) {
+        if storage.incognito {
+            return;
+        }
+        storage.data.last_active_workspace = self.active_workspace.clone();
+        storage.data.prefs.compact_mode_saved = self.compact_mode;
+        if let Some(act) = self.active_tab_ref() {
+            storage.data.last_active_tab_url = act.url.clone();
+        }
+        storage.data.saved_workspaces = self
+            .workspaces
+            .iter()
+            .map(|w| SavedWorkspace {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                icon: w.icon.clone(),
+                accent: w.accent.clone(),
+                gradient: w.gradient.clone(),
+                isolated_account: w.isolated_account,
+            })
+            .collect();
+        storage.data.saved_essentials = self
+            .essentials
+            .iter()
+            .map(|e| SavedEssential {
+                id: e.id.clone(),
+                title: e.title.clone(),
+                url: e.url.clone(),
+                icon: e.icon.clone(),
+            })
+            .collect();
+        storage.data.saved_folders = self.folders.clone();
+        storage.data.saved_tabs = self
+            .tabs
+            .iter()
+            .filter(|t| !t.private && (!t.url.starts_with("statra://settings") && !t.url.starts_with("zen://settings")))
+            .map(|t| SavedTab {
+                workspace_id: t.workspace_id.clone(),
+                title: t.title.clone(),
+                url: t.url.clone(),
+                private: false,
+                pinned: t.pinned,
+                folder_id: t.folder_id.clone(),
+            })
+            .collect();
+        storage.save();
+    }
+}
+
+pub fn normalize_url(input: &str, engine: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("statra://newtab") || trimmed.eq_ignore_ascii_case("zen://newtab") || trimmed.eq_ignore_ascii_case("about:newtab") {
+        return "statra://newtab".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("statra://settings") || trimmed.eq_ignore_ascii_case("zen://settings")
+        || trimmed.eq_ignore_ascii_case("about:preferences")
+        || trimmed.eq_ignore_ascii_case("about:settings")
+    {
+        return "statra://settings".to_string();
+    }
+    if trimmed.eq_ignore_ascii_case("statra://flags") || trimmed.eq_ignore_ascii_case("zen://flags")
+        || trimmed.eq_ignore_ascii_case("about:flags")
+        || trimmed.eq_ignore_ascii_case("chrome://flags")
+    {
+        return "statra://flags".to_string();
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return trimmed.to_string();
+    }
+    if trimmed.contains('.') && !trimmed.contains(' ') {
+        return format!("https://{trimmed}");
+    }
+    let query = trimmed.replace(' ', "+");
+    match engine {
+        "ddg" => format!("https://duckduckgo.com/?q={query}"),
+        "google" => format!("https://www.google.com/search?q={query}"),
+        "startpage" => format!("https://www.startpage.com/do/search?q={query}"),
+        _ => format!("https://search.brave.com/search?q={query}"),
+    }
+}

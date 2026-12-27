@@ -1,0 +1,29 @@
+[package]
+name = "statra-browser"
+version = "0.75.20"
+edition = "2021"
+description = "Statra — Pure-Rust desktop browser v0.73 with Edge-style Image Themes, Vertical/Horizontal Tab Modes (with/without Zen Mode), Customizable Chrome/Edge Toolbar, and fixed Alt+Tab visual page previews"
+
+[dependencies]
+tao = "0.38"
+wry = "0.58"
+adblock = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+chrono = { version = "0.4", features = ["serde"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = false
+codegen-units = 16
+strip = true
+
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

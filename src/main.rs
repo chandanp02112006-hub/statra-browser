@@ -234,11 +234,13 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
 
     let win_title = if incognito { "Statra — INCOGNITO" } else { "Statra" };
-    let window = WindowBuilder::new()
-        .with_title(win_title)
-        .with_inner_size(LogicalSize::new(1320.0, 820.0))
-        .build(&event_loop)
-        .expect("failed to create main window");
+    let window = std::rc::Rc::new(
+        WindowBuilder::new()
+            .with_title(win_title)
+            .with_inner_size(LogicalSize::new(1320.0, 820.0))
+            .build(&event_loop)
+            .expect("failed to create main window"),
+    );
 
     #[cfg(target_os = "linux")]
     let fixed = {
@@ -453,9 +455,11 @@ fn main() -> wry::Result<()> {
     #[cfg(target_os = "linux")]
     let sidebar = sidebar_builder.build_gtk(&fixed)?;
     #[cfg(not(target_os = "linux"))]
-    let sidebar = sidebar_builder.build_as_child(&window)?;
+    let sidebar = sidebar_builder.build_as_child(&*window)?;
 
     let spawn_proxy = proxy.clone();
+    #[cfg(not(target_os = "linux"))]
+    let spawn_win = std::rc::Rc::clone(&window);
     let spawn_tab_view = move |tab_id: u64,
                                url: &str,
                                private: bool,
@@ -495,7 +499,7 @@ fn main() -> wry::Result<()> {
                 w
             };
             #[cfg(not(target_os = "linux"))]
-            let wv = builder.build_as_child(&window)?;
+            let wv = builder.build_as_child(&*spawn_win)?;
             return Ok(wv);
         }
 
@@ -598,7 +602,7 @@ fn main() -> wry::Result<()> {
             w
         };
         #[cfg(not(target_os = "linux"))]
-        let wv = builder.build_as_child(&window)?;
+        let wv = builder.build_as_child(&*spawn_win)?;
         Ok(wv)
     };
 

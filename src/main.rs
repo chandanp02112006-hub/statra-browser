@@ -316,6 +316,14 @@ fn default_true_ipc() -> bool {
 
 fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
+    if std::env::args().any(|a| a == "--background-update") {
+        let root = dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("zen-rust-browser");
+        let updates_dir = root.join("updates");
+        updater::run_silent_auto_update(updates_dir, |_| {});
+        return Ok(());
+    }
     edge_ram::configure_engine_memory_flags();
     let incognito = std::env::args().any(|a| a == "--incognito");
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
@@ -541,6 +549,7 @@ fn main() -> wry::Result<()> {
         let updates_dir = storage.root.join("updates");
         std::thread::spawn(move || {
             updater::ensure_windows_installed();
+            updater::ensure_background_updater_registered();
             std::thread::sleep(Duration::from_secs(5));
             updater::run_silent_auto_update(updates_dir, move |status| {
                 let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
@@ -1696,6 +1705,16 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::UpdateStatusChanged { status } => {
+                        let show_pill = status.state == "downloading" || status.state == "ready";
+                        if show_pill {
+                            if let (Some(aid), Ok(sj)) = (state.active_tab, serde_json::to_string(&status)) {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__STATRA_UPDATE_TOAST && window.__STATRA_UPDATE_TOAST({sj});"
+                                    ));
+                                }
+                            }
+                        }
                         state.update_status = status;
                         last_sidebar_json.clear();
                         needs_full_ui = true;

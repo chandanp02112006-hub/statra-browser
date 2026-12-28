@@ -1,6 +1,6 @@
 [package]
 name = "statra-browser"
-version = "0.76.63"
+version = "0.76.64"
 edition = "2021"
 description = "Statra — Pure-Rust desktop browser v0.73 with Edge-style Image Themes, Vertical/Horizontal Tab Modes (with/without Zen Mode), Customizable Chrome/Edge Toolbar, and fixed Alt+Tab visual page previews"
 

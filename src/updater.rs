@@ -117,6 +117,7 @@ pub fn ensure_windows_installed() {
         }
         if target_exe.exists() {
             register_windows_start_menu_and_apps(&target_exe, env!("CARGO_PKG_VERSION"));
+            register_background_updater_schedule(&target_exe);
         }
     }
 }
@@ -142,7 +143,7 @@ fn expected_asset_suffix() -> &'static str {
     }
     #[cfg(target_os = "macos")]
     {
-        "-macos-arm64.dmg"
+        "-macos-apple-silicon.dmg"
     }
     #[cfg(target_os = "linux")]
     {
@@ -510,4 +511,76 @@ where
         latest_version: latest_clean.into(),
         message: msg,
     });
+}
+
+/// Registers a silent per-user OS background schedule (every 2 hours) so statra-browser
+/// checks, downloads, and applies updates automatically even when the browser is closed.
+pub fn register_background_updater_schedule(exe_path: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        let tr = format!("\"{}\" --background-update", exe_path.to_string_lossy());
+        let _ = cmd_quiet("schtasks")
+            .args([
+                "/Create",
+                "/TN",
+                "StatraBrowserAutoUpdate",
+                "/TR",
+                &tr,
+                "/SC",
+                "HOURLY",
+                "/MO",
+                "2",
+                "/F",
+            ])
+            .status();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(cfg) = dirs::config_dir() {
+            let unit_dir = cfg.join("systemd").join("user");
+            if fs::create_dir_all(&unit_dir).is_ok() {
+                let svc = format!(
+                    "[Unit]\nDescription=Statra Browser Background Auto-Updater\n\n[Service]\nType=oneshot\nExecStart=\"{}\" --background-update\n",
+                    exe_path.to_string_lossy()
+                );
+                let tmr = "[Unit]\nDescription=Run Statra Browser Auto-Updater every 2 hours\n\n[Timer]\nOnBootSec=10min\nOnUnitActiveSec=2h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n";
+                let _ = fs::write(unit_dir.join("statra-browser-updater.service"), svc);
+                let _ = fs::write(unit_dir.join("statra-browser-updater.timer"), tmr);
+                let _ = cmd_quiet("systemctl").args(["--user", "daemon-reload"]).status();
+                let _ = cmd_quiet("systemctl").args(["--user", "enable", "--now", "statra-browser-updater.timer"]).status();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = dirs::home_dir() {
+            let agents = home.join("Library").join("LaunchAgents");
+            if fs::create_dir_all(&agents).is_ok() {
+                let plist_path = agents.join("app.statra.browser.updater.plist");
+                let plist = format!(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>app.statra.browser.updater</string>\n<key>ProgramArguments</key><array><string>{}</string><string>--background-update</string></array>\n<key>StartInterval</key><integer>7200</integer>\n<key>RunAtLoad</key><true/>\n</dict></plist>\n",
+                    exe_path.to_string_lossy()
+                );
+                let _ = fs::write(&plist_path, plist);
+                let _ = cmd_quiet("launchctl").args(["load", "-w"]).arg(&plist_path).status();
+            }
+        }
+    }
+}
+
+pub fn ensure_background_updater_registered() {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(target_exe) = windows_install_exe_path() {
+            if target_exe.exists() {
+                register_background_updater_schedule(&target_exe);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Ok(cur) = std::env::current_exe() {
+            register_background_updater_schedule(&cur);
+        }
+    }
 }

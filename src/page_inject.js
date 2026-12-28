@@ -1795,4 +1795,39 @@
     sh.appendChild(backdrop);
   };
 
+
+  // Small, hideable floating update notification pill (bottom-right)
+  window.__STATRA_UPDATE_TOAST = function (status) {
+    if (!status || (status.state !== 'downloading' && status.state !== 'ready')) return;
+    const ver = status.latest_version || '';
+    if (window.__statraHiddenUpdateVer && window.__statraHiddenUpdateVer === ver && status.state === 'downloading') return;
+    const sh = ensureShadow();
+    let pill = sh.querySelector('.statra-upd-pill');
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.className = 'statra-upd-pill';
+      pill.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;display:flex;align-items:center;gap:9px;max-width:min(320px,calc(100vw - 24px));padding:8px 11px;border-radius:11px;background:rgba(17,18,26,0.95);backdrop-filter:blur(14px);border:1px solid rgba(167,139,250,0.38);box-shadow:0 12px 32px rgba(0,0,0,0.55);color:#e5e7eb;font:500 12px/1.3 -apple-system,Segoe UI,sans-serif;pointer-events:auto;';
+      sh.appendChild(pill);
+    }
+    pill.textContent = '';
+    const dot = document.createElement('span');
+    dot.style.cssText = 'width:8px;height:8px;border-radius:99px;flex-shrink:0;background:' + (status.state === 'ready' ? '#4ade80' : '#a78bfa') + ';';
+    const txt = document.createElement('span');
+    txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;';
+    txt.textContent = status.state === 'ready'
+      ? ('Update v' + ver + ' ready — restart to apply')
+      : ('Updating Statra to v' + ver + '…');
+    const hideBtn = document.createElement('button');
+    hideBtn.type = 'button';
+    hideBtn.textContent = 'Hide';
+    hideBtn.style.cssText = 'background:rgba(255,255,255,0.08);border:none;color:#cbd5e1;font-size:11px;padding:3px 7px;border-radius:6px;cursor:pointer;flex-shrink:0;';
+    hideBtn.onclick = () => {
+      window.__statraHiddenUpdateVer = ver;
+      pill.remove();
+    };
+    pill.appendChild(dot);
+    pill.appendChild(txt);
+    pill.appendChild(hideBtn);
+  };
+
 })();

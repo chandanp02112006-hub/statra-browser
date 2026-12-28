@@ -1,4 +1,4 @@
-﻿name: Build statra-browser (Linux, Windows x64 & ARM64, macOS Apple Silicon)
+name: Build statra-browser (Linux, Windows x64 & ARM64, macOS Apple Silicon)
 
 on:
   workflow_dispatch:

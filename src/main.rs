@@ -283,6 +283,24 @@ enum AppEvent {
         title: String,
         msg: String,
     },
+    RustFallbackDownload {
+        url: String,
+        filename: String,
+        path: String,
+        auto_install: bool,
+    },
+    FallbackDownloadDone {
+        url: String,
+        path: String,
+        filename: String,
+        success: bool,
+        auto_install: bool,
+    },
+    ToggleAdblockGlobal,
+    SetBlockYtShorts { enabled: bool },
+    TabMetrics { tab_id: u64, js_mb: f64, dom_nodes: u32 },
+    OpenTaskManager,
+    TrimRamNow,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -569,6 +587,8 @@ fn main() -> wry::Result<()> {
     #[cfg(not(target_os = "windows"))]
     let sidebar_hwnd: isize = 0;
 
+    let block_yt_shorts_flag = Arc::new(std::sync::atomic::AtomicBool::new(storage.data.block_yt_shorts));
+    let block_yt_shorts_spawn = Arc::clone(&block_yt_shorts_flag);
     let spawn_proxy = proxy.clone();
     #[cfg(not(target_os = "linux"))]
     let spawn_win = std::rc::Rc::clone(&window);
@@ -632,7 +652,7 @@ fn main() -> wry::Result<()> {
 
         let init_js = format!(
             "{}\n{}\n{}",
-            shields_ref.build_shields_script(shield_cfg),
+            shields_ref.build_shields_script(shield_cfg, block_yt_shorts_spawn.load(std::sync::atomic::Ordering::Relaxed)),
             mods_ref.build_page_init_script(),
             PAGE_INJECT_JS
         );
@@ -662,6 +682,7 @@ fn main() -> wry::Result<()> {
                         AppEvent::ShieldBlocked { tab_id: tid } => *tid = tab_id,
                         AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
                         AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
                         _ => {}
                     }
                     let _ = ipc_proxy.send_event(ev);
@@ -733,6 +754,21 @@ fn main() -> wry::Result<()> {
                             break;
                         }
                     }
+                }
+                let low_name = clean.to_ascii_lowercase();
+                let low_url = url.to_ascii_lowercase();
+                let is_ext_dl = low_name.ends_with(".crx")
+                    || low_name.ends_with(".xpi")
+                    || low_name.ends_with(".user.js")
+                    || low_url.contains("clients2.google.com/service/update2/crx");
+                if is_ext_dl && (low_url.starts_with("http://") || low_url.starts_with("https://")) {
+                    let _ = dl_start_proxy.send_event(AppEvent::RustFallbackDownload {
+                        url,
+                        filename: clean,
+                        path: target.to_string_lossy().to_string(),
+                        auto_install: true,
+                    });
+                    return false;
                 }
                 *dest = target.clone();
                 let _ = dl_start_proxy.send_event(AppEvent::DownloadStarted {
@@ -1272,6 +1308,9 @@ fn main() -> wry::Result<()> {
                                 ) {
                                     tab_views.insert(id, wv);
                                 }
+                            }
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script("window.__STATRA_TAB_ENTER && window.__STATRA_TAB_ENTER();");
                             }
                         }
                     }
@@ -1892,7 +1931,11 @@ fn main() -> wry::Result<()> {
                                     "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=132.0.0.0&acceptformat=crx2,crx3&x=id%3D{clean_id}%26uc"
                                 );
                                 let status = std::process::Command::new("curl")
-                                    .args(["-L", "-s", "-S", "--fail", "-o"])
+                                    .args([
+                                        "-L", "-s", "-S", "--fail", "--max-redirs", "10",
+                                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+                                        "-o",
+                                    ])
                                     .arg(&out_path)
                                     .arg(&crx_url)
                                     .status();
@@ -2216,33 +2259,224 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::DownloadCompleted { url, success } => {
                         let mut auto_ext_path: Option<String> = None;
+                        let mut fallback_job: Option<(String, String, bool)> = None;
                         let mut done_name = String::from("File");
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
                             done_name = d.filename.clone();
-                            d.status = if success { "Completed".into() } else { "Failed".into() };
+                            let low = d.path.to_ascii_lowercase();
+                            let is_ext = low.ends_with(".crx") || low.ends_with(".xpi") || low.ends_with(".user.js");
                             if success {
-                                let low = d.path.to_ascii_lowercase();
-                                if low.ends_with(".crx") || low.ends_with(".xpi") || low.ends_with(".user.js") {
+                                d.status = "Completed".into();
+                                if is_ext {
                                     auto_ext_path = Some(d.path.clone());
                                 }
+                            } else if (url.starts_with("http://") || url.starts_with("https://")) && !d.status.contains("Fallback") {
+                                d.status = "Retrying (Fallback)...".into();
+                                fallback_job = Some((d.filename.clone(), d.path.clone(), is_ext));
+                            } else {
+                                d.status = "Failed".into();
                             }
                         }
-                        state.downloading_active = storage.downloads.iter().any(|d| d.status == "Downloading...");
+                        if let Some((fname, fpath, is_ext)) = fallback_job {
+                            let _ = proxy.send_event(AppEvent::RustFallbackDownload {
+                                url,
+                                filename: fname,
+                                path: fpath,
+                                auto_install: is_ext,
+                            });
+                        } else {
+                            state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let (tt, tm) = if success {
+                                        ("Download Complete", format!("{done_name} saved to Downloads"))
+                                    } else {
+                                        ("Download Failed", format!("Could not download {done_name}"))
+                                    };
+                                    if let (Ok(tj), Ok(mj)) = (serde_json::to_string(tt), serde_json::to_string(&tm)) {
+                                        let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                    }
+                                }
+                            }
+                            if let Some(ext_p) = auto_ext_path {
+                                let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
+                            }
+                        }
+                    }
+                    AppEvent::RustFallbackDownload { url, filename, path, auto_install } => {
+                        state.downloading_active = true;
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            d.status = "Downloading (Fallback)...".into();
+                        } else {
+                            storage.downloads.insert(0, DownloadItem {
+                                filename: filename.clone(),
+                                url: url.clone(),
+                                path: path.clone(),
+                                status: "Downloading (Fallback)...".into(),
+                            });
+                        }
+                        let _ = proxy.send_event(AppEvent::ShowToast {
+                            title: "Downloading…".into(),
+                            msg: format!("Saving {filename} to Downloads…"),
+                        });
+                        let dl_proxy = proxy.clone();
+                        std::thread::spawn(move || {
+                            let out_p = std::path::PathBuf::from(&path);
+                            if let Some(parent) = out_p.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            let ok = std::process::Command::new("curl")
+                                .args([
+                                    "-L", "-s", "-S", "--fail", "--max-redirs", "10",
+                                    "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+                                    "-o",
+                                ])
+                                .arg(&out_p)
+                                .arg(&url)
+                                .status()
+                                .map(|s| s.success() && out_p.metadata().map(|m| m.len() > 0).unwrap_or(false))
+                                .unwrap_or(false);
+                            let _ = dl_proxy.send_event(AppEvent::FallbackDownloadDone {
+                                url,
+                                path,
+                                filename,
+                                success: ok,
+                                auto_install,
+                            });
+                        });
+                        needs_layout = false;
+                    }
+                    AppEvent::FallbackDownloadDone { url, path, filename, success, auto_install } => {
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            d.status = if success { "Completed".into() } else { "Failed".into() };
+                        }
+                        state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        if success {
+                            let _ = proxy.send_event(AppEvent::ShowToast {
+                                title: "Download Complete".into(),
+                                msg: format!("{filename} saved to Downloads"),
+                            });
+                            if auto_install {
+                                let _ = proxy.send_event(AppEvent::InstallExtension { path });
+                            }
+                        } else {
+                            let _ = proxy.send_event(AppEvent::ShowToast {
+                                title: "Download Failed".into(),
+                                msg: format!("Could not download {filename}. Site may require login cookies or blocked direct access."),
+                            });
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::ToggleAdblockGlobal => {
+                        storage.data.adblock_paused_globally = !storage.data.adblock_paused_globally;
+                        if let Some(ex) = storage.data.extensions.iter_mut().find(|e| e.id == "ext-statra-origin") {
+                            ex.enabled = !storage.data.adblock_paused_globally;
+                        }
+                        storage.save();
+                        let paused = storage.data.adblock_paused_globally;
+                        let _ = proxy.send_event(AppEvent::ShowToast {
+                            title: "Statra Origin Blocker".into(),
+                            msg: if paused { "Paused everywhere until you resume".into() } else { "Active everywhere (ads & trackers blocked)".into() },
+                        });
                         if let Some(aid) = state.active_tab {
-                            if let Some(wv) = tab_views.get(&aid) {
-                                let (tt, tm) = if success {
-                                    ("Download Complete", format!("{done_name} saved to Downloads"))
-                                } else {
-                                    ("Download Failed", format!("Could not download {done_name}"))
-                                };
-                                if let (Ok(tj), Ok(mj)) = (serde_json::to_string(tt), serde_json::to_string(&tm)) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                            if let Some(t) = state.tabs.iter().find(|t| t.id == aid).cloned() {
+                                if t.url.starts_with("http://") || t.url.starts_with("https://") {
+                                    let pkey = profile_key_for(&state, &t.workspace_id);
+                                    let cfg = storage.shield_for(&extract_host(&t.url));
+                                    if let Ok(wv) = spawn_tab_view(
+                                        aid, &t.url, t.private, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(aid, wv);
+                                    }
                                 }
                             }
                         }
-                        if let Some(ext_p) = auto_ext_path {
-                            let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
+                        last_sidebar_json.clear();
+                    }
+                    AppEvent::SetBlockYtShorts { enabled } => {
+                        storage.data.block_yt_shorts = enabled;
+                        block_yt_shorts_flag.store(enabled, std::sync::atomic::Ordering::Relaxed);
+                        storage.save();
+                        let _ = proxy.send_event(AppEvent::ShowToast {
+                            title: "YouTube Shorts Blocker".into(),
+                            msg: if enabled { "YouTube Shorts / Reels hidden & blocked".into() } else { "YouTube Shorts allowed".into() },
+                        });
+                        if let Some(aid) = state.active_tab {
+                            if let Some(t) = state.tabs.iter().find(|t| t.id == aid).cloned() {
+                                if t.url.contains("youtube.com") || t.url.contains("youtu.be") {
+                                    let pkey = profile_key_for(&state, &t.workspace_id);
+                                    let cfg = storage.shield_for(&extract_host(&t.url));
+                                    if let Ok(wv) = spawn_tab_view(
+                                        aid, &t.url, t.private, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(aid, wv);
+                                    }
+                                }
+                            }
                         }
+                        last_sidebar_json.clear();
+                    }
+                    AppEvent::TabMetrics { tab_id, js_mb, dom_nodes } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            t.js_mb = (js_mb * 10.0).round() / 10.0;
+                            t.dom_nodes = dom_nodes;
+                            // Realistic per-tab total footprint estimate (base WebView2 share + JS heap + DOM)
+                            let est = 32.0 + js_mb * 1.45 + (dom_nodes as f64) * 0.004;
+                            t.est_ram_mb = (est * 10.0).round() / 10.0;
+                        }
+                        needs_layout = false;
+                        needs_full_ui = false;
+                    }
+                    AppEvent::OpenTaskManager => {
+                        let (total_mb, proc_count) = edge_ram::get_browser_ram_stats();
+                        let live_count = state.tabs.iter().filter(|t| !t.unloaded).count().max(1);
+                        let rows: Vec<serde_json::Value> = state.tabs.iter().map(|t| {
+                            let ram = if t.unloaded {
+                                0.0
+                            } else if t.est_ram_mb > 1.0 {
+                                t.est_ram_mb
+                            } else if total_mb > 10.0 {
+                                ((total_mb / (live_count as f64 + 1.0)) * 10.0).round() / 10.0
+                            } else {
+                                42.0
+                            };
+                            let ws_name = state.workspaces.iter().find(|w| w.id == t.workspace_id).map(|w| w.name.as_str()).unwrap_or("Personal");
+                            serde_json::json!({
+                                "id": t.id,
+                                "title": t.title,
+                                "url": t.url,
+                                "workspace": ws_name,
+                                "active": Some(t.id) == state.active_tab,
+                                "unloaded": t.unloaded,
+                                "playing_audio": t.playing_audio,
+                                "ram_mb": ram,
+                                "js_mb": t.js_mb,
+                                "dom_nodes": t.dom_nodes,
+                            })
+                        }).collect();
+                        let payload = serde_json::json!({
+                            "total_ram_mb": (total_mb * 10.0).round() / 10.0,
+                            "process_count": proc_count,
+                            "tabs": rows,
+                        });
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_OPEN_TASK_MANAGER && window.__STATRA_OPEN_TASK_MANAGER({payload});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::TrimRamNow => {
+                        edge_ram::trim_browser_tree_ram(false);
+                        let _ = proxy.send_event(AppEvent::ShowToast {
+                            title: "RAM Optimized".into(),
+                            msg: "Trimmed unused working-set memory across WebView processes".into(),
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
                     }
                     AppEvent::OpenExtPanel => {
                         if let Some(t) = state.active_tab_ref().cloned() {
@@ -2255,6 +2489,8 @@ fn main() -> wry::Result<()> {
                                 "shield": storage.shield_for(&host),
                                 "permissions": storage.permissions_for(&host),
                                 "extensions": storage.data.extensions,
+                                "adblock_paused_globally": storage.data.adblock_paused_globally,
+                                "block_yt_shorts": storage.data.block_yt_shorts,
                             });
                             if let Some(wv) = tab_views.get(&t.id) {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_EXT_PANEL({payload});"));
@@ -2264,15 +2500,19 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::ToggleExtension { id } => {
-                        if let Some(ex) = storage.data.extensions.iter_mut().find(|e| e.id == id) {
-                            ex.enabled = !ex.enabled;
-                        }
-                        storage.save();
-                        if let Some(t) = state.active_tab_ref() {
-                            let host = extract_host(&t.url);
-                            let css = storage.combined_extensions_css(&host);
-                            if let (Some(wv), Ok(cj)) = (tab_views.get(&t.id), serde_json::to_string(&css)) {
-                                let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({cj});"));
+                        if id == "ext-statra-origin" {
+                            let _ = proxy.send_event(AppEvent::ToggleAdblockGlobal);
+                        } else {
+                            if let Some(ex) = storage.data.extensions.iter_mut().find(|e| e.id == id) {
+                                ex.enabled = !ex.enabled;
+                            }
+                            storage.save();
+                            if let Some(t) = state.active_tab_ref() {
+                                let host = extract_host(&t.url);
+                                let css = storage.combined_extensions_css(&host);
+                                if let (Some(wv), Ok(cj)) = (tab_views.get(&t.id), serde_json::to_string(&css)) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({cj});"));
+                                }
                             }
                         }
                         needs_layout = false;
@@ -3376,6 +3616,13 @@ fn sync_chrome_ui(
         bookmarks: storage.data.bookmarks.clone(),
         passwords: storage.data.passwords.clone(),
         detected_browsers: detected_browsers.to_vec(),
+        adblock_paused_globally: storage.data.adblock_paused_globally,
+        block_yt_shorts: storage.data.block_yt_shorts,
+        total_ram_mb: {
+            let (mb, _) = edge_ram::get_browser_ram_stats();
+            (mb * 10.0).round() / 10.0
+        },
+        process_count: edge_ram::get_browser_ram_stats().1,
         history: storage.data.history.clone(),
         downloads: storage.downloads.clone(),
         downloading_active: state.downloading_active,

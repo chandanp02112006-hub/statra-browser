@@ -523,21 +523,60 @@
     ctrlLbl.textContent = 'Site Controls';
     p.appendChild(ctrlLbl);
 
+    const globalPaused = Boolean(data && data.adblock_paused_globally);
+    const ytShortsBlocked = data && typeof data.block_yt_shorts === 'boolean' ? data.block_yt_shorts : true;
+
     const shRow = document.createElement('div');
     shRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
     const shL = document.createElement('span');
     shL.style.cssText = 'font-size:12px;color:#e5e7eb;';
-    shL.textContent = 'Shields (' + ((data && data.blocked) || 0) + ' blocked)';
+    shL.textContent = (shield.enabled && !globalPaused ? 'Pause on ' : 'Resume on ') + hostName.slice(0, 18) + ' (' + ((data && data.blocked) || 0) + ')';
     const shR = document.createElement('span');
-    shR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (shield.enabled ? 'rgba(134,239,172,0.16)' : 'rgba(255,255,255,0.06)') + ';color:' + (shield.enabled ? '#86efac' : '#9ca3af') + ';';
-    shR.textContent = shield.enabled ? 'On' : 'Off';
+    shR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (shield.enabled && !globalPaused ? 'rgba(134,239,172,0.16)' : 'rgba(251,191,36,0.16)') + ';color:' + (shield.enabled && !globalPaused ? '#86efac' : '#fde68a') + ';';
+    shR.textContent = shield.enabled && !globalPaused ? 'Active' : 'Paused';
     shRow.appendChild(shL); shRow.appendChild(shR);
+
+    const globRow = document.createElement('div');
+    globRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
+    const globL = document.createElement('span');
+    globL.style.cssText = 'font-size:12px;color:#e5e7eb;';
+    globL.textContent = globalPaused ? 'Resume Blocker Everywhere' : 'Pause Blocker Forever';
+    const globR = document.createElement('span');
+    globR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (globalPaused ? 'rgba(248,113,113,0.18)' : 'rgba(134,239,172,0.16)') + ';color:' + (globalPaused ? '#fca5a5' : '#86efac') + ';';
+    globR.textContent = globalPaused ? 'Paused' : 'Global On';
+    globRow.appendChild(globL); globRow.appendChild(globR);
+    globRow.onclick = () => { ipc({ cmd: 'toggle_adblock_global' }); p.remove(); };
+
+    const ytRow = document.createElement('div');
+    ytRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
+    const ytL = document.createElement('span');
+    ytL.style.cssText = 'font-size:12px;color:#e5e7eb;';
+    ytL.textContent = 'Block YouTube Shorts / Reels';
+    const ytR = document.createElement('span');
+    ytR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (ytShortsBlocked ? 'rgba(134,239,172,0.16)' : 'rgba(255,255,255,0.06)') + ';color:' + (ytShortsBlocked ? '#86efac' : '#9ca3af') + ';';
+    ytR.textContent = ytShortsBlocked ? 'Blocked' : 'Off';
+    ytRow.appendChild(ytL); ytRow.appendChild(ytR);
+    ytRow.onclick = () => { ipc({ cmd: 'set_block_yt_shorts', enabled: !ytShortsBlocked }); p.remove(); };
+
+    const tmRow = document.createElement('div');
+    tmRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(124,92,255,0.14);border:1px solid rgba(167,139,250,0.28);cursor:pointer;';
+    const tmL = document.createElement('span');
+    tmL.style.cssText = 'font-size:12px;color:#ede9fe;font-weight:500;';
+    tmL.textContent = 'Tab Task Manager (RAM)';
+    const tmR = document.createElement('span');
+    tmR.style.cssText = 'font-size:10.5px;color:#c4b5fd;';
+    tmR.textContent = 'Shift+Esc';
+    tmRow.appendChild(tmL); tmRow.appendChild(tmR);
+    tmRow.onclick = () => { p.remove(); ipc({ cmd: 'open_task_manager' }); };
     shRow.onclick = () => {
       const next = Object.assign({}, shield, { enabled: !shield.enabled });
       ipc({ cmd: 'update_shield', host: hostName, config: next });
       p.remove();
     };
     p.appendChild(shRow);
+    p.appendChild(globRow);
+    p.appendChild(ytRow);
+    p.appendChild(tmRow);
 
     const permRow = document.createElement('div');
     permRow.style.cssText = 'display:flex;gap:6px;';
@@ -1614,5 +1653,146 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
     else start();
   })();
+
+
+  // Smooth tab-switch entrance animation (GPU-composited, cleans up transform after 170ms)
+  window.__STATRA_TAB_ENTER = function () {
+    try {
+      const root = document.documentElement;
+      if (!root) return;
+      root.style.transition = 'none';
+      root.style.opacity = '0.92';
+      root.style.transform = 'translateY(4px)';
+      void root.offsetWidth;
+      root.style.transition = 'opacity 160ms cubic-bezier(0.22,1,0.36,1), transform 160ms cubic-bezier(0.22,1,0.36,1)';
+      root.style.opacity = '1';
+      root.style.transform = 'translateY(0)';
+      setTimeout(() => {
+        root.style.transition = '';
+        root.style.opacity = '';
+        root.style.transform = '';
+      }, 180);
+    } catch (_) {}
+  };
+
+  // Live per-tab RAM / JS Heap / DOM metrics reporter
+  (function initTabMetricsReporter() {
+    if (window.__statraMetricsInit) return;
+    window.__statraMetricsInit = true;
+    const report = () => {
+      try {
+        if (!window.ipc || document.visibilityState === 'hidden') return;
+        const mem = performance && performance.memory ? performance.memory : null;
+        const jsMb = mem && mem.usedJSHeapSize ? (mem.usedJSHeapSize / (1024 * 1024)) : 0;
+        const nodes = document.getElementsByTagName('*').length || 0;
+        window.ipc.postMessage(JSON.stringify({
+          cmd: 'tab_metrics',
+          tab_id: 0,
+          js_mb: Math.round(jsMb * 10) / 10,
+          dom_nodes: nodes
+        }));
+      } catch (_) {}
+    };
+    setTimeout(report, 1800);
+    setInterval(report, 6000);
+  })();
+
+  // Shift+Esc opens Statra Tab Task Manager
+  window.addEventListener('keydown', (e) => {
+    if (e.shiftKey && e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      ipc({ cmd: 'open_task_manager' });
+    }
+  }, true);
+
+  // Statra Individual Tab RAM & Usage Task Manager Modal (Trusted-Types-safe DOM builder)
+  window.__STATRA_OPEN_TASK_MANAGER = function (data) {
+    const sh = ensureShadow();
+    const existing = sh.querySelector('.statra-tm-backdrop');
+    if (existing) existing.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'statra-tm-backdrop';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(6,8,14,0.68);backdrop-filter:blur(10px);z-index:2147483647;display:flex;align-items:center;justify-content:center;pointer-events:auto;font-family:-apple-system,Segoe UI,sans-serif;';
+    backdrop.onclick = (e) => { if (e.target === backdrop) backdrop.remove(); };
+
+    const modal = document.createElement('div');
+    modal.style.cssText = 'width:min(780px,92vw);max-height:82vh;display:flex;flex-direction:column;background:rgba(16,17,24,0.98);border:1px solid rgba(255,255,255,0.12);border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,0.75);color:#e5e7eb;overflow:hidden;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);';
+    const titleWrap = document.createElement('div');
+    const h1 = document.createElement('div');
+    h1.style.cssText = 'font-size:15px;font-weight:700;color:#fff;';
+    h1.textContent = 'Statra Task Manager';
+    const sub = document.createElement('div');
+    sub.style.cssText = 'font-size:12px;color:#9ca3af;margin-top:2px;';
+    const totalMb = (data && data.total_ram_mb) ? data.total_ram_mb : 0;
+    const procs = (data && data.process_count) ? data.process_count : 1;
+    const tabs = (data && Array.isArray(data.tabs)) ? data.tabs.slice() : [];
+    tabs.sort((a, b) => (b.ram_mb || 0) - (a.ram_mb || 0));
+    sub.textContent = 'Total Browser RAM: ' + totalMb.toFixed(1) + ' MB · ' + procs + ' processes · ' + tabs.length + ' tabs';
+    titleWrap.appendChild(h1);
+    titleWrap.appendChild(sub);
+
+    const headActs = document.createElement('div');
+    headActs.style.cssText = 'display:flex;gap:8px;align-items:center;';
+    const mkBtn = (label, primary, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'padding:6px 11px;border-radius:8px;border:1px solid ' + (primary ? 'rgba(167,139,250,0.45)' : 'rgba(255,255,255,0.12)') + ';background:' + (primary ? 'rgba(124,92,255,0.28)' : 'rgba(255,255,255,0.05)') + ';color:#f3f4f6;font-size:12px;cursor:pointer;';
+      b.onclick = fn;
+      return b;
+    };
+    headActs.appendChild(mkBtn('Trim RAM', true, () => { ipc({ cmd: 'trim_ram_now' }); setTimeout(() => ipc({ cmd: 'open_task_manager' }), 500); }));
+    headActs.appendChild(mkBtn('Refresh', false, () => ipc({ cmd: 'open_task_manager' })));
+    headActs.appendChild(mkBtn('Close', false, () => backdrop.remove()));
+    head.appendChild(titleWrap);
+    head.appendChild(headActs);
+    modal.appendChild(head);
+
+    const list = document.createElement('div');
+    list.style.cssText = 'overflow-y:auto;padding:8px 14px 14px;display:flex;flex-direction:column;gap:6px;';
+    tabs.forEach((t) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:grid;grid-template-columns:1fr 90px 85px 80px 150px;gap:10px;align-items:center;padding:9px 12px;border-radius:10px;background:' + (t.active ? 'rgba(124,92,255,0.14)' : 'rgba(255,255,255,0.035)') + ';border:1px solid ' + (t.active ? 'rgba(167,139,250,0.35)' : 'rgba(255,255,255,0.06)') + ';';
+
+      const info = document.createElement('div');
+      info.style.cssText = 'min-width:0;';
+      const nm = document.createElement('div');
+      nm.style.cssText = 'font-size:12.5px;font-weight:600;color:#f9fafb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      nm.textContent = (t.active ? '● ' : '') + (t.title || 'Untitled');
+      const meta = document.createElement('div');
+      meta.style.cssText = 'font-size:11px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      meta.textContent = (t.workspace || 'Personal') + ' · ' + (t.url || '');
+      info.appendChild(nm); info.appendChild(meta);
+
+      const ram = document.createElement('div');
+      ram.style.cssText = 'font-size:12px;font-weight:600;color:' + (t.unloaded ? '#9ca3af' : ((t.ram_mb || 0) > 150 ? '#fca5a5' : '#86efac')) + ';text-align:right;';
+      ram.textContent = t.unloaded ? '0 MB' : ('~' + (t.ram_mb || 0).toFixed(0) + ' MB');
+
+      const js = document.createElement('div');
+      js.style.cssText = 'font-size:11.5px;color:#cbd5e1;text-align:right;';
+      js.textContent = t.unloaded ? 'Sleeping' : ('JS ' + (t.js_mb || 0).toFixed(1) + 'M');
+
+      const dom = document.createElement('div');
+      dom.style.cssText = 'font-size:11px;color:#9ca3af;text-align:right;';
+      dom.textContent = t.unloaded ? '—' : ((t.dom_nodes || 0) + ' DOM');
+
+      const acts = document.createElement('div');
+      acts.style.cssText = 'display:flex;gap:5px;justify-content:flex-end;';
+      acts.appendChild(mkBtn('Focus', false, () => { backdrop.remove(); ipc({ cmd: 'switch_tab', id: t.id }); }));
+      if (!t.active) {
+        acts.appendChild(mkBtn(t.unloaded ? 'Wake' : 'Sleep', false, () => { ipc({ cmd: 'toggle_unload', id: t.id }); setTimeout(() => ipc({ cmd: 'open_task_manager' }), 250); }));
+      }
+      acts.appendChild(mkBtn('End', false, () => { ipc({ cmd: 'close_tab', id: t.id }); setTimeout(() => ipc({ cmd: 'open_task_manager' }), 250); }));
+
+      row.appendChild(info); row.appendChild(ram); row.appendChild(js); row.appendChild(dom); row.appendChild(acts);
+      list.appendChild(row);
+    });
+    modal.appendChild(list);
+    backdrop.appendChild(modal);
+    sh.appendChild(backdrop);
+  };
 
 })();

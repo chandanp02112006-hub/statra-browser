@@ -81,6 +81,51 @@ mod win_impl {
             process_info: *const core::ffi::c_void,
             process_info_size: u32,
         ) -> i32;
+        fn K32GetProcessMemoryInfo(
+            process: isize,
+            ppsmem_counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+    }
+
+    pub fn measure_tree_ram_mb() -> (f64, usize) {
+        let mut total_bytes: u64 = 0;
+        let mut proc_count: usize = 1;
+        unsafe {
+            let mut pmc: ProcessMemoryCounters = std::mem::zeroed();
+            pmc.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+            if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) != 0 {
+                total_bytes = total_bytes.saturating_add(pmc.working_set_size as u64);
+            }
+            let pids = collect_descendant_pids(GetCurrentProcessId());
+            proc_count += pids.len();
+            for pid in pids {
+                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if h != 0 && h != INVALID_HANDLE_VALUE {
+                    let mut c: ProcessMemoryCounters = std::mem::zeroed();
+                    c.cb = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+                    if K32GetProcessMemoryInfo(h, &mut c, c.cb) != 0 {
+                        total_bytes = total_bytes.saturating_add(c.working_set_size as u64);
+                    }
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+        ((total_bytes as f64) / (1024.0 * 1024.0), proc_count)
     }
 
     #[link(name = "gdi32")]
@@ -274,5 +319,26 @@ pub fn raise_child_hwnd(child_hwnd: isize) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = child_hwnd;
+    }
+}
+
+/// Returns (total_working_set_mb, process_count) across the browser and child WebView processes.
+pub fn get_browser_ram_stats() -> (f64, usize) {
+    #[cfg(target_os = "windows")]
+    {
+        win_impl::measure_tree_ram_mb()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
+            let rss_pages: u64 = statm.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            let mb = (rss_pages as f64) * 4096.0 / (1024.0 * 1024.0);
+            return (mb, 1);
+        }
+        (0.0, 1)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        (0.0, 1)
     }
 }

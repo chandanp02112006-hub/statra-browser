@@ -129,8 +129,17 @@
     padding: 7px 9px; border-radius: var(--zen-radius); cursor: pointer; font-size: 12.5px;
     background: transparent; color: #b8becf;
   }
-  .tab-item:hover { background: var(--zen-surface); color: var(--zen-text); }
-  .tab-item.active { background: var(--zen-surface-hover); color: #fff; font-weight: 600; }
+  .tab-item { transition: background 0.18s cubic-bezier(0.22,1,0.36,1), transform 0.16s cubic-bezier(0.22,1,0.36,1), color 0.15s ease, box-shadow 0.18s ease; }
+  .tab-item:hover { background: var(--zen-surface); color: var(--zen-text); transform: translateX(2px); }
+  .tab-item.active { background: var(--zen-surface-hover); color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 var(--zen-accent); }
+  #statra-tab-tip {
+    position: fixed; z-index: 99999; pointer-events: none; opacity: 0;
+    transform: translateY(4px); transition: opacity 0.14s ease, transform 0.14s ease;
+    background: rgba(15, 16, 24, 0.96); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 10px; padding: 8px 10px; width: 215px; color: #e5e7eb;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.55); font-size: 11.5px; line-height: 1.35;
+  }
+  #statra-tab-tip.show { opacity: 1; transform: translateY(0); }
   .tab-item.split { border-right: 3px solid var(--zen-accent); }
   .tab-item.unloaded { opacity: 0.42; filter: grayscale(100%); }
   .tab-item.unloaded:hover { opacity: 0.72; }
@@ -615,6 +624,7 @@
       <div class="bottom-left">
         <button id="btn-bm-lib" class="icon-btn" title="Bookmarks Library" onmouseenter="openSbBmHover()" onmouseleave="scheduleCloseSbBmHover()" onclick="openSbBmHover()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></button>
         <button id="btn-dl" class="icon-btn" title="Downloads" onclick="toggleDownloads()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg></button>
+        <button class="icon-btn" title="Tab Task Manager (Shift+Esc)" onclick="send({cmd:'open_task_manager'})"><svg class="ui-ic" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></button>
         <button class="icon-btn" title="Statra Settings (Ctrl+,)" onclick="send({cmd:'open_settings', section:'general'})"><svg class="ui-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg></button>
       </div>
       <div class="spaces-icons" id="workspaces"></div>
@@ -1259,6 +1269,48 @@
     }
   });
 
+
+  let __statraTipEl = null;
+  function showStatraTabTip(ev, t, state) {
+    if (!__statraTipEl) {
+      __statraTipEl = document.createElement("div");
+      __statraTipEl.id = "statra-tab-tip";
+      document.body.appendChild(__statraTipEl);
+    }
+    __statraTipEl.textContent = "";
+    const ttl = document.createElement("div");
+    ttl.style.cssText = "font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px;";
+    ttl.textContent = t.title || "Tab";
+    const host = document.createElement("div");
+    host.style.cssText = "font-size:10.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:5px;";
+    try { host.textContent = new URL(t.url).hostname || t.url; } catch (_) { host.textContent = t.url || ""; }
+    const stats = document.createElement("div");
+    stats.style.cssText = "display:flex;justify-content:space-between;align-items:center;font-size:11px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.08);";
+    const ramVal = t.unloaded ? "0 MB · Sleeping" : ("~" + (t.est_ram_mb > 1 ? t.est_ram_mb.toFixed(0) : "42") + " MB RAM");
+    const ramSp = document.createElement("span");
+    ramSp.style.color = t.unloaded ? "#9ca3af" : "#86efac";
+    ramSp.style.fontWeight = "600";
+    ramSp.textContent = ramVal;
+    const stSp = document.createElement("span");
+    stSp.style.color = "#cbd5e1";
+    stSp.textContent = t.playing_audio ? "Playing" : (t.id === state.active_tab ? "Active" : (t.unloaded ? "Idle" : ("JS " + (t.js_mb || 0).toFixed(0) + "M")));
+    stats.appendChild(ramSp);
+    stats.appendChild(stSp);
+    __statraTipEl.appendChild(ttl);
+    __statraTipEl.appendChild(host);
+    __statraTipEl.appendChild(stats);
+
+    const rect = ev.currentTarget.getBoundingClientRect();
+    const top = Math.min(window.innerHeight - 92, Math.max(8, rect.top));
+    const left = Math.min(window.innerWidth - 225, Math.max(8, rect.left + 8));
+    __statraTipEl.style.top = top + "px";
+    __statraTipEl.style.left = left + "px";
+    __statraTipEl.classList.add("show");
+  }
+  function hideStatraTabTip() {
+    if (__statraTipEl) __statraTipEl.classList.remove("show");
+  }
+
   window.__ZEN_APPLY_CSS = function(cssText) {
     document.getElementById("zen-mods-style").textContent = cssText;
   };
@@ -1273,6 +1325,8 @@
     row.onclick = () => { send({ cmd: "switch_tab", id: t.id }); if (LAST_STATE && LAST_STATE.vivaldi && LAST_STATE.vivaldi.panel_auto_close && LAST_STATE.compact_mode) send({ cmd: "compact_peek", peek: false }); };
       row.ondblclick = () => { if (LAST_STATE && LAST_STATE.vivaldi && LAST_STATE.vivaldi.double_click_close_tab) send({ cmd: "close_tab", id: t.id }); };
     row.oncontextmenu = (ev) => openTabContextMenu(ev, t);
+    row.onmouseenter = (ev) => showStatraTabTip(ev, t, state);
+    row.onmouseleave = () => hideStatraTabTip();
 
     const fav = (!t.url.startsWith("statra://") && !t.url.startsWith("zen://")) ? faviconUrl(t.url) : "";
     if (t.loading) {

@@ -142,9 +142,65 @@ impl ShieldsEngine {
     }
 
     /// Generates the uBlock Origin + Brave Shields runtime script injected into every tab
-    pub fn build_shields_script(&self, cfg: &SiteShieldConfig) -> String {
+    pub fn build_shields_script(&self, cfg: &SiteShieldConfig, block_yt_shorts: bool) -> String {
+        let mut shorts_js = String::new();
+        if block_yt_shorts {
+            shorts_js = r#"(function() {
+  if (!/(^|\.)(youtube\.com|youtu\.be)$/i.test(location.hostname || '')) return;
+  const shCss = `
+    ytd-reel-shelf-renderer,
+    ytd-rich-shelf-renderer[is-shorts],
+    ytm-reel-shelf-renderer,
+    grid-shelf-view-model:has(ytm-shorts-lockup-view-model),
+    ytm-shorts-lockup-view-model,
+    ytd-shorts,
+    a[title="Shorts"],
+    ytd-guide-entry-renderer:has(a[title="Shorts"]),
+    ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),
+    yt-tab-shape[tab-title="Shorts"],
+    ytd-video-renderer:has(a[href*="/shorts/"]),
+    ytd-rich-item-renderer:has(a[href*="/shorts/"]) {
+      display: none !important;
+      visibility: hidden !important;
+      height: 0 !important;
+      max-height: 0 !important;
+      overflow: hidden !important;
+    }
+  `;
+  const injectShortsCss = () => {
+    if (document.getElementById('__statra_no_shorts_css')) return;
+    const root = document.head || document.documentElement;
+    if (!root) return;
+    const st = document.createElement('style');
+    st.id = '__statra_no_shorts_css';
+    st.textContent = shCss;
+    root.appendChild(st);
+  };
+  const guardShortsUrl = () => {
+    if (/^\/shorts(\/|$)/i.test(location.pathname || '')) {
+      try {
+        window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST('Shorts Blocked', 'YouTube Shorts / Reels are blocked by Statra Origin');
+      } catch (_) {}
+      location.replace('https://www.youtube.com/');
+    }
+  };
+  injectShortsCss();
+  guardShortsUrl();
+  document.addEventListener('click', (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href*="/shorts/"]') : null;
+    if (a) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      try { window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST('Shorts Blocked', 'Opening YouTube Shorts is blocked'); } catch (_) {}
+    }
+  }, true);
+  window.addEventListener('yt-navigate-start', guardShortsUrl, true);
+  window.addEventListener('popstate', guardShortsUrl, true);
+  setInterval(guardShortsUrl, 800);
+})();"#.to_string();
+        }
         if !cfg.enabled {
-            return String::new();
+            return shorts_js;
         }
         let mut extra_hosts: Vec<&str> = BLOCKED_HOSTS_JS.to_vec();
         extra_hosts.extend_from_slice(&[
@@ -253,6 +309,38 @@ impl ShieldsEngine {
   if (blockAds) {{
     // Inject cosmetic rules immediately so ads never flash
     addCss({ad_css});
+
+    // Zero-flash YouTube initial player response & JSON.parse ad pruner (uBlock Origin style)
+    if (/(^|\.)youtube\.com$/i.test(location.hostname || '')) {{
+      const trapYtProp = (prop) => {{
+        let cur = window[prop];
+        if (cur && typeof cur === 'object') {{
+          if (pruneYtAds(cur, 0)) notifyBlocked();
+        }}
+        try {{
+          Object.defineProperty(window, prop, {{
+            configurable: true,
+            get() {{ return cur; }},
+            set(v) {{
+              if (v && typeof v === 'object' && pruneYtAds(v, 0)) notifyBlocked();
+              cur = v;
+            }}
+          }});
+        }} catch (_) {{}}
+      }};
+      trapYtProp('ytInitialPlayerResponse');
+      trapYtProp('ytInitialData');
+
+      const origJsonParse = JSON.parse;
+      JSON.parse = function(text, reviver) {{
+        const res = origJsonParse.call(this, text, reviver);
+        if (typeof text === 'string' && text.length > 64 &&
+            (text.includes('adPlacements') || text.includes('playerAds') || text.includes('adSlots'))) {{
+          if (res && typeof res === 'object' && pruneYtAds(res, 0)) notifyBlocked();
+        }}
+        return res;
+      }};
+    }}
 
     const origFetch = window.fetch;
     if (origFetch) {{
@@ -445,6 +533,7 @@ impl ShieldsEngine {
 })();
 "#,
         );
+        if !shorts_js.is_empty() { js.push('\n'); js.push_str(&shorts_js); }
         js
     }
 }

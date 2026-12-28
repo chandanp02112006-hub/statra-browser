@@ -614,6 +614,10 @@ pub struct PersistedData {
     pub onboarding_completed: bool,
     #[serde(default)]
     pub passwords: Vec<SavedPassword>,
+    #[serde(default)]
+    pub adblock_paused_globally: bool,
+    #[serde(default = "default_true")]
+    pub block_yt_shorts: bool,
 }
 
 fn default_search_engine() -> String { "brave".into() }
@@ -660,6 +664,8 @@ impl Default for PersistedData {
             ext_cleaned_v07514: true,
             onboarding_completed: false,
             passwords: Vec::new(),
+            adblock_paused_globally: false,
+            block_yt_shorts: true,
         }
     }
 }
@@ -719,6 +725,20 @@ impl Storage {
             ];
             data.extensions.retain(|e| !LEGACY_IDS.contains(&e.id.as_str()));
             data.ext_cleaned_v07514 = true;
+        }
+        if !data.extensions.iter().any(|e| e.id == "ext-statra-origin") {
+            data.extensions.insert(0, ExtensionItem {
+                id: "ext-statra-origin".into(),
+                name: "Statra Origin Blocker".into(),
+                icon: "S".into(),
+                color: "#7c5cff".into(),
+                enabled: !data.adblock_paused_globally,
+                badge: "Origin".into(),
+                css: String::new(),
+                version: "2.0".into(),
+                source: "Built-in Origin Shield".into(),
+                install_dir: String::new(),
+            });
         }
         // Check if managed Edge TTS runtime already exists
         let venv_bin = root.join("tts-runtime").join("bin").join("edge-tts");
@@ -845,7 +865,11 @@ impl Storage {
     }
 
     pub fn shield_for(&self, host: &str) -> SiteShieldConfig {
-        self.data.site_shields.get(host).cloned().unwrap_or_default()
+        let mut cfg = self.data.site_shields.get(host).cloned().unwrap_or_default();
+        if self.data.adblock_paused_globally {
+            cfg.enabled = false;
+        }
+        cfg
     }
 
     pub fn set_shield_for(&mut self, host: String, cfg: SiteShieldConfig) {

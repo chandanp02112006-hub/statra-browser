@@ -813,8 +813,22 @@
 
     <!-- PRIVACY & SECURITY (BRAVE SHIELDS) -->
     <section id="sec-privacy" class="sec">
-      <div class="page-head"><h1>Privacy &amp; Security (Brave Shields)</h1></div>
+      <div class="page-head"><h1>Privacy &amp; Security (Statra Origin Blocker)</h1></div>
       <div class="card">
+        <div class="row" data-search="adblock origin blocker pause resume ads trackers">
+          <div class="row-l">
+            <div class="row-title">Statra Origin Blocker (Active Globally)</div>
+            <div class="row-sub">Default uBlock-style ad &amp; tracker blocker — turn off to pause everywhere until you resume</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-origin-global" checked><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="youtube shorts reels hide block distraction">
+          <div class="row-l">
+            <div class="row-title">Block YouTube Shorts &amp; Reels</div>
+            <div class="row-sub">Hide Shorts shelves/buttons on YouTube and block opening /shorts/ URLs</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-block-yt-shorts" checked><span class="slider"></span></label>
+        </div>
         <div class="row" data-search="brave shields tracking protection ads trackers">
           <div class="row-l">
             <div class="row-title">Brave Shields Enabled for <span id="sh-host">current site</span></div>
@@ -1696,6 +1710,16 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('about-update').textContent = (snap.update_status && snap.update_status.message) || 'Auto-updates enabled';
 
   renderPasswordsVault(snap.passwords || []);
+  const chkOrig = document.getElementById('chk-origin-global');
+  if (chkOrig) {
+    chkOrig.checked = !snap.adblock_paused_globally;
+    chkOrig.onchange = () => send({ cmd: 'toggle_adblock_global' });
+  }
+  const chkShorts = document.getElementById('chk-block-yt-shorts');
+  if (chkShorts) {
+    chkShorts.checked = snap.block_yt_shorts !== false;
+    chkShorts.onchange = (e) => send({ cmd: 'set_block_yt_shorts', enabled: !!e.target.checked });
+  }
   // Populate detected browsers for importer (without clobbering user selection)
   const detected = Array.isArray(snap.detected_browsers) ? snap.detected_browsers : [];
   const sig = detected.map(b => b.id + '|' + b.profile_path).join(';');

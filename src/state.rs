@@ -58,6 +58,12 @@ pub struct TabMeta {
     pub essential_id: Option<String>,
     #[serde(skip)]
     pub last_active_ts: u64,
+    #[serde(default)]
+    pub js_mb: f64,
+    #[serde(default)]
+    pub dom_nodes: u32,
+    #[serde(default)]
+    pub est_ram_mb: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -88,6 +94,10 @@ pub struct UiSnapshot {
     pub bookmarks: Vec<Bookmark>,
     pub passwords: Vec<crate::storage::SavedPassword>,
     pub detected_browsers: Vec<crate::importer::DetectedBrowser>,
+    pub adblock_paused_globally: bool,
+    pub block_yt_shorts: bool,
+    pub total_ram_mb: f64,
+    pub process_count: usize,
     pub history: Vec<HistoryEntry>,
     pub downloads: Vec<DownloadItem>,
     pub downloading_active: bool,
@@ -295,6 +305,9 @@ impl BrowserState {
             preview_img: String::new(),
             essential_id: None,
             last_active_ts: now_secs(),
+            js_mb: 0.0,
+            dom_nodes: 0,
+            est_ram_mb: 0.0,
         };
         self.tabs.push(tab.clone());
         if !unloaded {

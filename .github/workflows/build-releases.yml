@@ -1,4 +1,4 @@
-name: Build statra-browser (Linux, Windows x64 & ARM64, macOS Apple Silicon)
+﻿name: Build statra-browser (Linux, Windows x64 & ARM64, macOS Apple Silicon)
 
 on:
   workflow_dispatch:
@@ -63,8 +63,24 @@ jobs:
           name: statra-browser-windows-arm64-exe
           path: statra-browser-*-windows-arm64.exe
 
+  publish-release:
+    needs: [ linux-appimage, windows-x64, windows-arm64 ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release (Windows & Linux)
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+
   macos-apple-silicon:
-    runs-on: macos-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -93,17 +109,8 @@ jobs:
         with:
           name: statra-browser-macos-apple-silicon-dmg
           path: statra-browser-*-macos-apple-silicon.dmg
-
-  publish-release:
-    needs: [ linux-appimage, windows-x64, windows-arm64, macos-apple-silicon ]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publish GitHub Release
+      - name: Attach macOS DMG to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: statra-browser-*-macos-apple-silicon.dmg

@@ -1,7 +1,7 @@
 use crate::storage::{
     AiSettings, Bookmark, DownloadItem, ExtensionItem, FlagEntry, HistoryEntry, NetworkSettings,
     SavedEssential, SavedTab, SavedWorkspace, ShortcutEntry, SitePermissions, SiteShieldConfig,
-    Storage, SyncSettings, TabFolder, ToolbarConfig, VivaldiConfig, TtsSettings, ZenPrefs,
+    Storage, SyncSettings, TabFolder, ToolbarConfig, GestureConfig, VivaldiConfig, TtsSettings, ZenPrefs,
 };
 use crate::tts_ai_sync::VoiceCatalogEntry;
 use serde::{Deserialize, Serialize};
@@ -129,6 +129,8 @@ pub struct UiSnapshot {
     pub config_dir: String,
     pub ctrl_tab_open: bool,
     pub max_workspaces: usize,
+    pub gestures: GestureConfig,
+    pub quick_notes: String,
 }
 
 pub struct BrowserState {

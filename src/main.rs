@@ -18,7 +18,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use storage::{
     default_flags, default_shortcuts, AiSettings, DownloadItem, ExtensionItem, NetworkSettings,
-    PersistedData, SavedTab, ShortcutEntry, SiteShieldConfig, Storage, SyncSettings, TabFolder, ToolbarConfig, VivaldiConfig,
+    GestureConfig, PersistedData, SavedTab, ShortcutEntry, SiteShieldConfig, Storage, SyncSettings, TabFolder, ToolbarConfig, VivaldiConfig,
     TtsSettings, ZenPrefs,
 };
 use std::sync::atomic::Ordering;
@@ -312,6 +312,10 @@ enum AppEvent {
     OpenDownloadsDir,
     IdleCacheCleanupTick,
     SoftRamTrimAfterLoad,
+    UpdateGestures { gestures: GestureConfig },
+    SaveQuickNotes { text: String },
+    OpenQuickNotes,
+    ExportData { kind: String },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1702,11 +1706,12 @@ fn main() -> wry::Result<()> {
                                 isolated_account,
                                 unloaded: false,
                             });
+                            let pk = profile_key_for(&state, &ws_id);
                             state.active_workspace = ws_id;
                             let tab = state.alloc_tab("statra://newtab".into(), "New Tab".into(), false);
                             let cfg = SiteShieldConfig::default();
                             if let Ok(wv) = spawn_tab_view(
-                                tab.id, "statra://newtab", false, "shared", &profiles_dir,
+                                tab.id, "statra://newtab", false, &pk, &profiles_dir,
                                 &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
                             ) {
                                 tab_views.insert(tab.id, wv);
@@ -1715,12 +1720,52 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::UpdateWorkspace { id, name, icon, color, isolated_account } => {
+                        let mut iso_changed = false;
+                        let mut ws_label = name.clone();
                         if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == id) {
+                            iso_changed = ws.isolated_account != isolated_account;
                             ws.name = name;
                             ws.icon = icon;
                             ws.accent = color.clone();
                             ws.gradient = make_gradient(&color);
                             ws.isolated_account = isolated_account;
+                            ws_label = ws.name.clone();
+                        }
+                        if iso_changed {
+                            let new_pk = profile_key_for(&state, &id);
+                            let respawn_list: Vec<(u64, String, bool)> = state
+                                .tabs
+                                .iter()
+                                .filter(|t| {
+                                    t.workspace_id == id
+                                        && !t.unloaded
+                                        && !t.url.starts_with("statra://settings")
+                                        && !t.url.starts_with("zen://settings")
+                                })
+                                .map(|t| (t.id, t.url.clone(), t.private))
+                                .collect();
+                            for (tid, turl, tpriv) in respawn_list {
+                                tab_views.remove(&tid);
+                                let cfg = storage.shield_for(&extract_host(&turl));
+                                if let Ok(wv) = spawn_tab_view(
+                                    tid, &turl, tpriv, &new_pk, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(tid, wv);
+                                }
+                            }
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let msg = if isolated_account {
+                                        format!("{} now uses its own separate Gmail & cookie session.", ws_label)
+                                    } else {
+                                        format!("{} now uses the shared account session.", ws_label)
+                                    };
+                                    if let (Ok(tj), Ok(mj)) = (serde_json::to_string("Space Account Updated"), serde_json::to_string(&msg)) {
+                                        let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                    }
+                                }
+                            }
                         }
                         save_session = true;
                     }
@@ -2384,6 +2429,9 @@ fn main() -> wry::Result<()> {
                             }
                             if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                            if let Ok(g_json) = serde_json::to_string(&storage.data.gestures) {
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_SET_GESTURES && window.__STATRA_SET_GESTURES({g_json});"));
+                            }
                             if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
                                 let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
                             }
@@ -3509,6 +3557,129 @@ fn main() -> wry::Result<()> {
                         needs_full_ui = false;
                         needs_layout = false;
                     }
+                    AppEvent::UpdateGestures { gestures } => {
+                        storage.data.gestures = gestures;
+                        storage.save();
+                        if let Ok(g_json) = serde_json::to_string(&storage.data.gestures) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_SET_GESTURES && window.__STATRA_SET_GESTURES({g_json});"));
+                            }
+                        }
+                        last_sidebar_json.clear();
+                        needs_layout = false;
+                    }
+                    AppEvent::SaveQuickNotes { text } => {
+                        storage.data.quick_notes = text;
+                        storage.save();
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenQuickNotes => {
+                        if let Some(aid) = state.active_tab {
+                            if let (Some(wv), Ok(nj)) = (tab_views.get(&aid), serde_json::to_string(&storage.data.quick_notes)) {
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_TOGGLE_NOTES && window.__STATRA_TOGGLE_NOTES({nj});"));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ExportData { kind } => {
+                        let dl_dir = dirs::download_dir()
+                            .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                            .unwrap_or_else(|| std::path::PathBuf::from("."));
+                        let _ = std::fs::create_dir_all(&dl_dir);
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let (fname, content) = match kind.as_str() {
+                            "passwords" => {
+                                let mut csv = String::from("name,url,username,password,note\n");
+                                for pw in &storage.data.passwords {
+                                    let esc = |v: &str| format!("\"{}\"", v.replace("\"", "\"\""));
+                                    csv.push_str(&format!(
+                                        "{},{},{},{},{}\n",
+                                        esc(&pw.name),
+                                        esc(&pw.url),
+                                        esc(&pw.username),
+                                        esc(&pw.password),
+                                        esc("Statra"),
+                                    ));
+                                }
+                                (format!("statra-passwords-{ts}.csv"), csv)
+                            }
+                            "history" => {
+                                let body = serde_json::to_string_pretty(&storage.data.history).unwrap_or_else(|_| "[]".into());
+                                (format!("statra-history-{ts}.json"), body)
+                            }
+                            "bookmarks" => {
+                                let mut html = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Statra Bookmarks</TITLE>\n<H1>Statra Bookmarks</H1>\n<DL><p>\n");
+                                for bm in &storage.data.bookmarks {
+                                    let u = bm.url.replace("\"", "&quot;");
+                                    let t = bm.title.replace("<", "&lt;").replace(">", "&gt;");
+                                    html.push_str(&format!("    <DT><A HREF=\"{u}\">{t}</A>\n"));
+                                }
+                                html.push_str("</DL><p>\n");
+                                (format!("statra-bookmarks-{ts}.html"), html)
+                            }
+                            _ => {
+                                let (total_ram_mb, process_count) = edge_ram::get_browser_ram_stats();
+                                let tab_mem: Vec<serde_json::Value> = state.tabs.iter().map(|t| {
+                                    serde_json::json!({
+                                        "id": t.id,
+                                        "title": t.title,
+                                        "url": t.url,
+                                        "workspace_id": t.workspace_id,
+                                        "unloaded": t.unloaded,
+                                        "est_ram_mb": t.est_ram_mb,
+                                        "js_mb": t.js_mb,
+                                        "dom_nodes": t.dom_nodes,
+                                    })
+                                }).collect();
+                                let bundle = serde_json::json!({
+                                    "browser": "Statra",
+                                    "version": env!("CARGO_PKG_VERSION"),
+                                    "exported_at_unix": ts,
+                                    "memory_snapshot": {
+                                        "total_ram_mb": total_ram_mb,
+                                        "process_count": process_count,
+                                        "tabs": tab_mem,
+                                    },
+                                    "passwords": storage.data.passwords,
+                                    "history": storage.data.history,
+                                    "bookmarks": storage.data.bookmarks,
+                                    "workspaces": state.workspaces,
+                                    "quick_notes": storage.data.quick_notes,
+                                    "gestures": storage.data.gestures,
+                                    "shortcuts": storage.data.shortcuts,
+                                    "vivaldi": storage.data.vivaldi,
+                                    "prefs": storage.data.prefs,
+                                });
+                                let body = serde_json::to_string_pretty(&bundle).unwrap_or_else(|_| "{}".into());
+                                (format!("statra-full-backup-{ts}.json"), body)
+                            }
+                        };
+                        let out_path = dl_dir.join(&fname);
+                        let ok = std::fs::write(&out_path, content).is_ok();
+                        if ok {
+                            storage.downloads.insert(0, DownloadItem {
+                                filename: fname.clone(),
+                                url: format!("statra://export/{kind}"),
+                                path: out_path.to_string_lossy().to_string(),
+                                status: "Completed".into(),
+                            });
+                            let _ = sidebar.evaluate_script("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM();");
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let msg = format!("Saved {} to Downloads", fname);
+                                    if let (Ok(tj), Ok(mj)) = (serde_json::to_string("Export Complete"), serde_json::to_string(&msg)) {
+                                        let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                    }
+                                }
+                            }
+                        }
+                        needs_layout = false;
+                    }
                     AppEvent::ToggleFullscreen => {
                         if page_fullscreen {
                             page_fullscreen = false;
@@ -3998,6 +4169,8 @@ fn sync_chrome_ui(
         config_dir: storage.root.to_string_lossy().to_string(),
         ctrl_tab_open: state.ctrl_tab_open,
         max_workspaces: MAX_WORKSPACES,
+        gestures: storage.data.gestures.clone(),
+        quick_notes: storage.data.quick_notes.clone(),
     };
 
     if let Ok(json) = serde_json::to_string(&snapshot) {

@@ -716,7 +716,7 @@
 
     sh.appendChild(p);
     setTimeout(() => {
-      const dismiss = (e) => { if (!p.contains(e.target)) { p.remove(); window.removeEventListener('mousedown', dismiss, true); } };
+      const dismiss = (e) => { const path = e.composedPath ? e.composedPath() : []; if (!path.includes(p) && !p.contains(e.target)) { p.remove(); window.removeEventListener('mousedown', dismiss, true); } };
       window.addEventListener('mousedown', dismiss, true);
     }, 10);
   };
@@ -928,6 +928,8 @@
       case 'open_settings': ipc({ cmd: 'open_settings', section: 'general' }); break;
       case 'read_aloud': ipc({ cmd: 'read_active_page' }); break;
       case 'ai_summarize': ipc({ cmd: 'summarize_active_page' }); break;
+      case 'quick_notes': ipc({ cmd: 'open_quick_notes' }); break;
+      case 'task_manager': ipc({ cmd: 'open_task_manager' }); break;
       case 'quit_browser': ipc({ cmd: 'request_quit' }); break;
     }
   }, true);
@@ -1392,7 +1394,7 @@
     }
     sh.appendChild(card);
     setTimeout(() => {
-      const dismiss = (e) => { if (!card.contains(e.target)) { card.remove(); window.removeEventListener('mousedown', dismiss, true); } };
+      const dismiss = (e) => { const path = e.composedPath ? e.composedPath() : []; if (!path.includes(card) && !card.contains(e.target)) { card.remove(); window.removeEventListener('mousedown', dismiss, true); } };
       window.addEventListener('mousedown', dismiss, true);
     }, 10);
   };
@@ -1561,9 +1563,96 @@
   }
 
   
-  // --- Vivaldi Customization: Mouse Gestures, Rocker Gestures, F2 Quick Commands ---
+  // --- Statra Gestures (Mouse, Touchpad, Rocker, F2) & Quick Notes ---
   let VIV = { mouse_gestures: true, rocker_gestures: false, quick_commands_f2: true };
+  let GEST = {
+    mouse_enabled: true,
+    touchpad_enabled: true,
+    pinch_zoom: true,
+    touchpad_sensitivity: 45,
+    mouse_left: 'back',
+    mouse_right: 'forward',
+    mouse_up: 'scroll_top',
+    mouse_down: 'new_tab',
+    mouse_down_right: 'close_tab',
+    mouse_left_up: 'reopen_closed_tab',
+    mouse_up_down: 'reload',
+    mouse_down_up: 'scroll_bottom',
+    mouse_right_up: 'toggle_compact',
+    touchpad_left: 'back',
+    touchpad_right: 'forward',
+  };
   window.__ZEN_SET_VIVALDI = function(cfg) { if (cfg) VIV = Object.assign(VIV, cfg); };
+  window.__STATRA_SET_GESTURES = function(cfg) { if (cfg) GEST = Object.assign(GEST, cfg); };
+
+  const GESTURE_LABELS = {
+    none: 'Disabled',
+    back: '← Back',
+    forward: 'Forward →',
+    reload: '↻ Reload',
+    new_tab: '+ New Tab',
+    close_tab: '× Close Tab',
+    reopen_closed_tab: '↶ Reopen Closed Tab',
+    scroll_top: '↑ Scroll to Top',
+    scroll_bottom: '↓ Scroll to Bottom',
+    toggle_compact: '◧ Toggle Compact Sidebar',
+    open_notes: '📝 Quick Notes',
+    task_manager: '⚡ Tab Task Manager',
+    duplicate_tab: '❐ Duplicate Tab',
+    toggle_pin: '📌 Pin / Unpin Tab',
+    open_settings: '⚙ Settings',
+  };
+
+  function runGestureAction(act) {
+    if (!act || act === 'none') return;
+    switch (act) {
+      case 'back': ipc({ cmd: 'back' }); break;
+      case 'forward': ipc({ cmd: 'forward' }); break;
+      case 'reload': ipc({ cmd: 'reload' }); break;
+      case 'new_tab': ipc({ cmd: 'open_spotlight', new_tab: true }); break;
+      case 'close_tab': ipc({ cmd: 'close_active_tab' }); break;
+      case 'reopen_closed_tab': ipc({ cmd: 'reopen_closed_tab' }); break;
+      case 'scroll_top': window.scrollTo({ top: 0, behavior: 'smooth' }); break;
+      case 'scroll_bottom': window.scrollTo({ top: document.documentElement.scrollHeight || 999999, behavior: 'smooth' }); break;
+      case 'toggle_compact': ipc({ cmd: 'toggle_compact' }); break;
+      case 'open_notes': ipc({ cmd: 'open_quick_notes' }); break;
+      case 'task_manager': ipc({ cmd: 'open_task_manager' }); break;
+      case 'duplicate_tab': ipc({ cmd: 'duplicate_active_tab' }); break;
+      case 'toggle_pin': ipc({ cmd: 'toggle_pin_active' }); break;
+      case 'open_settings': ipc({ cmd: 'open_settings', section: 'shortcuts' }); break;
+    }
+  }
+
+  function showGestureHud(seq, act) {
+    const sh = ensureShadow();
+    let hud = sh.querySelector('.statra-gest-hud');
+    if (!hud) {
+      hud = document.createElement('div');
+      hud.className = 'statra-gest-hud';
+      hud.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2147483647;padding:10px 18px;border-radius:14px;background:rgba(15,17,24,0.92);backdrop-filter:blur(16px);border:1px solid rgba(167,139,250,0.45);color:#f9fafb;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 14px 40px rgba(0,0,0,0.55);pointer-events:none;display:flex;align-items:center;gap:10px;';
+      sh.appendChild(hud);
+    }
+    const arrows = seq.replace(/L/g, '←').replace(/R/g, '→').replace(/U/g, '↑').replace(/D/g, '↓');
+    hud.textContent = arrows + '  ·  ' + (GESTURE_LABELS[act] || 'Release to cancel');
+  }
+  function hideGestureHud() {
+    clearOverlay('statra-gest-hud');
+  }
+
+  function mapMouseGesture(seq) {
+    switch (seq) {
+      case 'L': return GEST.mouse_left;
+      case 'R': return GEST.mouse_right;
+      case 'U': return GEST.mouse_up;
+      case 'D': return GEST.mouse_down;
+      case 'DR': return GEST.mouse_down_right;
+      case 'LU': return GEST.mouse_left_up;
+      case 'UD': return GEST.mouse_up_down;
+      case 'DU': return GEST.mouse_down_up;
+      case 'RU': return GEST.mouse_right_up;
+      default: return 'none';
+    }
+  }
 
   window.addEventListener('keydown', (e) => {
     if (VIV.quick_commands_f2 && e.key === 'F2' && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -1575,7 +1664,7 @@
     }
   }, true);
 
-  let mgActive = false, mgX = 0, mgY = 0, mgMoved = false;
+  let mgActive = false, mgLastX = 0, mgLastY = 0, mgSeq = '', mgMoved = false;
   let btnLeft = false, btnRight = false, suppressCtx = false;
 
   window.addEventListener('mousedown', (e) => {
@@ -1596,12 +1685,30 @@
         ipc({ cmd: 'forward' });
         return;
       }
-      if (VIV.mouse_gestures) {
+      if (GEST.mouse_enabled && VIV.mouse_gestures !== false) {
         mgActive = true;
-        mgX = e.clientX;
-        mgY = e.clientY;
+        mgLastX = e.clientX;
+        mgLastY = e.clientY;
+        mgSeq = '';
         mgMoved = false;
       }
+    }
+  }, true);
+
+  window.addEventListener('mousemove', (e) => {
+    if (!mgActive) return;
+    const dx = e.clientX - mgLastX;
+    const dy = e.clientY - mgLastY;
+    if (Math.hypot(dx, dy) >= 34) {
+      const dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'L' : 'R') : (dy < 0 ? 'U' : 'D');
+      if (!mgSeq.endsWith(dir) && mgSeq.length < 2) {
+        mgSeq += dir;
+      }
+      mgLastX = e.clientX;
+      mgLastY = e.clientY;
+      mgMoved = true;
+      suppressCtx = true;
+      showGestureHud(mgSeq, mapMouseGesture(mgSeq));
     }
   }, true);
 
@@ -1609,18 +1716,13 @@
     if (e.button === 0) btnLeft = false;
     if (e.button === 2) {
       btnRight = false;
-      if (mgActive && VIV.mouse_gestures) {
+      if (mgActive) {
         mgActive = false;
-        const dx = e.clientX - mgX;
-        const dy = e.clientY - mgY;
-        if (Math.hypot(dx, dy) > 55) {
+        hideGestureHud();
+        if (mgMoved && mgSeq) {
           suppressCtx = true;
-          mgMoved = true;
-          if (Math.abs(dx) > Math.abs(dy)) {
-            ipc({ cmd: dx < 0 ? 'back' : 'forward' });
-          } else {
-            ipc({ cmd: dy < 0 ? 'open_spotlight' : 'close_active_tab', new_tab: true });
-          }
+          const act = mapMouseGesture(mgSeq);
+          runGestureAction(act);
         }
       }
     }
@@ -1635,7 +1737,146 @@
     }
   }, true);
 
-  
+  // Touchpad two-finger horizontal swipe + pinch-to-zoom
+  let tpAccumX = 0, tpTimer = null, tpCooldown = 0;
+  function showTpPill(dir, act) {
+    const sh = ensureShadow();
+    let pill = sh.querySelector('.statra-tp-pill');
+    if (!pill) {
+      pill = document.createElement('div');
+      pill.className = 'statra-tp-pill';
+      pill.style.cssText = 'position:fixed;top:50%;transform:translateY(-50%);z-index:2147483647;padding:8px 14px;border-radius:999px;background:rgba(15,17,24,0.92);border:1px solid rgba(124,92,255,0.45);color:#f9fafb;font:600 12.5px -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,0.48);pointer-events:none;';
+      sh.appendChild(pill);
+    }
+    pill.style.left = dir < 0 ? '18px' : 'auto';
+    pill.style.right = dir > 0 ? '18px' : 'auto';
+    pill.textContent = GESTURE_LABELS[act] || (dir < 0 ? '← Back' : 'Forward →');
+  }
+  function hideTpPill() { clearOverlay('statra-tp-pill'); }
+
+  window.addEventListener('wheel', (e) => {
+    // Pinch-to-zoom on touchpad (browsers emit wheel + ctrlKey)
+    if (e.ctrlKey && GEST.pinch_zoom) {
+      if (Math.abs(e.deltaY) >= 4) {
+        e.preventDefault();
+        const now = Date.now();
+        if (now - tpCooldown > 140) {
+          tpCooldown = now;
+          ipc({ cmd: 'zoom', delta: e.deltaY < 0 ? 1 : -1 });
+        }
+      }
+      return;
+    }
+    if (!GEST.touchpad_enabled || e.ctrlKey || e.shiftKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4 && Math.abs(e.deltaX) > 4) {
+      // Skip if user is scrolling a horizontally scrollable element
+      let el = e.target;
+      while (el && el !== document.body && el !== document.documentElement) {
+        if (el.scrollWidth > el.clientWidth + 4) {
+          const ov = getComputedStyle(el).overflowX;
+          if ((ov === 'auto' || ov === 'scroll') && ((e.deltaX > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 2) || (e.deltaX < 0 && el.scrollLeft > 2))) {
+            return;
+          }
+        }
+        el = el.parentElement;
+      }
+      const now = Date.now();
+      if (now < tpCooldown) return;
+      tpAccumX += e.deltaX;
+      const thresh = Math.max(40, (100 - (GEST.touchpad_sensitivity || 45)) * 2.2 + 45);
+      const act = tpAccumX < 0 ? GEST.touchpad_left : GEST.touchpad_right;
+      if (act && act !== 'none' && Math.abs(tpAccumX) > thresh * 0.45) {
+        showTpPill(tpAccumX < 0 ? -1 : 1, act);
+      }
+      if (Math.abs(tpAccumX) >= thresh) {
+        const chosen = tpAccumX < 0 ? GEST.touchpad_left : GEST.touchpad_right;
+        tpAccumX = 0;
+        tpCooldown = now + 520;
+        hideTpPill();
+        runGestureAction(chosen);
+      }
+      if (tpTimer) clearTimeout(tpTimer);
+      tpTimer = setTimeout(() => { tpAccumX = 0; hideTpPill(); }, 260);
+    }
+  }, { passive: false });
+
+  // Floating Quick Notes Scratchpad (Alt+N)
+  window.__STATRA_TOGGLE_NOTES = function(initialText) {
+    const sh = ensureShadow();
+    const existing = sh.querySelector('.statra-notes-wrap');
+    if (existing) { existing.remove(); return; }
+    const box = document.createElement('div');
+    box.className = 'statra-notes-wrap';
+    box.style.cssText = 'position:fixed;right:18px;bottom:18px;width:330px;height:310px;z-index:2147483647;background:rgba(16,18,26,0.97);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,0.14);border-radius:14px;box-shadow:0 22px 60px rgba(0,0,0,0.72);display:flex;flex-direction:column;overflow:hidden;pointer-events:auto;color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.03);';
+    const title = document.createElement('span');
+    title.style.cssText = 'font-weight:700;font-size:12.5px;color:#fff;';
+    title.textContent = 'Statra Quick Notes (Alt+N)';
+    const acts = document.createElement('div');
+    acts.style.cssText = 'display:flex;gap:6px;align-items:center;';
+    const mkBtn = (txt, fn) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = txt;
+      b.style.cssText = 'padding:3px 8px;border-radius:7px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:11px;cursor:pointer;';
+      b.onclick = fn;
+      return b;
+    };
+    const ta = document.createElement('textarea');
+    ta.value = typeof initialText === 'string' ? initialText : '';
+    ta.placeholder = 'Jot down links, reminders, or ideas... (auto-saved in Statra)';
+    ta.style.cssText = 'flex:1;width:100%;box-sizing:border-box;padding:11px 12px;background:transparent;border:none;outline:none;resize:none;color:#f3f4f6;font-size:12.5px;line-height:1.5;font-family:inherit;';
+
+    const foot = document.createElement('div');
+    foot.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 12px;border-top:1px solid rgba(255,255,255,0.07);font-size:10.5px;color:#9ca3af;';
+    const stat = document.createElement('span');
+    const saved = document.createElement('span');
+    saved.textContent = 'Saved';
+    const updateStat = () => {
+      const words = ta.value.trim() ? ta.value.trim().split(/\s+/).length : 0;
+      stat.textContent = words + ' words · ' + ta.value.length + ' chars';
+    };
+    updateStat();
+
+    let saveT = null;
+    ta.addEventListener('input', () => {
+      updateStat();
+      saved.textContent = 'Saving...';
+      if (saveT) clearTimeout(saveT);
+      saveT = setTimeout(() => {
+        ipc({ cmd: 'save_quick_notes', text: ta.value });
+        saved.textContent = 'Saved';
+      }, 350);
+    });
+
+    acts.appendChild(mkBtn('Copy', () => {
+      try { navigator.clipboard.writeText(ta.value); } catch (_) {}
+      saved.textContent = 'Copied!';
+    }));
+    acts.appendChild(mkBtn('Clear', () => {
+      ta.value = '';
+      updateStat();
+      ipc({ cmd: 'save_quick_notes', text: '' });
+      saved.textContent = 'Cleared';
+    }));
+    acts.appendChild(mkBtn('×', () => {
+      ipc({ cmd: 'save_quick_notes', text: ta.value });
+      box.remove();
+    }));
+
+    head.appendChild(title);
+    head.appendChild(acts);
+    foot.appendChild(stat);
+    foot.appendChild(saved);
+    box.appendChild(head);
+    box.appendChild(ta);
+    box.appendChild(foot);
+    sh.appendChild(box);
+    setTimeout(() => ta.focus(), 20);
+  };
+
   // --- Glance Hover Preview (floating overlay over current page without opening a new tab) ---
   window.__ZEN_GLANCE_BACKDROP = function(open, url) {
     let bd = document.getElementById('__zen_glance_backdrop');

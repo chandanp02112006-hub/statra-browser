@@ -236,6 +236,8 @@ pub fn default_shortcuts() -> Vec<ShortcutEntry> {
         ("open_settings", "Open Statra Settings", "Window", "Ctrl+,"),
         ("read_aloud", "Read Aloud Active Page", "AI & Audio", "Ctrl+Shift+R"),
         ("ai_summarize", "AI Summarize Page", "AI & Audio", "Ctrl+Shift+A"),
+        ("quick_notes", "Quick Notes Scratchpad", "Statra UI", "Alt+N"),
+        ("task_manager", "Tab Task Manager (RAM)", "Tools", "Shift+Escape"),
         ("quit_browser", "Quit Browser", "Window", "Ctrl+Q"),
     ];
     items
@@ -549,6 +551,72 @@ impl Default for VivaldiConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GestureConfig {
+    #[serde(default = "default_true")]
+    pub mouse_enabled: bool,
+    #[serde(default = "default_true")]
+    pub touchpad_enabled: bool,
+    #[serde(default = "default_true")]
+    pub pinch_zoom: bool,
+    #[serde(default = "default_tp_sens")]
+    pub touchpad_sensitivity: u32,
+    #[serde(default = "default_mg_left")]
+    pub mouse_left: String,
+    #[serde(default = "default_mg_right")]
+    pub mouse_right: String,
+    #[serde(default = "default_mg_up")]
+    pub mouse_up: String,
+    #[serde(default = "default_mg_down")]
+    pub mouse_down: String,
+    #[serde(default = "default_mg_dr")]
+    pub mouse_down_right: String,
+    #[serde(default = "default_mg_lu")]
+    pub mouse_left_up: String,
+    #[serde(default = "default_mg_ud")]
+    pub mouse_up_down: String,
+    #[serde(default = "default_mg_du")]
+    pub mouse_down_up: String,
+    #[serde(default = "default_mg_ru")]
+    pub mouse_right_up: String,
+    #[serde(default = "default_mg_left")]
+    pub touchpad_left: String,
+    #[serde(default = "default_mg_right")]
+    pub touchpad_right: String,
+}
+
+fn default_tp_sens() -> u32 { 45 }
+fn default_mg_left() -> String { "back".into() }
+fn default_mg_right() -> String { "forward".into() }
+fn default_mg_up() -> String { "scroll_top".into() }
+fn default_mg_down() -> String { "new_tab".into() }
+fn default_mg_dr() -> String { "close_tab".into() }
+fn default_mg_lu() -> String { "reopen_closed_tab".into() }
+fn default_mg_ud() -> String { "reload".into() }
+fn default_mg_du() -> String { "scroll_bottom".into() }
+fn default_mg_ru() -> String { "toggle_compact".into() }
+
+impl Default for GestureConfig {
+    fn default() -> Self {
+        Self {
+            mouse_enabled: true,
+            touchpad_enabled: true,
+            pinch_zoom: true,
+            touchpad_sensitivity: 45,
+            mouse_left: "back".into(),
+            mouse_right: "forward".into(),
+            mouse_up: "scroll_top".into(),
+            mouse_down: "new_tab".into(),
+            mouse_down_right: "close_tab".into(),
+            mouse_left_up: "reopen_closed_tab".into(),
+            mouse_up_down: "reload".into(),
+            mouse_down_up: "scroll_bottom".into(),
+            mouse_right_up: "toggle_compact".into(),
+            touchpad_left: "back".into(),
+            touchpad_right: "forward".into(),
+        }
+    }
+}
+
 pub struct PersistedData {
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
@@ -624,11 +692,15 @@ pub struct PersistedData {
     pub adblock_paused_globally: bool,
     #[serde(default = "default_true")]
     pub block_yt_shorts: bool,
+    #[serde(default)]
+    pub gestures: GestureConfig,
+    #[serde(default)]
+    pub quick_notes: String,
 }
 
 fn default_search_engine() -> String { "brave".into() }
 fn default_ui_font() -> String { "system".into() }
-fn default_anim_ms() -> f64 { 320.0 }
+fn default_anim_ms() -> f64 { 380.0 }
 fn default_true() -> bool { true }
 fn default_theme() -> String { "midnight".into() }
 
@@ -672,6 +744,8 @@ impl Default for PersistedData {
             passwords: Vec::new(),
             adblock_paused_globally: false,
             block_yt_shorts: true,
+            gestures: GestureConfig::default(),
+            quick_notes: String::new(),
         }
     }
 }

@@ -303,6 +303,12 @@ pub struct ExtensionItem {
     pub source: String,
     #[serde(default)]
     pub install_dir: String,
+    #[serde(default)]
+    pub icon_data: String,
+    #[serde(default)]
+    pub popup_file: String,
+    #[serde(default)]
+    pub source_id: String,
 }
 
 pub fn default_extensions() -> Vec<ExtensionItem> {
@@ -738,6 +744,9 @@ impl Storage {
                 version: "2.0".into(),
                 source: "Built-in Origin Shield".into(),
                 install_dir: String::new(),
+                icon_data: String::new(),
+                popup_file: String::new(),
+                source_id: "ext-statra-origin".into(),
             });
         }
         // Check if managed Edge TTS runtime already exists

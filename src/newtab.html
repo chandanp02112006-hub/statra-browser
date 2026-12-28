@@ -2,64 +2,164 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>New Tab</title>
+<title>New Tab — Statra</title>
 <style>
   :root {
-    --bg: #0e0e14;
+    --bg: #0b0d14;
     --surface: rgba(255,255,255,0.06);
     --surface-h: rgba(255,255,255,0.12);
-    --border: rgba(255,255,255,0.10);
+    --border: rgba(255,255,255,0.11);
     --text: #f3f4f6;
     --muted: #9ca3af;
-    --accent: #38bdf8;
+    --accent: #7c5cff;
+    --accent2: #38bdf8;
+    --mx: 50%;
+    --my: 38%;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body {
-    margin: 0; height: 100%; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--accent) 12%, #13141b) 0%, #0c0d12 72%);
-    color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-    display: flex; align-items: center; justify-content: center; overflow: hidden;
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.55s ease;
   }
-  .wrap { width: min(640px, 90vw); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px; }
-  .clock { font-size: 56px; font-weight: 700; letter-spacing: 0.04em; color: #fff; font-variant-numeric: tabular-nums; }
-  .space-pill { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
-  .space-pill img { width: 16px; height: 16px; border-radius: 4px; object-fit: cover; }
-  .search-form { width: 100%; }
-  .search-in {
-    width: 100%; padding: 14px 18px; border-radius: 14px;
-    background: rgba(22,24,32,0.88); border: 1px solid var(--border);
-    color: #fff; font-size: 15px; outline: none; transition: border-color .15s, box-shadow .15s;
+  .ambient {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(620px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
+      radial-gradient(540px circle at 82% 78%, color-mix(in srgb, var(--accent2) 16%, transparent), transparent 62%);
+    transition: opacity 0.45s ease;
   }
-  .search-in:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-  .apps {
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 580px;
+  .grid-overlay {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: 0;
+    background-image:
+      linear-gradient(rgba(56,189,248,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56,189,248,0.07) 1px, transparent 1px);
+    background-size: 40px 40px;
+    transition: opacity 0.45s ease;
   }
-  .app-tile {
-    display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px;
-    border-radius: 12px; background: var(--surface); border: 1px solid var(--border);
-    color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer;
-    transition: background .14s, transform .12s;
+  body[data-theme="cyber"] .grid-overlay { opacity: 1; }
+
+  .wrap {
+    position: relative; z-index: 2;
+    width: min(640px, 90vw); text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    padding: 24px 16px;
   }
-  .app-tile:hover { background: var(--surface-h); transform: translateY(-1px); }
-  .app-tile img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
   .incog-tag {
     display: none; padding: 6px 14px; border-radius: 999px;
-    background: rgba(168,85,247,0.18); border: 1px solid rgba(168,85,247,0.4);
+    background: rgba(168,85,247,0.18); border: 1px solid rgba(168,85,247,0.42);
     color: #e9d5ff; font-size: 12px; font-weight: 600;
   }
   .incog-tag.show { display: inline-flex; align-items: center; gap: 6px; }
+  .clock-block { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .clock {
+    font-size: clamp(50px, 7vw, 68px); font-weight: 700; letter-spacing: 0.03em; line-height: 1;
+    color: #fff; font-variant-numeric: tabular-nums;
+    text-shadow: 0 8px 34px color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+  .date-line { font-size: 13px; color: var(--muted); letter-spacing: 0.02em; }
+  .space-pill {
+    font-size: 12.5px; color: #d1d5db; display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 12px; border-radius: 999px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.09);
+    backdrop-filter: blur(12px);
+  }
+  .space-pill:empty { display: none; }
+  .space-pill img { width: 15px; height: 15px; border-radius: 4px; object-fit: cover; }
+
+  .search-form { width: 100%; position: relative; }
+  .search-ic {
+    position: absolute; left: 17px; top: 50%; transform: translateY(-50%);
+    width: 17px; height: 17px; color: var(--muted); pointer-events: none;
+  }
+  .search-in {
+    width: 100%; padding: 15px 20px 15px 46px; border-radius: 16px;
+    background: rgba(18,20,28,0.78); backdrop-filter: blur(20px);
+    border: 1px solid var(--border);
+    color: #fff; font-size: 15px; outline: none;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.34);
+    transition: border-color .18s, box-shadow .18s, background .18s;
+  }
+  .search-in:focus {
+    background: rgba(22,25,35,0.92);
+    border-color: color-mix(in srgb, var(--accent) 75%, #fff);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent), 0 18px 42px rgba(0,0,0,0.42);
+  }
+
+  .apps {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 600px;
+    margin-top: 4px;
+  }
+  .app-tile {
+    display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px;
+    border-radius: 13px; background: var(--surface); border: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    color: var(--text); font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: background .15s, transform .14s, border-color .15s;
+  }
+  .app-tile:hover {
+    background: var(--surface-h);
+    border-color: color-mix(in srgb, var(--accent) 45%, rgba(255,255,255,0.18));
+    transform: translateY(-2px);
+  }
+  .app-tile img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+
+  .theme-dock {
+    position: fixed; right: 18px; bottom: 18px; z-index: 5;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .theme-palette {
+    display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
+    background: rgba(16,18,26,0.88); border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(18px); box-shadow: 0 14px 36px rgba(0,0,0,0.5);
+    animation: fadeSlide .18s ease;
+  }
+  .theme-palette.open { display: inline-flex; }
+  @keyframes fadeSlide { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: none; } }
+  .theme-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+    border: 1px solid transparent; background: rgba(255,255,255,0.05); color: #e5e7eb;
+    font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background .14s, border-color .14s, transform .12s;
+  }
+  .theme-chip:hover { background: rgba(255,255,255,0.12); transform: translateY(-1px); }
+  .theme-chip.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, rgba(255,255,255,0.06)); color: #fff; }
+  .theme-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .theme-toggle {
+    padding: 8px 13px; border-radius: 999px;
+    background: rgba(16,18,26,0.82); border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(16px); color: #e5e7eb; font-size: 12px; font-weight: 600;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.38); transition: background .15s, border-color .15s;
+  }
+  .theme-toggle:hover { background: rgba(28,31,44,0.94); border-color: rgba(255,255,255,0.22); }
 </style>
 </head>
-<body>
+<body data-theme="aurora">
+<div class="ambient"></div>
+<div class="grid-overlay"></div>
 <div class="wrap">
   <div id="incog-tag" class="incog-tag">🕵 INCOGNITO — Private session with no saved history or pinned apps</div>
-  <div class="clock" id="clock">00:00</div>
+  <div class="clock-block">
+    <div class="clock" id="clock">00:00</div>
+    <div class="date-line" id="date-line"></div>
+  </div>
   <div class="space-pill" id="space-label"></div>
   <form class="search-form" id="search-form">
-    <input class="search-in" id="search-in" placeholder="Search or enter URL..." autocomplete="off" autofocus />
+    <svg class="search-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+    <input class="search-in" id="search-in" placeholder="Search the web or enter URL..." autocomplete="off" autofocus />
   </form>
   <div class="apps" id="pinned-apps"></div>
 </div>
+
+<div class="theme-dock">
+  <div class="theme-palette" id="theme-palette"></div>
+  <button class="theme-toggle" id="theme-toggle" type="button">✦ Themes</button>
+</div>
+
 <script>
 function send(payload) {
   if (window.ipc) window.ipc.postMessage(JSON.stringify(payload));
@@ -73,10 +173,25 @@ function tick() {
   const hh = String(d.getHours()).padStart(2, "0");
   const mm = String(d.getMinutes()).padStart(2, "0");
   document.getElementById("clock").textContent = hh + ":" + mm;
+  const greet = d.getHours() < 12 ? "Good morning" : d.getHours() < 17 ? "Good afternoon" : "Good evening";
+  const dateStr = d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  document.getElementById("date-line").textContent = greet + " · " + dateStr;
 }
 tick();
 setInterval(() => { if (!document.hidden) tick(); }, 15000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+
+let rafMove = 0;
+window.addEventListener("pointermove", (e) => {
+  if (rafMove) return;
+  rafMove = requestAnimationFrame(() => {
+    rafMove = 0;
+    const x = Math.round((e.clientX / Math.max(1, window.innerWidth)) * 100);
+    const y = Math.round((e.clientY / Math.max(1, window.innerHeight)) * 100);
+    document.documentElement.style.setProperty("--mx", x + "%");
+    document.documentElement.style.setProperty("--my", y + "%");
+  });
+}, { passive: true });
 
 document.getElementById("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -84,6 +199,56 @@ document.getElementById("search-form").addEventListener("submit", (e) => {
   if (val) send({ cmd: "navigate", url: val });
 });
 
+const INTERACTIVE_THEMES = [
+  { id: "aurora", label: "Aurora", dot: "linear-gradient(135deg,#10b981,#8b5cf6)", bg: "linear-gradient(165deg,#070b14 0%,#0f1629 100%)", accent: "#8b5cf6", accent2: "#10b981" },
+  { id: "obsidian", label: "Obsidian", dot: "linear-gradient(135deg,#6366f1,#0ea5e9)", bg: "linear-gradient(165deg,#090a0f 0%,#121420 100%)", accent: "#6366f1", accent2: "#38bdf8" },
+  { id: "cyber", label: "Cyber", dot: "linear-gradient(135deg,#06b6d4,#ec4899)", bg: "linear-gradient(165deg,#050a10 0%,#0d1522 100%)", accent: "#06b6d4", accent2: "#ec4899" },
+  { id: "forest", label: "Forest", dot: "linear-gradient(135deg,#22c55e,#14b8a6)", bg: "linear-gradient(165deg,#06110c 0%,#0d1f18 100%)", accent: "#22c55e", accent2: "#14b8a6" },
+  { id: "sunset", label: "Sunset", dot: "linear-gradient(135deg,#f97316,#ec4899)", bg: "linear-gradient(165deg,#140a0e 0%,#23111c 100%)", accent: "#f97316", accent2: "#ec4899" },
+  { id: "mono", label: "Mono", dot: "linear-gradient(135deg,#e5e7eb,#6b7280)", bg: "linear-gradient(165deg,#0b0b0d 0%,#151518 100%)", accent: "#a1a1aa", accent2: "#52525b" }
+];
+
+let currentLocalTheme = "aurora";
+try { currentLocalTheme = localStorage.getItem("statra_nt_theme") || "aurora"; } catch (_) {}
+
+function applyLocalTheme(id, save) {
+  const t = INTERACTIVE_THEMES.find(x => x.id === id) || INTERACTIVE_THEMES[0];
+  currentLocalTheme = t.id;
+  document.body.dataset.theme = t.id;
+  document.documentElement.style.setProperty("--bg", t.bg);
+  document.documentElement.style.setProperty("--accent", t.accent);
+  document.documentElement.style.setProperty("--accent2", t.accent2);
+  document.body.style.background = t.bg;
+  if (save) {
+    try { localStorage.setItem("statra_nt_theme", t.id); } catch (_) {}
+  }
+  renderThemeChips();
+}
+
+function renderThemeChips() {
+  const pal = document.getElementById("theme-palette");
+  pal.innerHTML = "";
+  INTERACTIVE_THEMES.forEach(t => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "theme-chip" + (t.id === currentLocalTheme ? " active" : "");
+    const dot = document.createElement("span");
+    dot.className = "theme-dot";
+    dot.style.background = t.dot;
+    const lbl = document.createElement("span");
+    lbl.textContent = t.label;
+    b.appendChild(dot);
+    b.appendChild(lbl);
+    b.onclick = () => applyLocalTheme(t.id, true);
+    pal.appendChild(b);
+  });
+}
+
+document.getElementById("theme-toggle").onclick = () => {
+  document.getElementById("theme-palette").classList.toggle("open");
+};
+
+applyLocalTheme(currentLocalTheme, false);
 
 const IMAGE_THEMES = {
   none: "",
@@ -98,7 +263,6 @@ const IMAGE_THEMES = {
 window.__ZEN_NEWTAB_RENDER = function (snap) {
   if (!snap) return;
   const ws = (snap.workspaces || []).find(w => w.id === snap.active_workspace);
-  if (ws && ws.accent) document.documentElement.style.setProperty("--accent", ws.accent);
   const it = snap.image_theme || "none";
   if (it === "custom" && snap.custom_image_theme) {
     document.body.style.backgroundImage = `linear-gradient(rgba(10,12,18,0.48), rgba(10,12,18,0.62)), url("${snap.custom_image_theme}")`;
@@ -108,8 +272,6 @@ window.__ZEN_NEWTAB_RENDER = function (snap) {
     document.body.style.backgroundImage = IMAGE_THEMES[it];
     document.body.style.backgroundSize = it === "cyber" ? "36px 36px, 36px 36px, cover" : "cover";
     document.body.style.backgroundPosition = "center";
-  } else {
-    document.body.style.backgroundImage = "";
   }
 
   const incog = document.getElementById("incog-tag");

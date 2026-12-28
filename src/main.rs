@@ -306,6 +306,12 @@ enum AppEvent {
     TabMetrics { tab_id: u64, js_mb: f64, dom_nodes: u32 },
     OpenTaskManager,
     TrimRamNow,
+    OpenExtensionPopup { id: String },
+    OpenDownloadFile { path: String },
+    RevealDownloadFolder { path: String },
+    OpenDownloadsDir,
+    IdleCacheCleanupTick,
+    SoftRamTrimAfterLoad,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -629,6 +635,7 @@ fn main() -> wry::Result<()> {
     let mut glance_url: Option<String> = None;
     let mut last_chrome_css = String::new();
     let mut last_sidebar_json = String::new();
+    let mut last_soft_trim = Instant::now();
     let detected_browsers = importer::detect_installed_browsers();
     {
         let upd_proxy = proxy.clone();
@@ -641,7 +648,15 @@ fn main() -> wry::Result<()> {
                 let _ = upd_proxy.send_event(AppEvent::UpdateStatusChanged { status });
             });
         });
-        // RAM trimming runs strictly on window blur/minimize and tab close/unload (never mid-use)
+        let cache_proxy = proxy.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(600));
+                if cache_proxy.send_event(AppEvent::IdleCacheCleanupTick).is_err() {
+                    break;
+                }
+            }
+        });
     }
 
     let mut switcher_active = false;
@@ -2353,6 +2368,13 @@ fn main() -> wry::Result<()> {
                         } else {
                             String::new()
                         };
+                        {
+                            let trim_p = proxy.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_secs(4));
+                                let _ = trim_p.send_event(AppEvent::SoftRamTrimAfterLoad);
+                            });
+                        }
                         if let Some(wv) = tab_views.get(&tab_id) {
                             if let Ok(sc_json) = serde_json::to_string(&storage.data.shortcuts) {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SHORTCUTS({sc_json});"));
@@ -2362,6 +2384,9 @@ fn main() -> wry::Result<()> {
                             }
                             if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_VIVALDI && window.__ZEN_SET_VIVALDI({viv_json});"));
+                            if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
+                            }
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SMOOTH_SCROLL && window.__ZEN_SET_SMOOTH_SCROLL({});", storage.data.prefs.smooth_scroll));
                             }
                             let ext_css = storage.combined_extensions_css(&host);
@@ -2416,14 +2441,13 @@ fn main() -> wry::Result<()> {
                             state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
                             if let Some(aid) = state.active_tab {
                                 if let Some(wv) = tab_views.get(&aid) {
-                                    let (tt, tm) = if success {
-                                        ("Download Complete", format!("{done_name} saved to Downloads"))
-                                    } else {
-                                        ("Download Failed", format!("Could not download {done_name}"))
-                                    };
-                                    if let (Ok(tj), Ok(mj)) = (serde_json::to_string(tt), serde_json::to_string(&tm)) {
-                                        let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
-                                    }
+                                    let dl_path = storage.downloads.iter().find(|d| d.url == url).map(|d| d.path.clone()).unwrap_or_default();
+                                    let info = serde_json::json!({
+                                        "state": if success { "done" } else { "failed" },
+                                        "filename": done_name,
+                                        "path": dl_path
+                                    });
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                 }
                             }
                             if let Some(ext_p) = auto_ext_path {
@@ -2443,10 +2467,12 @@ fn main() -> wry::Result<()> {
                                 status: "Downloading (Fallback)...".into(),
                             });
                         }
-                        let _ = proxy.send_event(AppEvent::ShowToast {
-                            title: "Downloading…".into(),
-                            msg: format!("Saving {filename} to Downloads…"),
-                        });
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                            }
+                        }
                         let dl_proxy = proxy.clone();
                         std::thread::spawn(move || {
                             let out_p = std::path::PathBuf::from(&path);
@@ -2605,6 +2631,21 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::OpenExtPanel => {
+                        let mut changed_ext = false;
+                        for ex in storage.data.extensions.iter_mut() {
+                            if !ex.install_dir.is_empty() && (ex.icon_data.is_empty() || ex.popup_file.is_empty()) {
+                                let (ic, pop) = mods::resolve_extension_assets(&ex.install_dir);
+                                if !ic.is_empty() && ex.icon_data.is_empty() { ex.icon_data = ic; changed_ext = true; }
+                                if !pop.is_empty() && ex.popup_file.is_empty() { ex.popup_file = pop; changed_ext = true; }
+                            }
+                            if ex.source_id.is_empty() && !ex.install_dir.is_empty() {
+                                if let Some(cid) = extract_chrome_ext_id("", &ex.install_dir) {
+                                    ex.source_id = cid;
+                                    changed_ext = true;
+                                }
+                            }
+                        }
+                        if changed_ext { storage.save(); }
                         if let Some(t) = state.active_tab_ref().cloned() {
                             let host = extract_host(&t.url);
                             let payload = serde_json::json!({
@@ -2648,6 +2689,7 @@ fn main() -> wry::Result<()> {
                         storage.data.extensions.push(ExtensionItem {
                             id, name, icon, color, enabled: true, badge: String::new(), css,
                             version: "1.0".into(), source: "Custom".into(), install_dir: String::new(),
+                            icon_data: String::new(), popup_file: String::new(), source_id: String::new(),
                         });
                         storage.save();
                         needs_layout = false;
@@ -2656,6 +2698,10 @@ fn main() -> wry::Result<()> {
                         match mod_mgr.install_extension_from_path(&path) {
                             Ok((name, version, source, install_dir, css)) => {
                                 let id = format!("ext-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+                                let (icon_data, popup_file) = mods::resolve_extension_assets(&install_dir);
+                                let source_id = extract_chrome_ext_id("", &path)
+                                    .or_else(|| std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()))
+                                    .unwrap_or_default();
                                 storage.data.extensions.push(ExtensionItem {
                                     id,
                                     name: name.clone(),
@@ -2667,8 +2713,16 @@ fn main() -> wry::Result<()> {
                                     version: version.clone(),
                                     source: source.clone(),
                                     install_dir,
+                                    icon_data,
+                                    popup_file,
+                                    source_id,
                                 });
                                 storage.save();
+                                if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
+                                    for wv in tab_views.values() {
+                                        let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
+                                    }
+                                }
                                 if let Some(aid) = state.active_tab {
                                     if let Some(wv) = tab_views.get(&aid) {
                                         if let (Ok(t_js), Ok(m_js)) = (
@@ -2700,6 +2754,11 @@ fn main() -> wry::Result<()> {
                             let removed = storage.data.extensions.remove(pos);
                             mod_mgr.remove_installed_extension(&removed.install_dir);
                             storage.save();
+                            if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
+                                for wv in tab_views.values() {
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
+                                }
+                            }
                         }
                         needs_layout = false;
                     }
@@ -3279,14 +3338,173 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::OpenDownloadsPanel => {
+                        let mut combined: Vec<DownloadItem> = storage.downloads.clone();
+                        let dl_dir = dirs::download_dir()
+                            .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                            .unwrap_or_else(|| std::path::PathBuf::from("."));
+                        if let Ok(rd) = std::fs::read_dir(&dl_dir) {
+                            let mut disk_files: Vec<(std::time::SystemTime, String, String)> = Vec::new();
+                            for entry in rd.flatten() {
+                                let p = entry.path();
+                                if p.is_file() {
+                                    let mtime = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                                    let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                                    let fpath = p.to_string_lossy().to_string();
+                                    if !fname.is_empty() && !fname.starts_with('.') {
+                                        disk_files.push((mtime, fname, fpath));
+                                    }
+                                }
+                            }
+                            disk_files.sort_by(|a, b| b.0.cmp(&a.0));
+                            for (_, fname, fpath) in disk_files.into_iter().take(15) {
+                                if !combined.iter().any(|d| d.path.eq_ignore_ascii_case(&fpath) || d.filename.eq_ignore_ascii_case(&fname)) {
+                                    combined.push(DownloadItem {
+                                        filename: fname,
+                                        url: String::new(),
+                                        path: fpath,
+                                        status: "In Downloads".into(),
+                                    });
+                                }
+                            }
+                        }
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                if let Ok(dl_json) = serde_json::to_string(&storage.downloads) {
+                                if let Ok(dl_json) = serde_json::to_string(&combined) {
                                     let _ = wv.evaluate_script(&format!(
                                         "window.__ZEN_SHOW_DOWNLOADS && window.__ZEN_SHOW_DOWNLOADS({dl_json});"
                                     ));
                                 }
                             }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenExtensionPopup { id } => {
+                        if id == "ext-statra-origin" {
+                            let _ = proxy.send_event(AppEvent::OpenSettings { section: "privacy".into() });
+                        } else if let Some(ex) = storage.data.extensions.iter().find(|e| e.id == id).cloned() {
+                            let pop = if ex.popup_file.is_empty() {
+                                mods::resolve_extension_assets(&ex.install_dir).1
+                            } else {
+                                ex.popup_file.clone()
+                            };
+                            if !ex.install_dir.is_empty() && !pop.is_empty() {
+                                let full = std::path::Path::new(&ex.install_dir).join(&pop);
+                                if full.exists() {
+                                    let raw_p = full.to_string_lossy().replace('\', "/");
+                                    let file_url = if raw_p.starts_with('/') {
+                                        format!("file://{raw_p}")
+                                    } else {
+                                        format!("file:///{raw_p}")
+                                    };
+                                    let _ = proxy.send_event(AppEvent::OpenGlance { url: file_url });
+                                } else {
+                                    let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
+                                }
+                            } else {
+                                let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenDownloadFile { path } => {
+                        if !path.is_empty() {
+                            #[cfg(target_os = "windows")]
+                            {
+                                use std::os::windows::process::CommandExt;
+                                let _ = std::process::Command::new("cmd")
+                                    .args(["/C", "start", "", &path])
+                                    .creation_flags(0x08000000)
+                                    .spawn();
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open").arg(&path).spawn();
+                            }
+                            #[cfg(target_os = "linux")]
+                            {
+                                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RevealDownloadFolder { path } => {
+                        if !path.is_empty() {
+                            #[cfg(target_os = "windows")]
+                            {
+                                use std::os::windows::process::CommandExt;
+                                let _ = std::process::Command::new("explorer")
+                                    .arg(format!("/select,{path}"))
+                                    .creation_flags(0x08000000)
+                                    .spawn();
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open").args(["-R", &path]).spawn();
+                            }
+                            #[cfg(target_os = "linux")]
+                            {
+                                let dir = std::path::Path::new(&path)
+                                    .parent()
+                                    .map(|p| p.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| path.clone());
+                                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::OpenDownloadsDir => {
+                        let dl_dir = dirs::download_dir()
+                            .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                            .unwrap_or_else(|| std::path::PathBuf::from("."));
+                        let ds = dl_dir.to_string_lossy().to_string();
+                        #[cfg(target_os = "windows")]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            let _ = std::process::Command::new("explorer")
+                                .arg(&ds)
+                                .creation_flags(0x08000000)
+                                .spawn();
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            let _ = std::process::Command::new("open").arg(&ds).spawn();
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            let _ = std::process::Command::new("xdg-open").arg(&ds).spawn();
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::IdleCacheCleanupTick => {
+                        let now_sec = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let active_id = state.active_tab;
+                        let trim_js = "(function(){try{if(window.caches&&caches.keys){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k).catch(function(){});});}).catch(function(){});}}catch(e){}})();";
+                        for t in state.tabs.iter() {
+                            if Some(t.id) == active_id || t.unloaded || t.playing_audio {
+                                continue;
+                            }
+                            if now_sec.saturating_sub(t.last_active_ts) >= 600 {
+                                if let Some(wv) = tab_views.get(&t.id) {
+                                    let _ = wv.evaluate_script(trim_js);
+                                }
+                            }
+                        }
+                        edge_ram::trim_browser_tree_ram(true);
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SoftRamTrimAfterLoad => {
+                        if last_soft_trim.elapsed() >= Duration::from_secs(12) {
+                            last_soft_trim = Instant::now();
+                            edge_ram::trim_browser_tree_ram(true);
                         }
                         needs_full_ui = false;
                         needs_layout = false;

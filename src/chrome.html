@@ -339,10 +339,19 @@
   .zen-folder-head:hover .zen-folder-acts { display: flex; }
   .zen-folder-kids { padding-left: 16px; display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
 
-  /* Fix sidebar nav-row icon clipping so Shields badge never cuts in half */
-  .nav-row { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; overflow: hidden; }
-  .nav-row .icon-btn { min-width: 22px !important; width: 23px; height: 24px; padding: 0 3px; font-size: 12px; flex-shrink: 0; }
-  .nav-row .shield-btn { width: auto !important; padding: 0 6px !important; font-size: 11px !important; gap: 3px; flex-shrink: 0; }
+  /* Fix sidebar nav-row icon clipping so Shields badge never cuts off at right edge */
+  .nav-row { display: flex; align-items: center; justify-content: space-between; gap: 1px; flex-wrap: nowrap; overflow: hidden; width: 100%; }
+  .nav-row .icon-btn { min-width: 21px !important; width: 21px; height: 24px; padding: 0; font-size: 11.5px; flex-shrink: 0; }
+  .nav-row .icon-btn .ui-ic { width: 13px; height: 13px; }
+  .nav-row .shield-btn { width: auto !important; min-width: 34px !important; max-width: 48px; padding: 0 5px !important; font-size: 10.5px !important; gap: 2px; flex-shrink: 0; overflow: hidden; white-space: nowrap; }
+  /* Chrome-style Download Button Ring & Bounce Animation */
+  @keyframes statraDlSpin { to { transform: rotate(360deg); } }
+  @keyframes statraDlBounce { 0%,100% { transform: translateY(0); } 50% { transform: translateY(2.5px); } }
+  @keyframes statraDlPop { 0% { box-shadow: 0 0 0 0 rgba(52,211,153,0.7); } 70% { box-shadow: 0 0 0 8px rgba(52,211,153,0); } 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0); } }
+  .dl-active { position: relative; color: #38bdf8 !important; background: rgba(56,189,248,0.14) !important; }
+  .dl-active::after { content: ''; position: absolute; inset: 1px; border-radius: 50%; border: 2px solid rgba(56,189,248,0.25); border-top-color: #38bdf8; animation: statraDlSpin 0.85s linear infinite; pointer-events: none; }
+  .dl-active svg { animation: statraDlBounce 0.9s ease-in-out infinite; }
+  .dl-done-pop { color: #34d399 !important; animation: statraDlPop 0.9s ease-out; }
 
   /* Horizontal Top Bar Mode (clean Chrome/Edge style following current Zen theme, ZERO overlap) */
   #horiz-bar { display: none; width: 100%; height: 100%; background: var(--zen-bg); flex-direction: column; justify-content: space-between; padding: 4px 10px 5px; box-sizing: border-box; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,0.09); }
@@ -565,7 +574,6 @@
       <div class="hz-drag-zone" style="flex:1 1 8px;min-width:6px;height:24px" title="Drag window · Double-click to maximize" onmousedown="if(event.button===0)send({cmd:'window_drag'})" ondblclick="send({cmd:'window_toggle_maximize'})"></div>
       <button id="btn-compact" class="icon-btn" title="Compact Mode (Ctrl+Alt+C)" onclick="send({cmd:'toggle_compact'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
       <button id="btn-split" class="icon-btn" title="Split View" onclick="send({cmd:'toggle_split'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></button>
-      <div style="flex:1"></div>
       <button id="btn-back" class="icon-btn" title="Back" onclick="send({cmd:'back'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
       <button id="btn-fwd" class="icon-btn" title="Forward" onclick="send({cmd:'forward'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
       <button id="btn-reload" class="icon-btn" title="Reload (Ctrl+R)" onclick="triggerReload()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
@@ -1489,7 +1497,15 @@
 
     document.getElementById("btn-split").classList.toggle("active", state.split_tab !== null);
     document.getElementById("btn-star").innerHTML = state.active_bookmarked ? "&#9733;" : "&#9734;";
-    document.getElementById("shield-count").textContent = state.active_blocked_count;
+    const __dlOn = !!state.downloading_active;
+  ["btn-dl", "hz-btn-dl"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const wasOn = el.classList.contains("dl-active");
+    el.classList.toggle("dl-active", __dlOn);
+    if (wasOn && !__dlOn) { el.classList.add("dl-done-pop"); setTimeout(() => el.classList.remove("dl-done-pop"), 1100); }
+  });
+  document.getElementById("shield-count").textContent = state.active_blocked_count;
     document.getElementById("btn-shields").classList.toggle("down", !state.active_shield.enabled);
     document.getElementById("btn-dl").classList.toggle("downloading", Boolean(state.downloading_active));
 

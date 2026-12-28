@@ -639,3 +639,90 @@ fn seed_user_zen_mods(mods_dir: &Path) {
         }
     }
 }
+
+
+fn b64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+/// Resolves an installed WebExtension's icon (as data URI) and popup/options HTML relative path.
+pub fn resolve_extension_assets(install_dir: &str) -> (String, String) {
+    if install_dir.is_empty() {
+        return (String::new(), String::new());
+    }
+    let dir = Path::new(install_dir);
+    let raw = match fs::read_to_string(dir.join("manifest.json")) {
+        Ok(r) => r,
+        Err(_) => return (String::new(), String::new()),
+    };
+    let val: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return (String::new(), String::new()),
+    };
+
+    let mut icon_rel = String::new();
+    for pref in ["48", "64", "128", "32", "96", "16"] {
+        if let Some(s) = val.get("icons").and_then(|m| m.get(pref)).and_then(|v| v.as_str()) {
+            icon_rel = s.to_string();
+            break;
+        }
+    }
+    if icon_rel.is_empty() {
+        for act_key in ["action", "browser_action"] {
+            if let Some(di) = val.get(act_key).and_then(|a| a.get("default_icon")) {
+                if let Some(s) = di.as_str() {
+                    icon_rel = s.to_string();
+                    break;
+                }
+                if let Some(obj) = di.as_object() {
+                    for pref in ["48", "64", "128", "32", "16"] {
+                        if let Some(s) = obj.get(pref).and_then(|v| v.as_str()) {
+                            icon_rel = s.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+            if !icon_rel.is_empty() { break; }
+        }
+    }
+
+    let mut icon_data = String::new();
+    if !icon_rel.is_empty() {
+        let icon_path = dir.join(icon_rel.trim_start_matches('/'));
+        if let Ok(bytes) = fs::read(&icon_path) {
+            if bytes.len() <= 256 * 1024 {
+                let ext = icon_path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
+                let mime = match ext.as_str() {
+                    "svg" => "image/svg+xml",
+                    "webp" => "image/webp",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    _ => "image/png",
+                };
+                icon_data = format!("data:{mime};base64,{}", b64_encode(&bytes));
+            }
+        }
+    }
+
+    let popup_file = val.get("action").and_then(|a| a.get("default_popup")).and_then(|v| v.as_str())
+        .or_else(|| val.get("browser_action").and_then(|a| a.get("default_popup")).and_then(|v| v.as_str()))
+        .or_else(|| val.get("options_page").and_then(|v| v.as_str()))
+        .or_else(|| val.get("options_ui").and_then(|o| o.get("page")).and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_string();
+
+    (icon_data, popup_file)
+}

@@ -477,8 +477,41 @@
     const extLbl = document.createElement('span');
     extLbl.style.cssText = 'font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#9ca3af;';
     extLbl.textContent = 'Extensions';
+    p.style.width = '348px';
+    p.style.maxHeight = '80vh';
+    p.style.overflowY = 'auto';
+    p.style.padding = '14px';
+    p.style.borderRadius = '16px';
+    p.style.background = 'linear-gradient(180deg, rgba(22,23,34,0.98) 0%, rgba(15,16,23,0.98) 100%)';
+    p.style.border = '1px solid rgba(167,139,250,0.22)';
+    p.style.boxShadow = '0 24px 64px rgba(0,0,0,0.78), 0 0 0 1px rgba(255,255,255,0.04) inset';
+    p.style.gap = '10px';
+
+    const mkSwitch = (checked, onToggle) => {
+      let state = !!checked;
+      const track = document.createElement('button');
+      track.type = 'button';
+      track.style.cssText = 'position:relative;width:36px;height:20px;border-radius:999px;border:none;cursor:pointer;flex-shrink:0;transition:background .18s ease;padding:0;';
+      const knob = document.createElement('span');
+      knob.style.cssText = 'position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,0.45);transition:transform .18s ease;';
+      track.appendChild(knob);
+      const paint = () => {
+        track.style.background = state ? 'linear-gradient(135deg,#7c5cff,#34d399)' : 'rgba(255,255,255,0.14)';
+        knob.style.transform = state ? 'translateX(16px)' : 'translateX(0)';
+      };
+      paint();
+      track.onclick = (ev) => {
+        ev.stopPropagation();
+        state = !state;
+        paint();
+        onToggle(state);
+      };
+      return track;
+    };
+
     const extAdd = document.createElement('button');
-    extAdd.style.cssText = 'background:transparent;border:none;color:#a5b4fc;font-size:11.5px;cursor:pointer;padding:2px 4px;';
+    extAdd.type = 'button';
+    extAdd.style.cssText = 'background:rgba(124,92,255,0.16);border:1px solid rgba(167,139,250,0.32);color:#ddd6fe;font-size:11px;font-weight:600;cursor:pointer;padding:4px 9px;border-radius:999px;';
     extAdd.textContent = '+ Manage';
     extAdd.onclick = () => { ipc({ cmd: 'open_settings', section: 'ai_ext' }); p.remove(); };
     extHead.appendChild(extLbl);
@@ -486,105 +519,177 @@
     p.appendChild(extHead);
 
     const extBox = document.createElement('div');
-    extBox.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
+    extBox.style.cssText = 'display:flex;flex-direction:column;gap:7px;';
     if (exts.length === 0) {
       const empty = document.createElement('button');
-      empty.style.cssText = 'width:100%;text-align:left;padding:9px 10px;border-radius:10px;border:1px dashed rgba(255,255,255,0.12);background:rgba(255,255,255,0.02);color:#9ca3af;font-size:11.5px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;';
-      const et = document.createElement('span'); et.textContent = 'No extensions installed';
-      const ea = document.createElement('span'); ea.style.color = '#e5e7eb'; ea.textContent = 'Install →';
+      empty.type = 'button';
+      empty.style.cssText = 'width:100%;text-align:left;padding:11px 12px;border-radius:12px;border:1px dashed rgba(255,255,255,0.14);background:rgba(255,255,255,0.03);color:#9ca3af;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;';
+      const et = document.createElement('span'); et.textContent = 'No extensions installed yet';
+      const ea = document.createElement('span'); ea.style.color = '#c4b5fd'; ea.style.fontWeight = '600'; ea.textContent = 'Browse Stores →';
       empty.appendChild(et); empty.appendChild(ea);
       empty.onclick = () => { ipc({ cmd: 'open_settings', section: 'ai_ext' }); p.remove(); };
       extBox.appendChild(empty);
     } else {
       exts.forEach((e) => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
-        const left = document.createElement('div');
-        left.style.cssText = 'min-width:0;display:flex;flex-direction:column;gap:1px;';
+        const card = document.createElement('div');
+        card.style.cssText = 'display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;background:rgba(255,255,255,0.045);border:1px solid rgba(255,255,255,0.07);transition:background .15s,border-color .15s;';
+        card.onmouseenter = () => { card.style.background = 'rgba(255,255,255,0.08)'; card.style.borderColor = 'rgba(167,139,250,0.28)'; };
+        card.onmouseleave = () => { card.style.background = 'rgba(255,255,255,0.045)'; card.style.borderColor = 'rgba(255,255,255,0.07)'; };
+
+        const icWrap = document.createElement('div');
+        icWrap.style.cssText = 'width:32px;height:32px;border-radius:9px;flex-shrink:0;display:flex;align-items:center;justify-content:center;overflow:hidden;background:linear-gradient(135deg,rgba(124,92,255,0.32),rgba(56,189,248,0.26));border:1px solid rgba(255,255,255,0.12);';
+        if (e.icon_data && e.icon_data.startsWith('data:image')) {
+          const img = document.createElement('img');
+          img.src = e.icon_data;
+          img.style.cssText = 'width:24px;height:24px;object-fit:contain;border-radius:5px;';
+          icWrap.appendChild(img);
+        } else if (e.id === 'ext-statra-origin') {
+          icWrap.style.background = 'linear-gradient(135deg,#7c5cff,#38bdf8)';
+          icWrap.textContent = '🛡';
+          icWrap.style.fontSize = '16px';
+        } else {
+          const init = document.createElement('span');
+          init.style.cssText = 'font-weight:700;font-size:13px;color:#fff;';
+          init.textContent = ((e.name || 'E').trim()[0] || 'E').toUpperCase();
+          icWrap.appendChild(init);
+        }
+
+        const mid = document.createElement('div');
+        mid.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;cursor:pointer;';
         const nm = document.createElement('div');
-        nm.style.cssText = 'font-weight:500;color:#f3f4f6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;';
+        nm.style.cssText = 'font-weight:600;color:#f9fafb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;';
         nm.textContent = e.name || 'Extension';
         const meta = document.createElement('div');
-        meta.style.cssText = 'font-size:10.5px;color:#9ca3af;';
+        meta.style.cssText = 'font-size:10.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
         meta.textContent = (e.source || 'WebExtension') + (e.version ? ' · v' + e.version : '');
-        left.appendChild(nm); left.appendChild(meta);
-        const pill = document.createElement('span');
-        pill.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;flex-shrink:0;background:' + (e.enabled ? 'rgba(134,239,172,0.16)' : 'rgba(255,255,255,0.06)') + ';color:' + (e.enabled ? '#86efac' : '#9ca3af') + ';';
-        pill.textContent = e.enabled ? 'On' : 'Off';
-        row.appendChild(left); row.appendChild(pill);
-        row.onclick = () => { ipc({ cmd: 'toggle_extension', id: e.id }); p.remove(); };
-        extBox.appendChild(row);
+        mid.appendChild(nm); mid.appendChild(meta);
+        mid.onclick = () => { ipc({ cmd: 'open_extension_popup', id: e.id }); p.remove(); };
+
+        const acts = document.createElement('div');
+        acts.style.cssText = 'display:flex;align-items:center;gap:5px;flex-shrink:0;';
+
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.title = e.id === 'ext-statra-origin' ? 'Open Shields Settings' : (e.popup_file ? 'Open Extension UI' : 'Manage Extension');
+        openBtn.style.cssText = 'width:24px;height:24px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
+        openBtn.textContent = '↗';
+        openBtn.onclick = (ev) => { ev.stopPropagation(); ipc({ cmd: 'open_extension_popup', id: e.id }); p.remove(); };
+        acts.appendChild(openBtn);
+
+        const sw = mkSwitch(e.enabled, (nextOn) => {
+          ipc({ cmd: 'toggle_extension', id: e.id });
+          card.style.opacity = nextOn ? '1' : '0.68';
+        });
+        card.style.opacity = e.enabled ? '1' : '0.68';
+        acts.appendChild(sw);
+
+        if (e.id !== 'ext-statra-origin') {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.title = 'Remove Extension';
+          delBtn.style.cssText = 'width:24px;height:24px;border-radius:7px;border:1px solid rgba(248,113,113,0.22);background:rgba(248,113,113,0.1);color:#fca5a5;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
+          delBtn.textContent = '×';
+          delBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ipc({ cmd: 'remove_extension', id: e.id });
+            card.remove();
+          };
+          acts.appendChild(delBtn);
+        }
+
+        card.appendChild(icWrap);
+        card.appendChild(mid);
+        card.appendChild(acts);
+        extBox.appendChild(card);
       });
     }
     p.appendChild(extBox);
 
     const ctrlLbl = document.createElement('div');
-    ctrlLbl.style.cssText = 'font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#9ca3af;padding-top:4px;border-top:1px solid rgba(255,255,255,0.07);';
+    ctrlLbl.style.cssText = 'font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#9ca3af;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);';
     ctrlLbl.textContent = 'Site Controls';
     p.appendChild(ctrlLbl);
 
-    const globalPaused = Boolean(data && data.adblock_paused_globally);
-    const ytShortsBlocked = data && typeof data.block_yt_shorts === 'boolean' ? data.block_yt_shorts : true;
+    let siteShieldOn = !!(shield.enabled && !(data && data.adblock_paused_globally));
+    let globalPaused = Boolean(data && data.adblock_paused_globally);
+    let ytShortsBlocked = data && typeof data.block_yt_shorts === 'boolean' ? data.block_yt_shorts : true;
 
-    const shRow = document.createElement('div');
-    shRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
-    const shL = document.createElement('span');
-    shL.style.cssText = 'font-size:12px;color:#e5e7eb;';
-    shL.textContent = (shield.enabled && !globalPaused ? 'Pause on ' : 'Resume on ') + hostName.slice(0, 18) + ' (' + ((data && data.blocked) || 0) + ')';
-    const shR = document.createElement('span');
-    shR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (shield.enabled && !globalPaused ? 'rgba(134,239,172,0.16)' : 'rgba(251,191,36,0.16)') + ';color:' + (shield.enabled && !globalPaused ? '#86efac' : '#fde68a') + ';';
-    shR.textContent = shield.enabled && !globalPaused ? 'Active' : 'Paused';
-    shRow.appendChild(shL); shRow.appendChild(shR);
+    const mkCtrlRow = (labelText, subText, checked, onChange) => {
+      const r = document.createElement('div');
+      r.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.05);';
+      const l = document.createElement('div');
+      l.style.cssText = 'min-width:0;display:flex;flex-direction:column;gap:1px;';
+      const t1 = document.createElement('span');
+      t1.style.cssText = 'font-size:12px;font-weight:500;color:#f3f4f6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      t1.textContent = labelText;
+      l.appendChild(t1);
+      if (subText) {
+        const t2 = document.createElement('span');
+        t2.style.cssText = 'font-size:10.5px;color:#9ca3af;';
+        t2.textContent = subText;
+        l.appendChild(t2);
+      }
+      r.appendChild(l);
+      r.appendChild(mkSwitch(checked, onChange));
+      return r;
+    };
 
-    const globRow = document.createElement('div');
-    globRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
-    const globL = document.createElement('span');
-    globL.style.cssText = 'font-size:12px;color:#e5e7eb;';
-    globL.textContent = globalPaused ? 'Resume Blocker Everywhere' : 'Pause Blocker Forever';
-    const globR = document.createElement('span');
-    globR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (globalPaused ? 'rgba(248,113,113,0.18)' : 'rgba(134,239,172,0.16)') + ';color:' + (globalPaused ? '#fca5a5' : '#86efac') + ';';
-    globR.textContent = globalPaused ? 'Paused' : 'Global On';
-    globRow.appendChild(globL); globRow.appendChild(globR);
-    globRow.onclick = () => { ipc({ cmd: 'toggle_adblock_global' }); p.remove(); };
+    p.appendChild(mkCtrlRow(
+      'Shields on ' + hostName.slice(0, 22),
+      ((data && data.blocked) || 0) + ' ads & trackers blocked',
+      siteShieldOn,
+      (nextOn) => {
+        siteShieldOn = nextOn;
+        const next = Object.assign({}, shield, { enabled: nextOn });
+        ipc({ cmd: 'update_shield', host: hostName, config: next });
+      }
+    ));
 
-    const ytRow = document.createElement('div');
-    ytRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.04);cursor:pointer;';
-    const ytL = document.createElement('span');
-    ytL.style.cssText = 'font-size:12px;color:#e5e7eb;';
-    ytL.textContent = 'Block YouTube Shorts / Reels';
-    const ytR = document.createElement('span');
-    ytR.style.cssText = 'font-size:10.5px;padding:2px 8px;border-radius:99px;background:' + (ytShortsBlocked ? 'rgba(134,239,172,0.16)' : 'rgba(255,255,255,0.06)') + ';color:' + (ytShortsBlocked ? '#86efac' : '#9ca3af') + ';';
-    ytR.textContent = ytShortsBlocked ? 'Blocked' : 'Off';
-    ytRow.appendChild(ytL); ytRow.appendChild(ytR);
-    ytRow.onclick = () => { ipc({ cmd: 'set_block_yt_shorts', enabled: !ytShortsBlocked }); p.remove(); };
+    p.appendChild(mkCtrlRow(
+      'Global Ad Blocker',
+      globalPaused ? 'Paused across all sites' : 'Active everywhere',
+      !globalPaused,
+      () => {
+        globalPaused = !globalPaused;
+        ipc({ cmd: 'toggle_adblock_global' });
+      }
+    ));
 
-    const tmRow = document.createElement('div');
-    tmRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:7px 9px;border-radius:9px;background:rgba(124,92,255,0.14);border:1px solid rgba(167,139,250,0.28);cursor:pointer;';
+    p.appendChild(mkCtrlRow(
+      'Block YouTube Shorts / Reels',
+      'Hide Shorts shelves & redirect /shorts',
+      ytShortsBlocked,
+      (nextOn) => {
+        ytShortsBlocked = nextOn;
+        ipc({ cmd: 'set_block_yt_shorts', enabled: nextOn });
+      }
+    ));
+
+    const tmRow = document.createElement('button');
+    tmRow.type = 'button';
+    tmRow.style.cssText = 'width:100%;display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:10px;background:rgba(124,92,255,0.16);border:1px solid rgba(167,139,250,0.32);cursor:pointer;';
     const tmL = document.createElement('span');
-    tmL.style.cssText = 'font-size:12px;color:#ede9fe;font-weight:500;';
+    tmL.style.cssText = 'font-size:12px;color:#ede9fe;font-weight:600;';
     tmL.textContent = 'Tab Task Manager (RAM)';
     const tmR = document.createElement('span');
-    tmR.style.cssText = 'font-size:10.5px;color:#c4b5fd;';
+    tmR.style.cssText = 'font-size:10.5px;color:#c4b5fd;padding:2px 6px;border-radius:6px;background:rgba(255,255,255,0.08);';
     tmR.textContent = 'Shift+Esc';
     tmRow.appendChild(tmL); tmRow.appendChild(tmR);
     tmRow.onclick = () => { p.remove(); ipc({ cmd: 'open_task_manager' }); };
-    shRow.onclick = () => {
-      const next = Object.assign({}, shield, { enabled: !shield.enabled });
-      ipc({ cmd: 'update_shield', host: hostName, config: next });
-      p.remove();
-    };
-    p.appendChild(shRow);
-    p.appendChild(globRow);
-    p.appendChild(ytRow);
     p.appendChild(tmRow);
 
     const permRow = document.createElement('div');
     permRow.style.cssText = 'display:flex;gap:6px;';
     const mkPerm = (lbl, on, field) => {
+      let cur = !!on;
       const b = document.createElement('button');
-      b.style.cssText = 'flex:1;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:' + (on ? 'rgba(134,239,172,0.12)' : 'rgba(255,255,255,0.03)') + ';color:' + (on ? '#86efac' : '#9ca3af') + ';font-size:11.5px;cursor:pointer;';
-      b.textContent = lbl + ': ' + (on ? 'Allow' : 'Block');
-      b.onclick = () => { ipc({ cmd: 'toggle_site_permission', host: hostName, field }); p.remove(); };
+      b.type = 'button';
+      const paint = () => {
+        b.style.cssText = 'flex:1;padding:6px 8px;border-radius:9px;border:1px solid ' + (cur ? 'rgba(52,211,153,0.3)' : 'rgba(255,255,255,0.08)') + ';background:' + (cur ? 'rgba(52,211,153,0.14)' : 'rgba(255,255,255,0.04)') + ';color:' + (cur ? '#86efac' : '#9ca3af') + ';font-size:11.5px;font-weight:500;cursor:pointer;';
+        b.textContent = lbl + ': ' + (cur ? 'Allow' : 'Block');
+      };
+      paint();
+      b.onclick = () => { cur = !cur; paint(); ipc({ cmd: 'toggle_site_permission', host: hostName, field }); };
       return b;
     };
     permRow.appendChild(mkPerm('Mic', !!perms.microphone, 'microphone'));
@@ -592,10 +697,11 @@
     p.appendChild(permRow);
 
     const foot = document.createElement('div');
-    foot.style.cssText = 'display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.07);';
+    foot.style.cssText = 'display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);';
     const mkFoot = (lbl, fn) => {
       const b = document.createElement('button');
-      b.style.cssText = 'flex:1;padding:6px;border-radius:8px;border:none;background:rgba(255,255,255,0.05);color:#d1d5db;font-size:11.5px;cursor:pointer;';
+      b.type = 'button';
+      b.style.cssText = 'flex:1;padding:7px 6px;border-radius:9px;border:1px solid rgba(255,255,255,0.07);background:rgba(255,255,255,0.05);color:#e5e7eb;font-size:11.5px;font-weight:500;cursor:pointer;';
       b.textContent = lbl;
       b.onclick = () => { fn(); p.remove(); };
       return b;
@@ -1123,6 +1229,81 @@
   }, true);
 
 
+  // Chrome-style Live Download Animation Pill + Interactive Downloads Bucket
+  window.__STATRA_DL_ANIM = function (info) {
+    const sh = ensureShadow();
+    let pill = sh.querySelector('.statra-dl-pill');
+    if (!pill) {
+      const stTag = document.createElement('style');
+      stTag.textContent = '@keyframes statraDlBar{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}@keyframes statraPillIn{from{opacity:0;transform:translateY(-10px) scale(0.96)}to{opacity:1;transform:none}}@keyframes statraRingRot{to{transform:rotate(360deg)}}';
+      sh.appendChild(stTag);
+      pill = document.createElement('div');
+      pill.className = 'statra-dl-pill';
+      pill.style.cssText = 'position:fixed;top:14px;right:18px;width:300px;background:rgba(17,19,28,0.96);backdrop-filter:blur(18px);border:1px solid rgba(56,189,248,0.34);border-radius:14px;padding:10px 12px;color:#f3f4f6;box-shadow:0 20px 50px rgba(0,0,0,0.68);z-index:2147483646;pointer-events:auto;font-family:-apple-system,Segoe UI,sans-serif;animation:statraPillIn .2s ease;';
+      sh.appendChild(pill);
+    }
+    pill.innerHTML = '';
+    const state = (info && info.state) || 'downloading';
+    const fname = (info && info.filename) || 'file';
+    const fpath = (info && info.path) || '';
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex;align-items:center;gap:10px;';
+    const ring = document.createElement('div');
+    ring.style.cssText = 'width:26px;height:26px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;' + (
+      state === 'downloading'
+        ? 'border:2px solid rgba(56,189,248,0.25);border-top-color:#38bdf8;color:#38bdf8;animation:statraRingRot .85s linear infinite;'
+        : state === 'done'
+          ? 'background:rgba(52,211,153,0.18);border:1.5px solid #34d399;color:#34d399;'
+          : 'background:rgba(248,113,113,0.18);border:1.5px solid #f87171;color:#f87171;'
+    );
+    ring.textContent = state === 'downloading' ? '↓' : state === 'done' ? '✓' : '!';
+    const meta = document.createElement('div');
+    meta.style.cssText = 'flex:1;min-width:0;';
+    const t1 = document.createElement('div');
+    t1.style.cssText = 'font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;';
+    t1.textContent = fname;
+    const t2 = document.createElement('div');
+    t2.style.cssText = 'font-size:11px;color:' + (state === 'done' ? '#86efac' : state === 'failed' ? '#fca5a5' : '#93c5fd') + ';';
+    t2.textContent = state === 'downloading' ? 'Downloading…' : state === 'done' ? 'Saved to Downloads' : 'Download failed';
+    meta.appendChild(t1); meta.appendChild(t2);
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.style.cssText = 'background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:15px;';
+    xBtn.textContent = '×';
+    xBtn.onclick = () => pill.remove();
+    top.appendChild(ring); top.appendChild(meta); top.appendChild(xBtn);
+    pill.appendChild(top);
+
+    if (state === 'downloading') {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'margin-top:8px;height:3px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;';
+      const fill = document.createElement('div');
+      fill.style.cssText = 'width:45%;height:100%;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#8b5cf6);animation:statraDlBar 1.1s ease-in-out infinite;';
+      bar.appendChild(fill);
+      pill.appendChild(bar);
+    } else if (state === 'done') {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;margin-top:8px;';
+      const mkB = (lbl, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.style.cssText = 'flex:1;padding:5px 7px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:11px;font-weight:500;cursor:pointer;';
+        b.textContent = lbl;
+        b.onclick = fn;
+        return b;
+      };
+      if (fpath) {
+        row.appendChild(mkB('Open', () => { ipc({ cmd: 'open_download_file', path: fpath }); pill.remove(); }));
+        row.appendChild(mkB('Folder', () => { ipc({ cmd: 'reveal_download_folder', path: fpath }); pill.remove(); }));
+      }
+      row.appendChild(mkB('All Files', () => { pill.remove(); ipc({ cmd: 'open_downloads_panel' }); }));
+      pill.appendChild(row);
+      setTimeout(() => { if (pill && pill.isConnected) pill.remove(); }, 6500);
+    } else {
+      setTimeout(() => { if (pill && pill.isConnected) pill.remove(); }, 5000);
+    }
+  };
+
   window.__ZEN_SHOW_DOWNLOADS = function (list) {
     const sh = ensureShadow();
     const existing = sh.querySelector('.dl-float');
@@ -1130,39 +1311,82 @@
     clearOverlay('app-menu');
     clearOverlay('ext-wrap');
     clearOverlay('bm-hover');
+    const stTag = document.createElement('style');
+    stTag.textContent = '@keyframes statraBucketIn{from{opacity:0;transform:translateY(-12px) scale(0.96)}to{opacity:1;transform:none}}';
+    sh.appendChild(stTag);
     const card = document.createElement('div');
     card.className = 'dl-float';
-    card.style.cssText = 'position:fixed;top:10px;right:14px;width:300px;max-height:360px;overflow-y:auto;background:rgba(19,20,27,0.97);border:1px solid rgba(255,255,255,0.14);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;pointer-events:auto;box-shadow:0 22px 60px rgba(0,0,0,0.75);color:#f3f4f6;font-size:12.5px;z-index:2147483647;';
+    card.style.cssText = 'position:fixed;top:12px;right:16px;width:356px;max-height:460px;overflow-y:auto;background:linear-gradient(180deg,rgba(20,22,32,0.98),rgba(14,15,22,0.98));backdrop-filter:blur(20px);border:1px solid rgba(56,189,248,0.22);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:8px;pointer-events:auto;box-shadow:0 24px 64px rgba(0,0,0,0.78);color:#f3f4f6;font-size:12.5px;z-index:2147483647;animation:statraBucketIn .2s ease;';
     const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:2px 4px;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:6px;';
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);';
     const title = document.createElement('span');
-    title.style.cssText = 'font-weight:700;font-size:13px;';
-    title.textContent = 'Downloads';
+    title.style.cssText = 'font-weight:700;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;';
+    title.textContent = '⬇ Downloads Bucket';
+    const hActs = document.createElement('div');
+    hActs.style.cssText = 'display:flex;align-items:center;gap:6px;';
+    const dirB = document.createElement('button');
+    dirB.type = 'button';
+    dirB.style.cssText = 'padding:4px 9px;border-radius:999px;border:1px solid rgba(56,189,248,0.3);background:rgba(56,189,248,0.14);color:#bae6fd;font-size:11px;font-weight:600;cursor:pointer;';
+    dirB.textContent = 'Open Folder';
+    dirB.onclick = () => { ipc({ cmd: 'open_downloads_dir' }); };
     const closeB = document.createElement('button');
-    closeB.style.cssText = 'background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:15px;';
+    closeB.type = 'button';
+    closeB.style.cssText = 'background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:16px;';
     closeB.textContent = '×';
     closeB.onclick = () => card.remove();
+    hActs.appendChild(dirB);
+    hActs.appendChild(closeB);
     head.appendChild(title);
-    head.appendChild(closeB);
+    head.appendChild(hActs);
     card.appendChild(head);
+
     const items = Array.isArray(list) ? list : [];
     if (items.length === 0) {
       const em = document.createElement('div');
-      em.style.cssText = 'padding:14px 6px;color:#9ca3af;text-align:center;font-size:12px;';
-      em.textContent = 'No downloads in this session yet';
+      em.style.cssText = 'padding:22px 10px;color:#9ca3af;text-align:center;font-size:12px;';
+      em.textContent = 'No files in Downloads yet';
       card.appendChild(em);
     } else {
       for (const d of items) {
         const row = document.createElement('div');
-        row.style.cssText = 'display:flex;flex-direction:column;gap:2px;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.05);';
+        row.style.cssText = 'display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:11px;background:rgba(255,255,255,0.045);border:1px solid rgba(255,255,255,0.06);';
+        const ext = ((d.filename || '').split('.').pop() || '').toUpperCase().slice(0, 4);
+        const ic = document.createElement('div');
+        ic.style.cssText = 'width:32px;height:32px;border-radius:9px;flex-shrink:0;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.24);color:#7dd3fc;font-size:9.5px;font-weight:700;display:flex;align-items:center;justify-content:center;';
+        ic.textContent = ext || 'FILE';
+        const mid = document.createElement('div');
+        mid.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;';
         const fn = document.createElement('div');
-        fn.style.cssText = 'font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        fn.style.cssText = 'font-weight:600;font-size:12px;color:#f9fafb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
         fn.textContent = d.filename || 'file';
         const st = document.createElement('div');
-        st.style.cssText = 'font-size:11px;color:#9ca3af;';
-        st.textContent = (d.status || '') + (d.path ? ' · ' + d.path : '');
-        row.appendChild(fn);
-        row.appendChild(st);
+        const isDl = (d.status || '').toLowerCase().includes('download');
+        const isFail = (d.status || '').toLowerCase().includes('fail');
+        st.style.cssText = 'font-size:10.5px;color:' + (isDl ? '#93c5fd' : isFail ? '#fca5a5' : '#86efac') + ';';
+        st.textContent = d.status || 'Saved';
+        mid.appendChild(fn);
+        mid.appendChild(st);
+        const btns = document.createElement('div');
+        btns.style.cssText = 'display:flex;gap:4px;flex-shrink:0;';
+        if (d.path && !isDl && !isFail) {
+          const ob = document.createElement('button');
+          ob.type = 'button';
+          ob.title = 'Open File';
+          ob.style.cssText = 'padding:4px 7px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.07);color:#e5e7eb;font-size:11px;cursor:pointer;';
+          ob.textContent = 'Open';
+          ob.onclick = () => ipc({ cmd: 'open_download_file', path: d.path });
+          const fb = document.createElement('button');
+          fb.type = 'button';
+          fb.title = 'Show in Folder';
+          fb.style.cssText = 'padding:4px 7px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.05);color:#cbd5e1;font-size:11px;cursor:pointer;';
+          fb.textContent = '📁';
+          fb.onclick = () => ipc({ cmd: 'reveal_download_folder', path: d.path });
+          btns.appendChild(ob);
+          btns.appendChild(fb);
+        }
+        row.appendChild(ic);
+        row.appendChild(mid);
+        row.appendChild(btns);
         card.appendChild(row);
       }
     }
@@ -1602,7 +1826,28 @@
     setTimeout(attachObserver, 1200);
   })();
 
-  // Chrome Web Store direct CRX installer button (bypasses WebView2 Download interrupted)
+  // Track installed extensions so Chrome Web Store & Firefox Add-ons show "Already Installed"
+  window.__STATRA_INSTALLED_EXTS = window.__STATRA_INSTALLED_EXTS || [];
+  function statraIsExtInstalled(idOrSlug, title) {
+    const list = Array.isArray(window.__STATRA_INSTALLED_EXTS) ? window.__STATRA_INSTALLED_EXTS : [];
+    const key = (idOrSlug || '').toLowerCase().trim();
+    const tLow = (title || '').toLowerCase().trim();
+    return list.some(e => {
+      const sid = (e.source_id || '').toLowerCase();
+      const dir = (e.install_dir || '').toLowerCase();
+      const nm = (e.name || '').toLowerCase();
+      if (key && (sid === key || dir.includes(key))) return true;
+      if (tLow && tLow.length >= 4 && nm && (nm === tLow || nm.includes(tLow) || tLow.includes(nm))) return true;
+      return false;
+    });
+  }
+  window.__STATRA_SET_INSTALLED_EXTS = function (list) {
+    window.__STATRA_INSTALLED_EXTS = Array.isArray(list) ? list : [];
+    if (window.__statraSyncCwsBtn) window.__statraSyncCwsBtn();
+    if (window.__statraSyncAmoBtn) window.__statraSyncAmoBtn();
+  };
+
+  // Chrome Web Store direct CRX installer button (shows Already Installed badge when installed)
   (function initStatraWebStoreInstaller() {
     if (!/(^|\.)chromewebstore\.google\.com$/i.test(location.hostname)) return;
     if (window.__statraCwsInit) return;
@@ -1623,22 +1868,28 @@
         btn = document.createElement('button');
         btn.id = BTN_ID;
         btn.type = 'button';
-        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
-        btn.onmouseenter = () => { btn.style.transform = 'translateY(-1px)'; btn.style.background = 'rgba(124,92,255,0.95)'; };
-        btn.onmouseleave = () => { btn.style.transform = 'none'; btn.style.background = 'rgba(20,18,32,0.92)'; };
         (document.body || document.documentElement).appendChild(btn);
       }
-      btn.textContent = 'Install in Statra';
-      btn.onclick = () => {
-        const idNow = getExtId();
-        if (!idNow || !window.ipc) return;
-        const h1 = document.querySelector('h1');
-        const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || idNow).slice(0, 80);
-        btn.textContent = 'Downloading CRX…';
-        window.ipc.postMessage(JSON.stringify({ cmd: 'install_web_store_extension', ext_id: idNow, title: title }));
-        setTimeout(() => { if (btn) btn.textContent = 'Install in Statra'; }, 4000);
-      };
+      const h1 = document.querySelector('h1');
+      const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || extId).slice(0, 80);
+      const installed = statraIsExtInstalled(extId, title);
+      if (installed) {
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(52,211,153,0.55);background:rgba(16,42,33,0.95);color:#86efac;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);';
+        btn.textContent = '✓ Already Installed in Statra';
+        btn.onclick = () => { if (window.ipc) window.ipc.postMessage(JSON.stringify({ cmd: 'open_ext_panel' })); };
+      } else {
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
+        btn.textContent = '+ Install in Statra';
+        btn.onclick = () => {
+          const idNow = getExtId();
+          if (!idNow || !window.ipc) return;
+          btn.textContent = 'Downloading CRX…';
+          window.ipc.postMessage(JSON.stringify({ cmd: 'install_web_store_extension', ext_id: idNow, title: title }));
+          setTimeout(syncBtn, 4500);
+        };
+      }
     }
+    window.__statraSyncCwsBtn = syncBtn;
     const start = () => {
       syncBtn();
       let lastHref = location.href;
@@ -1654,9 +1905,7 @@
     else start();
   })();
 
-
-
-  // Firefox Add-ons (addons.mozilla.org) direct XPI installer button
+  // Firefox Add-ons (addons.mozilla.org) direct XPI installer button (shows Already Installed badge)
   (function initStatraFirefoxAddonInstaller() {
     if (!/(^|\.)addons\.mozilla\.org$/i.test(location.hostname)) return;
     if (window.__statraAmoInit) return;
@@ -1677,22 +1926,28 @@
         btn = document.createElement('button');
         btn.id = BTN_ID;
         btn.type = 'button';
-        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
-        btn.onmouseenter = () => { btn.style.transform = 'translateY(-1px)'; btn.style.background = 'rgba(124,92,255,0.95)'; };
-        btn.onmouseleave = () => { btn.style.transform = 'none'; btn.style.background = 'rgba(20,18,32,0.92)'; };
         (document.body || document.documentElement).appendChild(btn);
       }
-      btn.textContent = 'Install in Statra';
-      btn.onclick = () => {
-        const slugNow = getSlug();
-        if (!slugNow || !window.ipc) return;
-        const h1 = document.querySelector('h1');
-        const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || slugNow).slice(0, 80);
-        btn.textContent = 'Downloading XPI…';
-        window.ipc.postMessage(JSON.stringify({ cmd: 'install_firefox_addon', slug: slugNow, title: title }));
-        setTimeout(() => { if (btn) btn.textContent = 'Install in Statra'; }, 4000);
-      };
+      const h1 = document.querySelector('h1');
+      const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || slug).slice(0, 80);
+      const installed = statraIsExtInstalled(slug, title);
+      if (installed) {
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(52,211,153,0.55);background:rgba(16,42,33,0.95);color:#86efac;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);';
+        btn.textContent = '✓ Already Installed in Statra';
+        btn.onclick = () => { if (window.ipc) window.ipc.postMessage(JSON.stringify({ cmd: 'open_ext_panel' })); };
+      } else {
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
+        btn.textContent = '+ Install in Statra';
+        btn.onclick = () => {
+          const slugNow = getSlug();
+          if (!slugNow || !window.ipc) return;
+          btn.textContent = 'Downloading XPI…';
+          window.ipc.postMessage(JSON.stringify({ cmd: 'install_firefox_addon', slug: slugNow, title: title }));
+          setTimeout(syncBtn, 4500);
+        };
+      }
     }
+    window.__statraSyncAmoBtn = syncBtn;
     const start = () => {
       syncBtn();
       let lastHref = location.href;

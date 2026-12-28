@@ -617,6 +617,7 @@ impl Default for GestureConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedData {
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,

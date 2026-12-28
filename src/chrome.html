@@ -25,15 +25,16 @@
     100% { transform: translateX(220%); }
   }
 
-  body.compact-collapsed #sidebar { display: none; }
+  body.compact-collapsed #sidebar { display: none !important; border: none !important; }
+  body.compact-collapsed #horiz-bar { background: transparent !important; border: none !important; box-shadow: none !important; }
   #compact-handle {
     display: none; height: 100%; width: 100%;
-    background: var(--zen-bg);
-    border-right: 2px solid color-mix(in srgb, var(--zen-accent) 55%, #0e0e16);
-    cursor: pointer; align-items: center; justify-content: center;
+    background: transparent;
+    border: none;
+    cursor: default; align-items: center; justify-content: center;
   }
   body.compact-collapsed #compact-handle { display: flex; }
-  #compact-handle:hover { background: color-mix(in srgb, var(--zen-accent) 30%, #0e0e16); }
+  #compact-handle:hover { background: transparent; }
 
   #load-bar { position: fixed; top: 0; left: 0; right: 0; height: 3px; opacity: 0; transition: opacity 0.2s; z-index: 40; }
   #gesture-pill {
@@ -131,7 +132,26 @@
   }
   .tab-item { transition: background 0.18s cubic-bezier(0.22,1,0.36,1), transform 0.16s cubic-bezier(0.22,1,0.36,1), color 0.15s ease, box-shadow 0.18s ease; }
   .tab-item:hover { background: var(--zen-surface); color: var(--zen-text); transform: translateX(2px); }
-  .tab-item.active { background: var(--zen-surface-hover); color: #fff; font-weight: 600; box-shadow: inset 3px 0 0 var(--zen-accent); }
+  @keyframes statraTabPop {
+    0% { opacity: 0.72; transform: translateX(-4px) scale(0.985); }
+    100% { opacity: 1; transform: translateX(0) scale(1); }
+  }
+  @keyframes statraHzTabPop {
+    0% { opacity: 0.75; transform: translateY(2px) scale(0.97); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .tab-item.active {
+    background: color-mix(in srgb, var(--zen-accent) 18%, var(--zen-surface-hover));
+    color: #fff; font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--zen-accent), 0 4px 14px rgba(0,0,0,0.22);
+    animation: statraTabPop 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #space-ctx-menu {
+    display: none; position: fixed; width: 210px; background: rgba(20,21,29,0.98);
+    border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 6px;
+    flex-direction: column; gap: 2px; z-index: 95; box-shadow: 0 18px 46px rgba(0,0,0,0.75);
+  }
+  #space-ctx-menu.open { display: flex; animation: popoverUp 0.12s cubic-bezier(0.22,1,0.36,1); }
   #statra-tab-tip {
     position: fixed; z-index: 99999; pointer-events: none; opacity: 0;
     transform: translateY(4px); transition: opacity 0.14s ease, transform 0.14s ease;
@@ -356,18 +376,22 @@
   /* Horizontal Top Bar Mode (clean Chrome/Edge style following current Zen theme, ZERO overlap) */
   #horiz-bar { display: none; width: 100%; height: 100%; background: var(--zen-bg); flex-direction: column; justify-content: space-between; padding: 4px 10px 5px; box-sizing: border-box; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,0.09); }
   body.layout-horizontal #sidebar { display: none !important; }
-  body.layout-horizontal #compact-handle { width: 100vw; height: 8px; top: 0; left: 0; right: 0; bottom: auto; }
-  body.layout-horizontal #compact-handle::after { width: 44px; height: 3px; top: 2px; left: 50%; transform: translateX(-50%); }
-  body.layout-horizontal #horiz-bar { display: flex !important; }
+  body.layout-horizontal #compact-handle { width: 100vw; height: 2px; top: 0; left: 0; right: 0; bottom: auto; background: transparent; border: none; }
+  body.layout-horizontal #compact-handle::after { display: none; }
+  body.layout-horizontal #horiz-bar { display: flex !important; position: relative; }
   body.layout-horizontal.compact-collapsed #horiz-bar > * { opacity: 0; pointer-events: none; }
-  .hz-row1 { display: flex; align-items: center; gap: 6px; height: 36px; min-height: 36px; overflow: hidden; }
+  .hz-row1 { display: flex; align-items: center; gap: 6px; height: 36px; min-height: 36px; overflow: hidden; padding-right: 98px; }
   .hz-drag-zone { flex: 1 1 28px; min-width: 18px; height: 100%; cursor: grab; }
   .hz-drag-zone:active { cursor: grabbing; }
   .win-ctrls {
     display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; margin-left: auto;
-    opacity: 0; transform: translateY(-2px); transition: opacity 0.16s ease, transform 0.16s ease;
+    opacity: 0.85; transition: opacity 0.16s ease, transform 0.16s ease;
   }
-  .hz-row1:hover .win-ctrls, .nav-row:hover .win-ctrls, .win-ctrls:hover { opacity: 1; transform: translateY(0); }
+  #hz-win-ctrls {
+    position: fixed; top: 6px; right: 8px; z-index: 50; margin-left: 0;
+  }
+  body.compact-collapsed #hz-win-ctrls { opacity: 0 !important; pointer-events: none !important; }
+  .hz-row1:hover .win-ctrls, .nav-row:hover .win-ctrls, .win-ctrls:hover, #horiz-bar:hover #hz-win-ctrls { opacity: 1; }
   .wc-btn {
     width: 28px; height: 24px; border: none; border-radius: 6px; background: transparent;
     color: var(--zen-text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
@@ -380,19 +404,21 @@
   .hz-tabs { scroll-behavior: smooth; flex: 0 1 auto; display: flex; align-items: center; gap: 5px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; contain: layout style; }
   .hz-add-btn { flex-shrink: 0; width: 26px; height: 26px; font-size: 15px; }
   .hz-tabs::-webkit-scrollbar { display: none; }
-  .hz-tab { display: inline-flex; align-items: center; gap: 7px; max-width: 190px; min-width: 96px; height: 30px; padding: 0 9px; border-radius: 9px; background: rgba(255,255,255,0.05); border: 1px solid transparent; color: #d1d5db; font-size: 12px; cursor: pointer; flex-shrink: 0; transition: background .12s; }
-  .hz-tab:hover { background: rgba(255,255,255,0.10); color: #fff; }
-  .hz-tab.active { background: rgba(255,255,255,0.14); border-color: color-mix(in srgb, var(--zen-accent) 55%, transparent); color: #fff; font-weight: 600; }
+  .hz-tab { display: inline-flex; align-items: center; gap: 7px; max-width: 190px; min-width: 96px; height: 30px; padding: 0 9px; border-radius: 9px; background: rgba(255,255,255,0.05); border: 1px solid transparent; color: #d1d5db; font-size: 12px; cursor: pointer; flex-shrink: 0; transition: background .18s cubic-bezier(0.22,1,0.36,1), transform .18s cubic-bezier(0.22,1,0.36,1), border-color .18s ease, box-shadow .18s ease; }
+  .hz-tab:hover { background: rgba(255,255,255,0.11); color: #fff; transform: translateY(-1px); }
+  .hz-tab.active { background: color-mix(in srgb, var(--zen-accent) 22%, rgba(255,255,255,0.14)); border-color: color-mix(in srgb, var(--zen-accent) 68%, transparent); color: #fff; font-weight: 600; box-shadow: 0 3px 12px color-mix(in srgb, var(--zen-accent) 28%, rgba(0,0,0,0.35)); animation: statraHzTabPop 0.22s cubic-bezier(0.22,1,0.36,1); }
   .hz-tab.unloaded { opacity: 0.48; filter: grayscale(0.75); }
   .hz-tab img { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
   .hz-tab-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hz-tab-x { opacity: 0.55; font-size: 13px; border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; }
   .hz-tab-x:hover { opacity: 1; color: #f87171; }
   .hz-spaces { display: flex; align-items: center; gap: 3px; flex-shrink: 0; padding-left: 4px; border-left: 1px solid rgba(255,255,255,0.1); }
-  .hz-row2 { display: flex; align-items: center; gap: 6px; height: 38px; min-height: 38px; overflow: hidden; }
-  .hz-url-wrap { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; padding: 0 8px; height: 30px; }
+  .hz-row2 { display: grid; grid-template-columns: 1fr minmax(260px, 560px) 1fr; align-items: center; gap: 8px; height: 38px; min-height: 38px; overflow: hidden; }
+  .hz-nav-left { display: flex; align-items: center; gap: 3px; justify-self: start; flex-shrink: 0; }
+  .hz-center-group { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; justify-self: center; }
+  .hz-url-wrap { flex: 1; min-width: 180px; width: 100%; display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; padding: 0 8px; height: 30px; }
   .hz-url-wrap input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: #f3f4f6; font-size: 12.5px; }
-  .hz-tools { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .hz-tools { display: flex; align-items: center; gap: 4px; flex-shrink: 0; justify-self: end; }
 
   /* Vivaldi Customization Hooks (default values keep Zen UI 100% identical) */
   :root { --zen-radius: 10px; }
@@ -401,7 +427,7 @@
   }
   body.layout-right #compact-handle { left: auto; right: 0; }
   body.layout-right #sidebar { border-right: none; border-left: 1px solid rgba(255,255,255,0.09); }
-  body.layout-bottom #compact-handle { top: auto; bottom: 0; left: 0; right: 0; width: 100vw; height: 8px; }
+  body.layout-bottom #compact-handle { top: auto; bottom: 0; left: 0; right: 0; width: 100vw; height: 2px; background: transparent; border: none; }
   body.layout-bottom #horiz-bar { border-bottom: none; border-top: 1px solid rgba(255,255,255,0.09); }
   body.addr-bottom #horiz-bar { flex-direction: column-reverse; }
   #sidebar #url-row { order: 0; }
@@ -482,11 +508,18 @@
     min-width: 26px;
   }
 
-  /* Ultra-Compact Single-Row Horizontal Bar (clean minimal unified strip) */
-  body.density-single #horiz-bar { flex-direction: row !important; align-items: center; gap: 6px; padding: 3px 8px; }
-  body.density-single .hz-row1 { flex: 1 1 55%; min-width: 0; height: 34px; min-height: 34px; gap: 4px; }
-  body.density-single .hz-row2 { flex: 0 1 45%; min-width: 240px; height: 34px; min-height: 34px; gap: 4px; }
-  body.density-single .hz-url-wrap { min-width: 120px; height: 27px; padding: 0 6px; background: rgba(255,255,255,0.055); border-color: rgba(255,255,255,0.08); }
+  /* Ultra-Compact Single-Row Horizontal Bar: Left=Tabs, Center=Search Bar, Right=Tools + Top-Right Window Controls */
+  body.density-single #horiz-bar {
+    display: grid !important;
+    grid-template-columns: minmax(150px, 1fr) minmax(240px, 460px) minmax(150px, 1fr);
+    align-items: center; gap: 8px; padding: 3px 104px 3px 8px;
+  }
+  body.density-single .hz-row1 { grid-column: 1; min-width: 0; height: 34px; min-height: 34px; gap: 4px; padding-right: 0; }
+  body.density-single .hz-row2 { display: contents !important; }
+  body.density-single .hz-nav-left { display: none; }
+  body.density-single .hz-center-group { grid-column: 2; justify-self: center; width: 100%; }
+  body.density-single .hz-tools { grid-column: 3; justify-self: end; }
+  body.density-single .hz-url-wrap { min-width: 160px; height: 27px; padding: 0 8px; background: rgba(255,255,255,0.065); border-color: rgba(255,255,255,0.10); }
   body.density-single .hz-url-wrap input { font-size: 11.5px; }
   body.density-single .hz-tab { height: 27px; padding: 0 8px; font-size: 11.5px; min-width: 72px; max-width: 165px; background: rgba(255,255,255,0.035); }
   body.density-single .icon-btn { width: 24px; height: 24px; font-size: 11.5px; }
@@ -664,24 +697,23 @@
         </div>
         <div class="hz-drag-zone" title="Drag window · Double-click to maximize" onmousedown="if(event.button===0)send({cmd:'window_drag'})" ondblclick="send({cmd:'window_toggle_maximize'})"></div>
       </div>
-      <div class="win-ctrls" id="hz-win-ctrls">
-        <button class="wc-btn" title="Minimize" onclick="send({cmd:'window_minimize'})"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
-        <button class="wc-btn" title="Maximize / Restore" onclick="send({cmd:'window_toggle_maximize'})"><svg viewBox="0 0 16 16"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6"/></svg></button>
-        <button class="wc-btn wc-close" title="Close" onclick="send({cmd:'window_close'})"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
-      </div>
     </div>
     <div class="hz-row2">
-      <div id="hz-bf" style="display:flex;gap:3px;flex-shrink:0">
-        <button class="icon-btn" title="Back" onclick="send({cmd:'back'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
-        <button class="icon-btn" title="Forward" onclick="send({cmd:'forward'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+      <div class="hz-nav-left">
+        <div id="hz-bf" style="display:flex;gap:3px;flex-shrink:0">
+          <button class="icon-btn" title="Back" onclick="send({cmd:'back'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+          <button class="icon-btn" title="Forward" onclick="send({cmd:'forward'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+        </div>
+        <button id="hz-btn-reload" class="icon-btn" title="Reload (Ctrl+R)" onclick="triggerReload()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
       </div>
-      <button id="hz-btn-reload" class="icon-btn" title="Reload (Ctrl+R)" onclick="triggerReload()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
-      <div class="hz-url-wrap">
-        <input id="hz-url-input" type="text" placeholder="Search or enter URL..." autocomplete="off"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();setLoadingVisual(true);send({cmd:'navigate',url:this.value});this.blur();}" />
-        <button class="icon-btn" style="min-width:22px;height:22px;font-size:11px" title="Copy URL" onclick="copyCurrentUrl(this)">&#128279;</button>
-        <button id="hz-btn-star" class="icon-btn" style="min-width:22px;height:22px;font-size:12px" title="Bookmark" onclick="send({cmd:'toggle_bookmark'})">&#9734;</button>
-        <button class="icon-btn" style="min-width:22px;height:22px;font-size:12px" title="Extensions & Site Controls" onclick="send({cmd:'open_ext_panel'})">&#127898;</button>
+      <div class="hz-center-group">
+        <div class="hz-url-wrap">
+          <input id="hz-url-input" type="text" placeholder="Search or enter URL..." autocomplete="off"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();setLoadingVisual(true);send({cmd:'navigate',url:this.value});this.blur();}" />
+          <button class="icon-btn" style="min-width:22px;height:22px;font-size:11px" title="Copy URL" onclick="copyCurrentUrl(this)">&#128279;</button>
+          <button id="hz-btn-star" class="icon-btn" style="min-width:22px;height:22px;font-size:12px" title="Bookmark" onclick="send({cmd:'toggle_bookmark'})">&#9734;</button>
+          <button class="icon-btn" style="min-width:22px;height:22px;font-size:12px" title="Extensions & Site Controls" onclick="send({cmd:'open_ext_panel'})">&#127898;</button>
+        </div>
       </div>
       <div class="hz-tools">
         <button id="hz-btn-split" class="icon-btn" title="Split View" onclick="send({cmd:'toggle_split'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></button>
@@ -695,11 +727,17 @@
       </div>
     </div>
     <div id="hz-bm-bar"></div>
+    <div class="win-ctrls" id="hz-win-ctrls">
+      <button class="wc-btn" title="Minimize" onclick="send({cmd:'window_minimize'})"><svg viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+      <button class="wc-btn" title="Maximize / Restore" onclick="send({cmd:'window_toggle_maximize'})"><svg viewBox="0 0 16 16"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.6"/></svg></button>
+      <button class="wc-btn wc-close" title="Close" onclick="send({cmd:'window_close'})"><svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
     <div id="hz-load-bar" class="load-progress"><div class="load-progress-bar"></div></div>
   </div>
 
   <div id="dl-popover"></div>
   <div id="tab-ctx-menu"></div>
+  <div id="space-ctx-menu"></div>
   <div id="app-menu-pop"></div>
   <div id="bm-hover-pop" onmouseenter="cancelCloseSbBmHover()" onmouseleave="scheduleCloseSbBmHover()"></div>
 
@@ -1388,6 +1426,32 @@
     return row;
   }
 
+  function openSpaceCtxMenu(ev, w) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const m = document.getElementById("space-ctx-menu");
+    if (!m) return;
+    m.innerHTML = "";
+    const addItem = (label, fn) => {
+      const btn = document.createElement("button");
+      btn.className = "ctx-btn";
+      btn.textContent = label;
+      btn.onclick = (e) => { e.stopPropagation(); m.classList.remove("open"); fn(); };
+      m.appendChild(btn);
+    };
+    addItem("Switch to " + w.name, () => send({ cmd: "switch_workspace", id: w.id }));
+    addItem("Unload This Space (" + w.name + ")", () => send({ cmd: "unload_space", id: w.id }));
+    addItem("Unload Other Spaces", () => send({ cmd: "unload_other_spaces", keep_id: w.id }));
+    addItem("Space Account Settings…", () => send({ cmd: "open_settings", section: "spaces" }));
+    const left = Math.min(window.innerWidth - 216, Math.max(6, ev.clientX));
+    const top = Math.min(window.innerHeight - 150, Math.max(8, ev.clientY - 120));
+    m.style.left = left + "px";
+    m.style.top = top + "px";
+    m.classList.add("open");
+    const closeM = () => { m.classList.remove("open"); document.removeEventListener("mousedown", closeM); };
+    setTimeout(() => document.addEventListener("mousedown", closeM), 10);
+  }
+
   window.__ZEN_RENDER = function(state) {
     LAST_STATE = state;
     const viv = state.vivaldi || {};
@@ -1489,7 +1553,7 @@
 
     const activeWs = state.workspaces.find(w => w.id === state.active_workspace) || state.workspaces[0];
     document.documentElement.style.setProperty("--zen-accent", activeWs.accent);
-    document.documentElement.style.setProperty("--zen-bg", activeWs.gradient);
+    document.documentElement.style.setProperty("--zen-bg", (state.custom_gradient_css && state.custom_gradient_css.trim()) ? state.custom_gradient_css : activeWs.gradient);
     document.documentElement.style.setProperty("--zen-font", state.ui_font);
 
     renderIconInto(document.getElementById("ws-top-icon"), activeWs.icon);
@@ -1648,6 +1712,7 @@
         b.appendChild(dot);
       }
       b.onclick = () => send({ cmd: "switch_workspace", id: w.id });
+      b.oncontextmenu = (ev) => openSpaceCtxMenu(ev, w);
       wsEl.appendChild(b);
     }
     const addBtn = document.getElementById("btn-add-space");

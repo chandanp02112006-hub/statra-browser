@@ -11,16 +11,19 @@ pub fn configure_engine_memory_flags() {
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 "--process-per-site \
                  --renderer-process-limit=3 \
-                 --js-flags=\"--max-old-space-size=192 --optimize-for-size --gc-interval=100\" \
+                 --js-flags=\"--max-old-space-size=160 --optimize-for-size --gc-interval=80\" \
                  --v8-cache-options=none \
                  --disable-gpu-shader-disk-cache \
                  --disable-component-update \
                  --disable-domain-reliability \
+                 --disable-background-networking \
+                 --disable-default-apps \
+                 --disable-client-side-phishing-detection \
                  --disable-sync \
-                 --disk-cache-size=20971520 \
-                 --media-cache-size=10485760 \
+                 --disk-cache-size=15728640 \
+                 --media-cache-size=8388608 \
                  --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions \
-                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess",
+                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer",
             );
         }
     }

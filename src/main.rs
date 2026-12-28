@@ -41,6 +41,9 @@ const SIDEBAR_WIDTH: f64 = 268.0;
 const HORIZ_BAR_HEIGHT: f64 = 84.0;
 
 fn theme_border_css(storage: &Storage) -> String {
+    if !storage.data.custom_gradient_css.trim().is_empty() {
+        return storage.data.custom_gradient_css.clone();
+    }
     let it = storage.data.image_theme.as_str();
     if it == "custom" && !storage.data.custom_image_theme.is_empty() {
         return format!("url(\"{}\")", storage.data.custom_image_theme);
@@ -80,7 +83,7 @@ fn horiz_bar_height(v: &VivaldiConfig) -> f64 {
     };
     base + bm_extra
 }
-const COMPACT_HANDLE_WIDTH: f64 = 8.0;
+const COMPACT_HANDLE_WIDTH: f64 = 2.0;
 const DARK_BG: (u8, u8, u8, u8) = (14, 14, 22, 255);
 const CHROME_HTML: &str = include_str!("chrome.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
@@ -316,6 +319,9 @@ enum AppEvent {
     SaveQuickNotes { text: String },
     OpenQuickNotes,
     ExportData { kind: String },
+    UnloadOtherSpaces { keep_id: String },
+    SetCustomGradient { css: String, colors: Vec<String>, angle: u16, accent: String },
+    StartUpdateNow,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -323,6 +329,91 @@ struct ImportSourceSpec {
     engine: String,
     browser_name: String,
     source_path: String,
+}
+
+fn serve_extension_dir(dir: &Path) -> Option<u16> {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::OnceLock;
+
+    static EXT_SERVERS: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+    let map_lock = EXT_SERVERS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = dir.to_string_lossy().to_string();
+    if let Ok(g) = map_lock.lock() {
+        if let Some(&port) = g.get(&key) {
+            return Some(port);
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
+    let root = dir.to_path_buf();
+    if let Ok(mut g) = map_lock.lock() {
+        g.insert(key, port);
+    }
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let root_c = root.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let raw_path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let clean = raw_path
+                    .split('?')
+                    .next()
+                    .unwrap_or("/")
+                    .trim_start_matches('/')
+                    .replace("%20", " ");
+                let mut rel = std::path::PathBuf::new();
+                for comp in Path::new(&clean).components() {
+                    if let std::path::Component::Normal(c) = comp {
+                        rel.push(c);
+                    }
+                }
+                let target = root_c.join(&rel);
+                if let Ok(bytes) = std::fs::read(&target) {
+                    let ext = target
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let mime = match ext.as_str() {
+                        "html" | "htm" => "text/html; charset=utf-8",
+                        "js" | "mjs" => "application/javascript; charset=utf-8",
+                        "css" => "text/css; charset=utf-8",
+                        "json" => "application/json; charset=utf-8",
+                        "svg" => "image/svg+xml",
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "webp" => "image/webp",
+                        "woff2" => "font/woff2",
+                        "woff" => "font/woff",
+                        "wasm" => "application/wasm",
+                        _ => "application/octet-stream",
+                    };
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let _ = stream.write_all(&bytes);
+                } else {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found");
+                }
+            });
+        }
+    });
+    Some(port)
 }
 
 fn default_true_ipc() -> bool {
@@ -910,6 +1001,17 @@ fn main() -> wry::Result<()> {
                             || low.ends_with(".pdf")
                             || low.ends_with(".dmg")
                             || low.ends_with(".appimage");
+                        let is_auth = low.contains("proton.me")
+                            || low.contains("protonvpn.")
+                            || low.contains("accounts.google.")
+                            || low.contains("login.microsoftonline.")
+                            || low.contains("oauth")
+                            || low.contains("/signin")
+                            || low.contains("/login")
+                            || low.contains("/auth");
+                        if is_auth {
+                            return wry::NewWindowResponse::Allow;
+                        }
                         if is_dl {
                             let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
                         } else {
@@ -1409,6 +1511,9 @@ fn main() -> wry::Result<()> {
                             }
                             state.active_tab = Some(id);
                             state.touch_mru(id);
+                            if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.evaluate_script("window.__STATRA_TAB_SWITCH_ANIM && window.__STATRA_TAB_SWITCH_ANIM();");
+                            }
                             if state.split_tab == Some(id) {
                                 state.split_tab = None;
                             }
@@ -3439,13 +3544,14 @@ fn main() -> wry::Result<()> {
                             if !ex.install_dir.is_empty() && !pop.is_empty() {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
-                                    let raw_p = full.to_string_lossy().replace("\\", "/");
-                                    let file_url = if raw_p.starts_with('/') {
-                                        format!("file://{raw_p}")
+                                    let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
+                                    let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
+                                        format!("http://localhost:{port}/{pop_clean}?__statra_ext={}", ex.id)
                                     } else {
-                                        format!("file:///{raw_p}")
+                                        let raw_p = full.to_string_lossy().replace("\\", "/");
+                                        if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") }
                                     };
-                                    let _ = proxy.send_event(AppEvent::OpenGlance { url: file_url });
+                                    let _ = proxy.send_event(AppEvent::NewTab { url: ext_url, private: false });
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }
@@ -3678,6 +3784,66 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                         }
+                        needs_layout = false;
+                    }
+                    AppEvent::UnloadOtherSpaces { keep_id } => {
+                        for t in state.tabs.iter_mut().filter(|t| {
+                            t.workspace_id != keep_id
+                                && !(t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings"))
+                        }) {
+                            t.unloaded = true;
+                            t.est_ram_mb = 0.0;
+                            t.js_mb = 0.0;
+                            tab_views.remove(&t.id);
+                        }
+                        for ws in state.workspaces.iter_mut() {
+                            if ws.id != keep_id {
+                                ws.unloaded = true;
+                            }
+                        }
+                        edge_ram::trim_browser_tree_ram(true);
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                let _ = wv.evaluate_script("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST('Other Spaces Unloaded','Background spaces unloaded and RAM trimmed.');");
+                            }
+                        }
+                        save_session = true;
+                    }
+                    AppEvent::SetCustomGradient { css, colors, angle, accent } => {
+                        storage.data.custom_gradient_css = css;
+                        storage.data.custom_gradient_colors = colors;
+                        storage.data.custom_gradient_angle = angle;
+                        if !accent.trim().is_empty() {
+                            if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == state.active_workspace) {
+                                ws.accent = accent;
+                            }
+                        }
+                        storage.save();
+                        if let Ok(tb_json) = serde_json::to_string(&theme_border_css(&storage)) {
+                            for wv in tab_views.values() {
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_THEME_BORDER && window.__ZEN_SET_THEME_BORDER({tb_json});"));
+                            }
+                        }
+                        last_sidebar_json.clear();
+                        needs_layout = false;
+                    }
+                    AppEvent::StartUpdateNow => {
+                        if state.update_status.state == "ready" {
+                            let ver = state.update_status.latest_version.clone();
+                            let msg = format!("Statra v{ver} is staged and ready — no restart forced; it will activate automatically next time you launch.");
+                            if let Some(aid) = state.active_tab {
+                                if let (Some(wv), Ok(tj), Ok(mj)) = (
+                                    tab_views.get(&aid),
+                                    serde_json::to_string("Update Started"),
+                                    serde_json::to_string(&msg),
+                                ) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
+                                }
+                            }
+                        } else {
+                            let _ = proxy.send_event(AppEvent::CheckForUpdates);
+                        }
+                        needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::ToggleFullscreen => {
@@ -4171,6 +4337,9 @@ fn sync_chrome_ui(
         max_workspaces: MAX_WORKSPACES,
         gestures: storage.data.gestures.clone(),
         quick_notes: storage.data.quick_notes.clone(),
+        custom_gradient_css: storage.data.custom_gradient_css.clone(),
+        custom_gradient_colors: storage.data.custom_gradient_colors.clone(),
+        custom_gradient_angle: storage.data.custom_gradient_angle,
     };
 
     if let Ok(json) = serde_json::to_string(&snapshot) {

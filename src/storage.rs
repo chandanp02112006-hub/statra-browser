@@ -697,7 +697,14 @@ pub struct PersistedData {
     pub gestures: GestureConfig,
     #[serde(default)]
     pub quick_notes: String,
+    #[serde(default)]
+    pub custom_gradient_css: String,
+    #[serde(default)]
+    pub custom_gradient_colors: Vec<String>,
+    #[serde(default = "default_grad_angle")]
+    pub custom_gradient_angle: u16,
 }
+fn default_grad_angle() -> u16 { 135 }
 
 fn default_search_engine() -> String { "brave".into() }
 fn default_ui_font() -> String { "system".into() }
@@ -747,6 +754,9 @@ impl Default for PersistedData {
             block_yt_shorts: true,
             gestures: GestureConfig::default(),
             quick_notes: String::new(),
+            custom_gradient_css: String::new(),
+            custom_gradient_colors: vec!["#ff4d8d".into(), "#7c5cff".into(), "#38bdf8".into()],
+            custom_gradient_angle: 135,
         }
     }
 }

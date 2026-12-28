@@ -2345,9 +2345,9 @@
   };
 
 
-  // Small, hideable floating update notification pill (bottom-right)
+  // Small, hideable floating update notification pill (bottom-right) with "Start" button (no forced restart)
   window.__STATRA_UPDATE_TOAST = function (status) {
-    if (!status || (status.state !== 'downloading' && status.state !== 'ready')) return;
+    if (!status || (status.state !== 'downloading' && status.state !== 'ready' && status.state !== 'available')) return;
     const ver = status.latest_version || '';
     if (window.__statraHiddenUpdateVer && window.__statraHiddenUpdateVer === ver && status.state === 'downloading') return;
     const sh = ensureShadow();
@@ -2355,7 +2355,7 @@
     if (!pill) {
       pill = document.createElement('div');
       pill.className = 'statra-upd-pill';
-      pill.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;display:flex;align-items:center;gap:9px;max-width:min(320px,calc(100vw - 24px));padding:8px 11px;border-radius:11px;background:rgba(17,18,26,0.95);backdrop-filter:blur(14px);border:1px solid rgba(167,139,250,0.38);box-shadow:0 12px 32px rgba(0,0,0,0.55);color:#e5e7eb;font:500 12px/1.3 -apple-system,Segoe UI,sans-serif;pointer-events:auto;';
+      pill.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483646;display:flex;align-items:center;gap:8px;max-width:min(380px,calc(100vw - 24px));padding:8px 11px;border-radius:11px;background:rgba(17,18,26,0.96);backdrop-filter:blur(14px);border:1px solid rgba(167,139,250,0.42);box-shadow:0 12px 32px rgba(0,0,0,0.58);color:#e5e7eb;font:500 12px/1.3 -apple-system,Segoe UI,sans-serif;pointer-events:auto;';
       sh.appendChild(pill);
     }
     pill.textContent = '';
@@ -2364,19 +2364,177 @@
     const txt = document.createElement('span');
     txt.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;';
     txt.textContent = status.state === 'ready'
-      ? ('Update v' + ver + ' ready — restart to apply')
+      ? ('Update v' + ver + ' ready')
       : ('Updating Statra to v' + ver + '…');
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.textContent = 'Start';
+    startBtn.style.cssText = 'background:#7c5cff;border:none;color:#fff;font-weight:600;font-size:11px;padding:4px 10px;border-radius:6px;cursor:pointer;flex-shrink:0;';
+    startBtn.onclick = () => {
+      startBtn.textContent = 'Starting…';
+      startBtn.disabled = true;
+      ipc({ cmd: 'start_update_now' });
+      setTimeout(() => { if (pill && pill.parentNode) pill.remove(); }, 1800);
+    };
     const hideBtn = document.createElement('button');
     hideBtn.type = 'button';
     hideBtn.textContent = 'Hide';
-    hideBtn.style.cssText = 'background:rgba(255,255,255,0.08);border:none;color:#cbd5e1;font-size:11px;padding:3px 7px;border-radius:6px;cursor:pointer;flex-shrink:0;';
+    hideBtn.style.cssText = 'background:rgba(255,255,255,0.08);border:none;color:#cbd5e1;font-size:11px;padding:4px 8px;border-radius:6px;cursor:pointer;flex-shrink:0;';
     hideBtn.onclick = () => {
       window.__statraHiddenUpdateVer = ver;
       pill.remove();
     };
     pill.appendChild(dot);
     pill.appendChild(txt);
+    pill.appendChild(startBtn);
     pill.appendChild(hideBtn);
   };
+
+  // Smooth Tab-Switch Content Animation
+  window.__STATRA_TAB_SWITCH_ANIM = function () {
+    try {
+      const root = document.documentElement;
+      if (!root || !root.animate) return;
+      root.animate(
+        [
+          { opacity: 0.90, transform: 'translateY(3px)' },
+          { opacity: 1, transform: 'translateY(0)' }
+        ],
+        { duration: 150, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    } catch (_) {}
+  };
+
+  // WebExtension Login & Auth Bridge (enables Proton VPN, Proton Pass, Bitwarden login inside localhost extension pages)
+  (function initExtBridge() {
+    try {
+      const isExtOrigin = (location.hostname === '127.0.0.1' || location.hostname === 'localhost') && location.search.includes('__statra_ext=');
+      if (!isExtOrigin) return;
+      const origOpen = window.open;
+      window.open = function (u) {
+        if (typeof u === 'string' && /^https?:\/\//i.test(u)) {
+          ipc({ cmd: 'new_tab', url: u });
+          return null;
+        }
+        return origOpen ? origOpen.apply(window, arguments) : null;
+      };
+      const mkStorageArea = (prefix) => ({
+        get: (keys, cb) => {
+          const out = {};
+          const list = Array.isArray(keys) ? keys : (typeof keys === 'string' ? [keys] : (keys && typeof keys === 'object' ? Object.keys(keys) : Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length))));
+          for (const k of list) {
+            const raw = localStorage.getItem(prefix + k);
+            if (raw !== null) { try { out[k] = JSON.parse(raw); } catch (_) { out[k] = raw; } }
+            else if (keys && typeof keys === 'object' && !Array.isArray(keys) && k in keys) out[k] = keys[k];
+          }
+          if (cb) cb(out);
+          return Promise.resolve(out);
+        },
+        set: (obj, cb) => {
+          if (obj && typeof obj === 'object') {
+            for (const [k, v] of Object.entries(obj)) {
+              try { localStorage.setItem(prefix + k, JSON.stringify(v)); } catch (_) {}
+            }
+          }
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          for (const k of list) localStorage.removeItem(prefix + k);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        clear: (cb) => {
+          for (const k of Object.keys(localStorage)) if (k.startsWith(prefix)) localStorage.removeItem(k);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      });
+      const listeners = [];
+      const extApi = {
+        runtime: {
+          id: new URLSearchParams(location.search).get('__statra_ext') || 'statra-ext',
+          getURL: (rel) => new URL(String(rel || '').replace(/^\/+/, ''), location.origin + '/').href,
+          getManifest: () => ({ manifest_version: 3, name: 'Statra Extension', version: '1.0' }),
+          sendMessage: (msg, cb) => {
+            for (const fn of listeners) { try { fn(msg, {}, cb || (() => {})); } catch (_) {} }
+            if (cb) cb({});
+            return Promise.resolve({});
+          },
+          onMessage: { addListener: (fn) => listeners.push(fn), removeListener: (fn) => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); } },
+          onInstalled: { addListener: () => {} },
+          lastError: null,
+        },
+        storage: { local: mkStorageArea('__st_ext_l_'), sync: mkStorageArea('__st_ext_s_'), session: mkStorageArea('__st_ext_t_'), onChanged: { addListener: () => {} } },
+        tabs: {
+          create: (opts, cb) => {
+            const u = (opts && opts.url) || '';
+            if (u) ipc({ cmd: 'new_tab', url: /^https?:\/\//i.test(u) ? u : new URL(u, location.origin + '/').href });
+            const res = { id: Date.now(), url: u, active: true };
+            if (cb) cb(res);
+            return Promise.resolve(res);
+          },
+          query: (_q, cb) => {
+            const res = [{ id: 1, url: location.href, title: document.title, active: true }];
+            if (cb) cb(res);
+            return Promise.resolve(res);
+          },
+          update: (_id, props, cb) => {
+            if (props && props.url) ipc({ cmd: 'new_tab', url: props.url });
+            if (cb) cb({});
+            return Promise.resolve({});
+          },
+          onUpdated: { addListener: () => {} },
+          onActivated: { addListener: () => {} },
+        },
+        windows: {
+          create: (opts, cb) => {
+            const u = (opts && opts.url) || '';
+            if (u) ipc({ cmd: 'new_tab', url: Array.isArray(u) ? u[0] : u });
+            if (cb) cb({ id: 1 });
+            return Promise.resolve({ id: 1 });
+          },
+        },
+        identity: {
+          launchWebAuthFlow: (opts, cb) => {
+            if (opts && opts.url) ipc({ cmd: 'new_tab', url: opts.url });
+            if (cb) cb(opts && opts.url);
+            return Promise.resolve(opts && opts.url);
+          },
+        },
+        permissions: {
+          contains: (_p, cb) => { if (cb) cb(true); return Promise.resolve(true); },
+          request: (_p, cb) => { if (cb) cb(true); return Promise.resolve(true); },
+        },
+        i18n: {
+          getMessage: (k) => k || '',
+          getUILanguage: () => navigator.language || 'en-US',
+        },
+      };
+      if (!window.chrome) window.chrome = extApi;
+      else Object.assign(window.chrome, extApi);
+      if (!window.browser) window.browser = window.chrome;
+    } catch (_) {}
+  })();
+
+  // Automatic YouTube & Heavy-Site RAM Saver (disables YouTube Ambient Mode GPU canvas + trims background media preload)
+  (function initSiteRamSaver() {
+    try {
+      const host = (location.hostname || '').toLowerCase();
+      if (host.includes('youtube.com')) {
+        const st = document.createElement('style');
+        st.textContent = '#cinematics, #cinematics-container, ytd-watch-flexy #cinematics { display: none !important; }';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          document.querySelectorAll('video').forEach(v => {
+            if (v.paused) { try { v.preload = 'metadata'; } catch (_) {} }
+          });
+        }
+      });
+    } catch (_) {}
+  })();
 
 })();

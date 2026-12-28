@@ -131,6 +131,9 @@ pub struct UiSnapshot {
     pub max_workspaces: usize,
     pub gestures: GestureConfig,
     pub quick_notes: String,
+    pub custom_gradient_css: String,
+    pub custom_gradient_colors: Vec<String>,
+    pub custom_gradient_angle: u16,
 }
 
 pub struct BrowserState {

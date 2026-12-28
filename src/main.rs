@@ -378,8 +378,8 @@ fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) ->
     {
         use std::os::windows::process::CommandExt;
         let _ = std::fs::remove_file(out_path);
-        let url_esc = url.replace(''', "''");
-        let out_esc = out_path.to_string_lossy().replace(''', "''");
+        let url_esc = url.replace("'", "''");
+        let out_esc = out_path.to_string_lossy().replace("'", "''");
         let ps_script = format!(
             "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;              Invoke-WebRequest -Uri '{url_esc}' -OutFile '{out_esc}' -UseBasicParsing -MaximumRedirection 10              -Headers @{{'User-Agent'='{CHROME_UA}'}}"
         );
@@ -404,7 +404,7 @@ fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
     if std::env::args().any(|a| a == "--background-update") {
         let root = dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
             .join("zen-rust-browser");
         let updates_dir = root.join("updates");
         updater::run_silent_auto_update(updates_dir, |_| {});

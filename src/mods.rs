@@ -275,8 +275,8 @@ impl ModManager {
                 if tar_ok {
                     true
                 } else {
-                    let zip_esc = zip_to_extract.to_string_lossy().replace(''', "''");
-                    let dest_esc = dest_dir.to_string_lossy().replace(''', "''");
+                    let zip_esc = zip_to_extract.to_string_lossy().replace("'", "''");
+                    let dest_esc = dest_dir.to_string_lossy().replace("'", "''");
                     let ps_script = format!(
                         "Expand-Archive -LiteralPath '{zip_esc}' -DestinationPath '{dest_esc}' -Force"
                     );

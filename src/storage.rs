@@ -265,7 +265,7 @@ pub fn default_flags() -> Vec<FlagEntry> {
         ("compact_peek_hover", "Hover-to-Peek Sidebar", "Automatically slide out the sidebar when hovering the left edge in Compact Mode.", true),
         ("spotlight_over_page", "Floating Spotlight Search", "Open Ctrl+L search overlay directly over the active page instead of a new tab.", true),
         ("tab_hover_preview", "Alt+Tab Visual Preview Strip", "Show centered visual tab preview strip when cycling tabs with Alt+Tab or Ctrl+Tab.", true),
-        ("edge_tts_streaming", "Chunked Edge Neural TTS", "Split page reading into sentences for instant Backward, Pause, Forward, and Stop controls.", true),
+        ("edge_tts_streaming", "Chunked Statra Neural TTS", "Split page reading into sentences for instant Backward, Pause, Forward, and Stop controls.", true),
         ("strict_adblock_cosmetic", "Aggressive Cosmetic Ad Filtering", "Hide empty ad containers and sponsored feed cards across websites.", true),
         ("webrtc_ip_protection", "WebRTC Local IP Leak Protection", "Prevent websites from discovering local LAN IPs via WebRTC ICE candidates.", true),
         ("dark_reader_force", "Force Dark Mode on All Sites", "Apply smart dark-mode CSS filter to bright websites automatically.", false),

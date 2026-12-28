@@ -293,7 +293,7 @@
           <p>Let's bring your bookmarks over and tailor the layout, theme, and feel to match how you work. Every choice saves immediately and can be changed anytime in Settings.</p>
           <div class="pill-row">
             <span class="pill">⚡ Pure-Rust Engine</span>
-            <span class="pill">🛡 Brave Shields Built In</span>
+            <span class="pill">🛡 Statra Shields Built In</span>
             <span class="pill">🎨 Live Customization</span>
             <span class="pill">🔄 Silent Auto-Updates</span>
           </div>
@@ -389,7 +389,7 @@
         <div class="card">
           <div class="row">
             <div class="row-l">
-              <div class="row-t">Zen Mode (Auto-Hide Bar)</div>
+              <div class="row-t">Statra Mode (Auto-Hide Bar)</div>
               <div class="row-s">Hide the sidebar or top bar until you hover the edge — toggle anytime with Ctrl+Alt+C</div>
             </div>
             <label class="switch"><input type="checkbox" id="w-chk-zen" /><span class="slider"></span></label>
@@ -463,13 +463,13 @@
         <div class="grid-2">
           <div class="info-card">
             <div class="info-ic">🛡</div>
-            <div class="info-h">Brave Shields Always On</div>
+            <div class="info-h">Statra Shields Always On</div>
             <div class="info-p">Trackers, ad networks, and intrusive scripts are blocked at the network level before pages load. Click the Shield badge to customize per site.</div>
           </div>
           <div class="info-card">
             <div class="info-ic">⚡</div>
             <div class="info-h">Spotlight &amp; Hover Controls</div>
-            <div class="info-p">Press <span class="kbd">Ctrl+T</span> for floating Spotlight search, <span class="kbd">Ctrl+Alt+C</span> for Zen Mode, and move your cursor to the top-right corner anytime for hover window controls.</div>
+            <div class="info-p">Press <span class="kbd">Ctrl+T</span> for floating Spotlight search, <span class="kbd">Ctrl+Alt+C</span> for Statra Mode, and move your cursor to the top-right corner anytime for hover window controls.</div>
           </div>
           <div class="info-card">
             <div class="info-ic">🧠</div>
@@ -573,7 +573,7 @@
     const pos = (snap && snap.vivaldi && snap.vivaldi.tab_position) || 'top';
     const zen = !!(snap && snap.compact_mode);
     const layMap = { top: 'Horizontal Top', bottom: 'Horizontal Bottom', left: 'Vertical Left', right: 'Vertical Right' };
-    document.getElementById('sum-layout').textContent = (layMap[pos] || 'Horizontal Top') + (zen ? ' · Zen Mode' : '');
+    document.getElementById('sum-layout').textContent = (layMap[pos] || 'Horizontal Top') + (zen ? ' · Statra Mode' : '');
     const tObj = THEMES.find((x) => x.id === ((snap && snap.theme_preset) || 'midnight'));
     const prism = snap && snap.image_theme === 'prism';
     document.getElementById('sum-theme').textContent = (tObj ? tObj.name : 'Midnight Statra') + (prism ? ' + Prism Glow' : '');

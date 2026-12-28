@@ -252,26 +252,46 @@ impl ModManager {
                 temp_zip = Some(tmp);
             }
             #[cfg(not(target_os = "windows"))]
-            let status = std::process::Command::new("unzip")
+            let extracted_ok = std::process::Command::new("unzip")
                 .arg("-oq")
                 .arg(&zip_to_extract)
                 .arg("-d")
                 .arg(&dest_dir)
-                .status();
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
             #[cfg(target_os = "windows")]
-            let status = std::process::Command::new("tar")
-                .arg("-xf")
-                .arg(&zip_to_extract)
-                .arg("-C")
-                .arg(&dest_dir)
-                .status();
-            if let Some(t) = temp_zip { let _ = fs::remove_file(t); }
-            match status {
-                Ok(s) if s.success() => {}
-                _ => {
-                    let _ = fs::remove_dir_all(&dest_dir);
-                    return Err("Failed to extract archive (ensure unzip/tar is available and file is a valid .xpi/.crx/.zip)".into());
+            let extracted_ok = {
+                use std::os::windows::process::CommandExt;
+                let tar_ok = std::process::Command::new("tar")
+                    .arg("-xf")
+                    .arg(&zip_to_extract)
+                    .arg("-C")
+                    .arg(&dest_dir)
+                    .creation_flags(0x08000000)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if tar_ok {
+                    true
+                } else {
+                    let zip_esc = zip_to_extract.to_string_lossy().replace(''', "''");
+                    let dest_esc = dest_dir.to_string_lossy().replace(''', "''");
+                    let ps_script = format!(
+                        "Expand-Archive -LiteralPath '{zip_esc}' -DestinationPath '{dest_esc}' -Force"
+                    );
+                    std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+                        .creation_flags(0x08000000)
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false)
                 }
+            };
+            if let Some(t) = temp_zip { let _ = fs::remove_file(t); }
+            if !extracted_ok {
+                let _ = fs::remove_dir_all(&dest_dir);
+                return Err("Failed to extract archive (ensure unzip/tar/PowerShell is available and file is a valid .xpi/.crx/.zip)".into());
             }
             if ext_lower == "xpi" { "Firefox AMO".into() }
             else if ext_lower == "crx" { "Chrome Web Store".into() }

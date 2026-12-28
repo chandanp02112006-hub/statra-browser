@@ -359,7 +359,7 @@
       if (wsActive) {
         if (wsPaused) { wsPaused = false; speechSynthesis.resume(); }
         else { wsPaused = true; speechSynthesis.pause(); }
-        renderTtsBar({ active: true, paused: wsPaused, index: wsIdx, total: wsChunks.length, text: wsChunks[wsIdx] || '', voice: 'Web Speech (Download Edge Voice in Settings)' });
+        renderTtsBar({ active: true, paused: wsPaused, index: wsIdx, total: wsChunks.length, text: wsChunks[wsIdx] || '', voice: 'Web Speech (Download Statra Voice in Settings)' });
       } else {
         ipc({ cmd: 'tts_pause' });
       }
@@ -376,7 +376,7 @@
     snip.textContent = st.text || '';
     const sub = document.createElement('div');
     sub.className = 'tts-sub';
-    const s1 = document.createElement('span'); s1.textContent = '🔊 ' + (st.voice || 'Edge TTS');
+    const s1 = document.createElement('span'); s1.textContent = '🔊 ' + (st.voice || 'Statra TTS');
     const s2 = document.createElement('span'); s2.textContent = 'Sentence ' + ((st.index || 0) + 1) + ' / ' + (st.total || 1);
     const s3 = document.createElement('span'); s3.textContent = st.paused ? 'Paused' : 'Reading...';
     sub.appendChild(s1); sub.appendChild(s2); sub.appendChild(s3);
@@ -691,7 +691,7 @@
     rows.push({ label: '→ Forward', fn: () => history.forward() });
     rows.push({ label: '↻ Reload', fn: () => location.reload() });
     rows.push({ sep: true });
-    rows.push({ label: '🔊 Read Full Page (Edge TTS)', fn: () => ipc({ cmd: 'read_active_page' }) });
+    rows.push({ label: '🔊 Read Full Page (Statra TTS)', fn: () => ipc({ cmd: 'read_active_page' }) });
     rows.push({ label: '✨ AI Summarize Page', fn: () => ipc({ cmd: 'summarize_active_page' }) });
     rows.push({ label: '🔍 Spotlight Search', fn: () => ipc({ cmd: 'open_spotlight' }) });
 
@@ -1654,6 +1654,59 @@
     else start();
   })();
 
+
+
+  // Firefox Add-ons (addons.mozilla.org) direct XPI installer button
+  (function initStatraFirefoxAddonInstaller() {
+    if (!/(^|\.)addons\.mozilla\.org$/i.test(location.hostname)) return;
+    if (window.__statraAmoInit) return;
+    window.__statraAmoInit = true;
+    const BTN_ID = '__statra_amo_install_btn';
+    function getSlug() {
+      const m = location.pathname.match(/\/addon\/([^\/?#]+)/i);
+      return m ? m[1] : null;
+    }
+    function syncBtn() {
+      const slug = getSlug();
+      let btn = document.getElementById(BTN_ID);
+      if (!slug) {
+        if (btn) btn.remove();
+        return;
+      }
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = BTN_ID;
+        btn.type = 'button';
+        btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483645;padding:10px 16px;border-radius:12px;border:1px solid rgba(167,139,250,0.45);background:rgba(20,18,32,0.92);color:#fff;font:600 13px/1.2 -apple-system,Segoe UI,sans-serif;cursor:pointer;box-shadow:0 10px 28px rgba(0,0,0,0.45);backdrop-filter:blur(12px);transition:transform .15s ease,background .15s ease';
+        btn.onmouseenter = () => { btn.style.transform = 'translateY(-1px)'; btn.style.background = 'rgba(124,92,255,0.95)'; };
+        btn.onmouseleave = () => { btn.style.transform = 'none'; btn.style.background = 'rgba(20,18,32,0.92)'; };
+        (document.body || document.documentElement).appendChild(btn);
+      }
+      btn.textContent = 'Install in Statra';
+      btn.onclick = () => {
+        const slugNow = getSlug();
+        if (!slugNow || !window.ipc) return;
+        const h1 = document.querySelector('h1');
+        const title = (h1 && h1.textContent ? h1.textContent.trim() : document.title || slugNow).slice(0, 80);
+        btn.textContent = 'Downloading XPI…';
+        window.ipc.postMessage(JSON.stringify({ cmd: 'install_firefox_addon', slug: slugNow, title: title }));
+        setTimeout(() => { if (btn) btn.textContent = 'Install in Statra'; }, 4000);
+      };
+    }
+    const start = () => {
+      syncBtn();
+      let lastHref = location.href;
+      const mo = new MutationObserver(() => {
+        if (location.href !== lastHref || !document.getElementById(BTN_ID)) {
+          lastHref = location.href;
+          syncBtn();
+        }
+      });
+      if (document.body) mo.observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
+  })();
 
   // Smooth tab-switch entrance animation (GPU-composited, cleans up transform after 170ms)
   window.__STATRA_TAB_ENTER = function () {

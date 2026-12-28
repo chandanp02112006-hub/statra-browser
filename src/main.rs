@@ -279,6 +279,11 @@ enum AppEvent {
         #[serde(default)]
         title: String,
     },
+    InstallFirefoxAddon {
+        slug: String,
+        #[serde(default)]
+        title: String,
+    },
     ShowToast {
         title: String,
         msg: String,
@@ -312,6 +317,87 @@ struct ImportSourceSpec {
 
 fn default_true_ipc() -> bool {
     true
+}
+
+fn is_chrome_ext_id_token(tok: &str) -> bool {
+    tok.len() == 32 && tok.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+fn extract_chrome_ext_id(url: &str, filename: &str) -> Option<String> {
+    for tok in filename.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let low = tok.to_ascii_lowercase();
+        if is_chrome_ext_id_token(&low) {
+            return Some(low);
+        }
+    }
+    let normalized = url
+        .replace("%3D", "=")
+        .replace("%3d", "=")
+        .replace("%26", "&");
+    for tok in normalized.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let low = tok.to_ascii_lowercase();
+        if is_chrome_ext_id_token(&low) {
+            return Some(low);
+        }
+    }
+    None
+}
+
+fn build_crx_download_url(ext_id: &str) -> String {
+    format!(
+        "https://clients2.google.com/service/update2/crx?response=redirect&os=win&arch=x64&os_arch=x86_64&nacl_arch=x86-64&prod=chromecrx&prodchannel=unknown&prodversion=147.0.7727.55&acceptformat=crx2,crx3&x=id%3D{ext_id}%26installsource%3Dondemand%26uc"
+    )
+}
+
+fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) -> bool {
+    const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.55 Safari/537.36";
+    if let Some(parent) = out_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::remove_file(out_path);
+
+    let mut curl_cmd = std::process::Command::new("curl");
+    curl_cmd
+        .args(["-L", "-s", "-S", "--fail", "--max-redirs", "10", "-A", CHROME_UA, "-o"])
+        .arg(out_path)
+        .arg(url);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        curl_cmd.creation_flags(0x08000000);
+    }
+    let curl_ok = curl_cmd
+        .status()
+        .map(|s| s.success() && out_path.metadata().map(|m| m.len() >= min_bytes).unwrap_or(false))
+        .unwrap_or(false);
+    if curl_ok {
+        return true;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::fs::remove_file(out_path);
+        let url_esc = url.replace(''', "''");
+        let out_esc = out_path.to_string_lossy().replace(''', "''");
+        let ps_script = format!(
+            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12;              Invoke-WebRequest -Uri '{url_esc}' -OutFile '{out_esc}' -UseBasicParsing -MaximumRedirection 10              -Headers @{{'User-Agent'='{CHROME_UA}'}}"
+        );
+        let mut ps_cmd = std::process::Command::new("powershell");
+        ps_cmd
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+            .creation_flags(0x08000000);
+        let ps_ok = ps_cmd
+            .status()
+            .map(|s| s.success() && out_path.metadata().map(|m| m.len() >= min_bytes).unwrap_or(false))
+            .unwrap_or(false);
+        if ps_ok {
+            return true;
+        }
+    }
+
+    let _ = std::fs::remove_file(out_path);
+    false
 }
 
 fn main() -> wry::Result<()> {
@@ -1946,30 +2032,53 @@ fn main() -> wry::Result<()> {
                                     .unwrap_or_else(|| std::path::PathBuf::from("."));
                                 let _ = std::fs::create_dir_all(&dl_dir);
                                 let out_path = dl_dir.join(format!("{clean_id}.crx"));
-                                let crx_url = format!(
-                                    "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=132.0.0.0&acceptformat=crx2,crx3&x=id%3D{clean_id}%26uc"
+                                let crx_url = build_crx_download_url(&clean_id);
+                                if download_url_robust(&crx_url, &out_path, 100) {
+                                    let _ = dl_proxy.send_event(AppEvent::InstallExtension {
+                                        path: out_path.to_string_lossy().to_string(),
+                                    });
+                                } else {
+                                    let _ = dl_proxy.send_event(AppEvent::ShowToast {
+                                        title: "Extension Download Failed".into(),
+                                        msg: format!("Could not fetch CRX for {label}. Check network or try importing a local .crx/.zip."),
+                                    });
+                                }
+                            });
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::InstallFirefoxAddon { slug, title } => {
+                        let clean_slug: String = slug
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                            .take(80)
+                            .collect();
+                        let label = if title.trim().is_empty() { clean_slug.clone() } else { title };
+                        if !clean_slug.is_empty() {
+                            let dl_proxy = proxy.clone();
+                            let _ = proxy.send_event(AppEvent::ShowToast {
+                                title: "Downloading Add-on…".into(),
+                                msg: format!("Fetching {label} from Firefox Add-ons…"),
+                            });
+                            std::thread::spawn(move || {
+                                let dl_dir = dirs::download_dir()
+                                    .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+                                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                                let _ = std::fs::create_dir_all(&dl_dir);
+                                let out_path = dl_dir.join(format!("{clean_slug}.xpi"));
+                                let xpi_url = format!(
+                                    "https://addons.mozilla.org/firefox/downloads/latest/{clean_slug}/latest.xpi"
                                 );
-                                let status = std::process::Command::new("curl")
-                                    .args([
-                                        "-L", "-s", "-S", "--fail", "--max-redirs", "10",
-                                        "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-                                        "-o",
-                                    ])
-                                    .arg(&out_path)
-                                    .arg(&crx_url)
-                                    .status();
-                                match status {
-                                    Ok(s) if s.success() && out_path.metadata().map(|m| m.len() > 100).unwrap_or(false) => {
-                                        let _ = dl_proxy.send_event(AppEvent::InstallExtension {
-                                            path: out_path.to_string_lossy().to_string(),
-                                        });
-                                    }
-                                    _ => {
-                                        let _ = dl_proxy.send_event(AppEvent::ShowToast {
-                                            title: "Extension Download Failed".into(),
-                                            msg: format!("Could not fetch CRX for {label}. Check network or try importing a local .crx/.zip."),
-                                        });
-                                    }
+                                if download_url_robust(&xpi_url, &out_path, 100) {
+                                    let _ = dl_proxy.send_event(AppEvent::InstallExtension {
+                                        path: out_path.to_string_lossy().to_string(),
+                                    });
+                                } else {
+                                    let _ = dl_proxy.send_event(AppEvent::ShowToast {
+                                        title: "Add-on Download Failed".into(),
+                                        msg: format!("Could not fetch XPI for {label}. Check network or try importing a local .xpi/.zip."),
+                                    });
                                 }
                             });
                         }
@@ -2341,20 +2450,18 @@ fn main() -> wry::Result<()> {
                         let dl_proxy = proxy.clone();
                         std::thread::spawn(move || {
                             let out_p = std::path::PathBuf::from(&path);
-                            if let Some(parent) = out_p.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            let ok = std::process::Command::new("curl")
-                                .args([
-                                    "-L", "-s", "-S", "--fail", "--max-redirs", "10",
-                                    "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-                                    "-o",
-                                ])
-                                .arg(&out_p)
-                                .arg(&url)
-                                .status()
-                                .map(|s| s.success() && out_p.metadata().map(|m| m.len() > 0).unwrap_or(false))
-                                .unwrap_or(false);
+                            let min_bytes = if auto_install || filename.to_ascii_lowercase().ends_with(".crx") {
+                                100
+                            } else {
+                                1
+                            };
+                            let ok = if let Some(ext_id) = extract_chrome_ext_id(&url, &filename) {
+                                let canonical_crx = build_crx_download_url(&ext_id);
+                                download_url_robust(&canonical_crx, &out_p, 100)
+                                    || download_url_robust(&url, &out_p, min_bytes)
+                            } else {
+                                download_url_robust(&url, &out_p, min_bytes)
+                            };
                             let _ = dl_proxy.send_event(AppEvent::FallbackDownloadDone {
                                 url,
                                 path,
@@ -2492,7 +2599,7 @@ fn main() -> wry::Result<()> {
                         edge_ram::trim_browser_tree_ram(false);
                         let _ = proxy.send_event(AppEvent::ShowToast {
                             title: "RAM Optimized".into(),
-                            msg: "Trimmed unused working-set memory across WebView processes".into(),
+                            msg: "Trimmed unused working-set memory across Statra processes".into(),
                         });
                         needs_full_ui = false;
                         needs_layout = false;

@@ -77,9 +77,9 @@ pub fn download_single_voice(config_root: &Path, voice_id: &str) -> Result<Strin
         let pip_st = Command::new(&pip)
             .args(["install", "--quiet", "--no-cache-dir", "edge-tts"])
             .status()
-            .map_err(|e| format!("Failed to fetch Edge TTS engine: {e}"))?;
+            .map_err(|e| format!("Failed to fetch Statra TTS engine: {e}"))?;
         if !pip_st.success() {
-            return Err("Could not download Edge TTS engine (check internet connection).".into());
+            return Err("Could not download Statra TTS engine (check internet connection).".into());
         }
         venv_dir.join("bin").join("edge-tts")
     };

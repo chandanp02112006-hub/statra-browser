@@ -449,13 +449,20 @@
 
   
   /* Minimal Mode: single sleek 46px row with tabs next to a dead-center search bar */
+  #sidebar, #horiz-bar {
+    transition: background 0.45s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.35s ease;
+  }
   body.minimal-mode #horiz-bar {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) minmax(250px, 440px) minmax(0, 1fr);
     align-items: center;
     gap: 8px;
-    padding: 4px 10px;
+    padding: 4px 104px 4px 10px;
     flex-direction: unset !important;
+  }
+  body.minimal-mode .hz-nav-left,
+  body.minimal-mode .hz-center-group {
+    display: none !important;
   }
   body.minimal-mode .hz-row1 {
     grid-column: 1;
@@ -519,7 +526,7 @@
   body.density-single .hz-row2 { display: contents !important; }
   body.density-single .hz-nav-left { display: none; }
   body.density-single .hz-center-group { grid-column: 2; justify-self: center; width: 100%; }
-  body.density-single .hz-tools { grid-column: 3; justify-self: end; }
+  body.density-single .hz-tools { grid-column: 3; justify-self: end; min-width: 0; overflow: hidden; }
   body.density-single .hz-url-wrap { min-width: 160px; height: 27px; padding: 0 8px; background: rgba(255,255,255,0.065); border-color: rgba(255,255,255,0.10); }
   body.density-single .hz-url-wrap input { font-size: 11.5px; }
   body.density-single .hz-tab { height: 27px; padding: 0 8px; font-size: 11.5px; min-width: 72px; max-width: 165px; background: rgba(255,255,255,0.035); }
@@ -1473,6 +1480,8 @@
       const bar = document.getElementById("horiz-bar");
       const r1 = bar && bar.querySelector(".hz-row1");
       const r2 = bar && bar.querySelector(".hz-row2");
+      const navLeft = r2 && r2.querySelector(".hz-nav-left");
+      const centerGroup = r2 && r2.querySelector(".hz-center-group");
       const bf = document.getElementById("hz-bf");
       const rel = document.getElementById("hz-btn-reload");
       const urlWrap = bar && bar.querySelector(".hz-url-wrap");
@@ -1483,9 +1492,13 @@
         if (rel.parentElement !== r1) r1.insertBefore(rel, tabsWrap);
         if (urlWrap.parentElement !== bar) bar.insertBefore(urlWrap, r2);
       } else {
-        if (bf.parentElement !== r2) r2.insertBefore(bf, r2.firstChild);
-        if (rel.parentElement !== r2) r2.insertBefore(rel, bf.nextSibling);
-        if (urlWrap.parentElement !== r2) r2.insertBefore(urlWrap, rel.nextSibling);
+        if (navLeft) {
+          if (bf.parentElement !== navLeft) navLeft.insertBefore(bf, navLeft.firstChild);
+          if (rel.parentElement !== navLeft) navLeft.appendChild(rel);
+        }
+        if (centerGroup && urlWrap.parentElement !== centerGroup) {
+          centerGroup.appendChild(urlWrap);
+        }
       }
     })(isMinimal);
     document.body.classList.toggle("show-status-bar", !!viv.show_status_bar);

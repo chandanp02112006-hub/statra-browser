@@ -762,9 +762,17 @@ fn main() -> wry::Result<()> {
     let tts_ctrl = TtsController::new();
 
     let sidebar_proxy = proxy.clone();
+    let ext_root_dir = storage.root.join("extensions");
+    let _ = std::fs::create_dir_all(&ext_root_dir);
     let sidebar_builder = {
         let b = WebViewBuilder::new_with_web_context(web_contexts.get_mut("shared").expect("shared context"))
             .with_background_color(DARK_BG);
+        #[cfg(target_os = "windows")]
+        let b = {
+            use wry::WebViewBuilderExtWindows;
+            b.with_browser_extensions_enabled(true)
+                .with_extensions_path(ext_root_dir.clone())
+        };
         #[cfg(target_os = "linux")]
         let b = b.with_transparent(true);
         b
@@ -821,9 +829,19 @@ fn main() -> wry::Result<()> {
             let shared_ctx = web_ctxs
                 .entry("shared".to_string())
                 .or_insert_with(|| WebContext::new(Some(profiles_root.join("shared"))));
-            let builder = WebViewBuilder::new_with_web_context(shared_ctx)
+            let mut builder = WebViewBuilder::new_with_web_context(shared_ctx)
                 .with_background_color(DARK_BG)
-                .with_html(html)
+                .with_html(html);
+            #[cfg(target_os = "windows")]
+            {
+                use wry::WebViewBuilderExtWindows;
+                let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
+                let _ = std::fs::create_dir_all(&ext_dir);
+                builder = builder
+                    .with_browser_extensions_enabled(true)
+                    .with_extensions_path(ext_dir);
+            }
+            let builder = builder
                 .with_initialization_script(PAGE_INJECT_JS)
                 .with_bounds(Rect {
                     position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
@@ -855,12 +873,17 @@ fn main() -> wry::Result<()> {
             url.to_string()
         };
 
-        let init_js = format!(
-            "{}\n{}\n{}",
-            shields_ref.build_shields_script(shield_cfg, block_yt_shorts_spawn.load(std::sync::atomic::Ordering::Relaxed)),
-            mods_ref.build_page_init_script(),
-            PAGE_INJECT_JS
-        );
+        let is_native_ext_page = upgraded.starts_with("chrome-extension://") || upgraded.starts_with("edge-extension://");
+        let init_js = if is_native_ext_page {
+            String::new()
+        } else {
+            format!(
+                "{}\n{}\n{}",
+                shields_ref.build_shields_script(shield_cfg, block_yt_shorts_spawn.load(std::sync::atomic::Ordering::Relaxed)),
+                mods_ref.build_page_init_script(),
+                PAGE_INJECT_JS
+            )
+        };
 
         let dl_start_proxy = spawn_proxy.clone();
         let dl_done_proxy = spawn_proxy.clone();
@@ -875,8 +898,21 @@ fn main() -> wry::Result<()> {
         let mut builder = WebViewBuilder::new_with_web_context(ctx)
             .with_background_color(DARK_BG)
             .with_url(&upgraded)
-            .with_incognito(private || incognito)
-            .with_initialization_script(&init_js)
+            .with_incognito(private || incognito);
+        #[cfg(target_os = "windows")]
+        {
+            use wry::WebViewBuilderExtWindows;
+            let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
+            let _ = std::fs::create_dir_all(&ext_dir);
+            builder = builder.with_browser_extensions_enabled(true);
+            if !(private || incognito) {
+                builder = builder.with_extensions_path(ext_dir);
+            }
+        }
+        if !init_js.is_empty() {
+            builder = builder.with_initialization_script(&init_js);
+        }
+        builder = builder
             .with_bounds(Rect {
                 position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
                 size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
@@ -989,6 +1025,10 @@ fn main() -> wry::Result<()> {
             .with_new_window_req_handler({
                 let nw_proxy = spawn_proxy.clone();
                 move |req_url, _features| {
+                    if req_url.starts_with("chrome-extension://") || req_url.starts_with("edge-extension://") {
+                        let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                        return wry::NewWindowResponse::Deny;
+                    }
                     if req_url.starts_with("http://") || req_url.starts_with("https://") {
                         let low = req_url.to_ascii_lowercase();
                         let is_dl = low.contains("clients2.google.com/service/update2/crx")
@@ -1005,10 +1045,18 @@ fn main() -> wry::Result<()> {
                             || low.contains("protonvpn.")
                             || low.contains("accounts.google.")
                             || low.contains("login.microsoftonline.")
+                            || low.contains("bitwarden.")
+                            || low.contains("1password.")
+                            || low.contains("dashlane.")
+                            || low.contains("lastpass.")
+                            || low.contains("auth0.")
+                            || low.contains("okta.")
                             || low.contains("oauth")
                             || low.contains("/signin")
                             || low.contains("/login")
-                            || low.contains("/auth");
+                            || low.contains("/auth")
+                            || low.contains("/sso")
+                            || low.contains("/authorize");
                         if is_auth {
                             return wry::NewWindowResponse::Allow;
                         }
@@ -3545,7 +3593,15 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
-                                    let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
+                                    #[cfg(target_os = "windows")]
+                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir)
+                                        .map(|nid| format!("chrome-extension://{nid}/{pop_clean}"));
+                                    #[cfg(not(target_os = "windows"))]
+                                    let native_ext_url: Option<String> = None;
+
+                                    let ext_url = if let Some(u) = native_ext_url {
+                                        u
+                                    } else if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
                                         format!("http://localhost:{port}/{pop_clean}?__statra_ext={}", ex.id)
                                     } else {
                                         let raw_p = full.to_string_lossy().replace("\\", "/");
@@ -3810,6 +3866,8 @@ fn main() -> wry::Result<()> {
                         save_session = true;
                     }
                     AppEvent::SetCustomGradient { css, colors, angle, accent } => {
+                        let has_grad = !css.trim().is_empty();
+                        let css_clone = css.clone();
                         storage.data.custom_gradient_css = css;
                         storage.data.custom_gradient_colors = colors;
                         storage.data.custom_gradient_angle = angle;
@@ -3822,6 +3880,15 @@ fn main() -> wry::Result<()> {
                         if let Ok(tb_json) = serde_json::to_string(&theme_border_css(&storage)) {
                             for wv in tab_views.values() {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_THEME_BORDER && window.__ZEN_SET_THEME_BORDER({tb_json});"));
+                            }
+                        }
+                        if has_grad {
+                            if let (Some(aid), Ok(css_json)) = (state.active_tab, serde_json::to_string(&css_clone)) {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "(function(bg){{var o=document.getElementById('__statra_theme_pulse');if(o)o.remove();o=document.createElement('div');o.id='__statra_theme_pulse';o.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483645;opacity:0.32;transition:opacity 0.55s ease,transform 0.55s ease;transform:scale(0.97);background:'+bg+';';(document.body||document.documentElement).appendChild(o);requestAnimationFrame(function(){{o.style.opacity='0';o.style.transform='scale(1.03)';}});setTimeout(function(){{if(o&&o.parentNode)o.remove();}},600);}})({css_json});"
+                                    ));
+                                }
                             }
                         }
                         last_sidebar_json.clear();

@@ -439,7 +439,14 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return "statra://flags".to_string();
     }
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("chrome-extension://")
+        || trimmed.starts_with("edge-extension://")
+        || trimmed.starts_with("moz-extension://")
+        || trimmed.starts_with("file://")
+        || trimmed.starts_with("about:")
+    {
         return trimmed.to_string();
     }
     if trimmed.contains('.') && !trimmed.contains(' ') {

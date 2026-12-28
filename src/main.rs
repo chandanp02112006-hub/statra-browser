@@ -3391,7 +3391,7 @@ fn main() -> wry::Result<()> {
                             if !ex.install_dir.is_empty() && !pop.is_empty() {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
-                                    let raw_p = full.to_string_lossy().replace('\', "/");
+                                    let raw_p = full.to_string_lossy().replace("\\", "/");
                                     let file_url = if raw_p.starts_with('/') {
                                         format!("file://{raw_p}")
                                     } else {

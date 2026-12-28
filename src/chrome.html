@@ -26,14 +26,15 @@
   }
 
   body.compact-collapsed #sidebar { display: none !important; border: none !important; }
-  body.compact-collapsed #horiz-bar { background: transparent !important; border: none !important; box-shadow: none !important; }
+  body.compact-collapsed #horiz-bar { display: none !important; background: transparent !important; border: none !important; box-shadow: none !important; }
   #compact-handle {
-    display: none; height: 100%; width: 100%;
+    display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+    height: 100%; width: 100%; z-index: 9999;
     background: transparent;
     border: none;
-    cursor: default; align-items: center; justify-content: center;
+    cursor: pointer; align-items: center; justify-content: center;
   }
-  body.compact-collapsed #compact-handle { display: flex; }
+  body.compact-collapsed #compact-handle { display: flex !important; }
   #compact-handle:hover { background: transparent; }
 
   #load-bar { position: fixed; top: 0; left: 0; right: 0; height: 3px; opacity: 0; transition: opacity 0.2s; z-index: 40; }
@@ -376,7 +377,7 @@
   /* Horizontal Top Bar Mode (clean Chrome/Edge style following current Zen theme, ZERO overlap) */
   #horiz-bar { display: none; width: 100%; height: 100%; background: var(--zen-bg); flex-direction: column; justify-content: space-between; padding: 4px 10px 5px; box-sizing: border-box; overflow: hidden; border-bottom: 1px solid rgba(255,255,255,0.09); }
   body.layout-horizontal #sidebar { display: none !important; }
-  body.layout-horizontal #compact-handle { width: 100vw; height: 2px; top: 0; left: 0; right: 0; bottom: auto; background: transparent; border: none; }
+  body.layout-horizontal #compact-handle { width: 100vw; height: 8px; top: 0; left: 0; right: 0; bottom: auto; background: transparent; border: none; }
   body.layout-horizontal #compact-handle::after { display: none; }
   body.layout-horizontal #horiz-bar { display: flex !important; position: relative; }
   body.layout-horizontal.compact-collapsed #horiz-bar > * { opacity: 0; pointer-events: none; }
@@ -427,7 +428,7 @@
   }
   body.layout-right #compact-handle { left: auto; right: 0; }
   body.layout-right #sidebar { border-right: none; border-left: 1px solid rgba(255,255,255,0.09); }
-  body.layout-bottom #compact-handle { top: auto; bottom: 0; left: 0; right: 0; width: 100vw; height: 2px; background: transparent; border: none; }
+  body.layout-bottom #compact-handle { top: auto; bottom: 0; left: 0; right: 0; width: 100vw; height: 8px; background: transparent; border: none; }
   body.layout-bottom #horiz-bar { border-bottom: none; border-top: 1px solid rgba(255,255,255,0.09); }
   body.addr-bottom #horiz-bar { flex-direction: column-reverse; }
   #sidebar #url-row { order: 0; }
@@ -596,6 +597,7 @@
 
   <div id="compact-handle" title="Hover or click to reveal sidebar (Ctrl+B to pin)"
        onmouseenter="send({cmd:'compact_peek', peek:true})"
+       onmousemove="if(LAST_STATE && LAST_STATE.compact_mode && !LAST_STATE.compact_peek) send({cmd:'compact_peek', peek:true})"
        onclick="send({cmd:'toggle_compact'})">
   </div>
 

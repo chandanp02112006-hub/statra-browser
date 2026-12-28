@@ -83,7 +83,7 @@ fn horiz_bar_height(v: &VivaldiConfig) -> f64 {
     };
     base + bm_extra
 }
-const COMPACT_HANDLE_WIDTH: f64 = 2.0;
+const COMPACT_HANDLE_WIDTH: f64 = 8.0;
 const DARK_BG: (u8, u8, u8, u8) = (14, 14, 22, 255);
 const CHROME_HTML: &str = include_str!("chrome.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");

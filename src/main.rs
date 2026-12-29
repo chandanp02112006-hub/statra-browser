@@ -173,6 +173,8 @@ enum AppEvent {
     SyncRestored { data: Box<PersistedData> },
     ReadAloud { text: String },
     ReadActivePage,
+    RaAutonextArm { config: String },
+    RaStateChanged { active: bool },
     TtsFallback { text: String },
     AskAi { prompt: String },
     SummarizeActivePage,
@@ -760,6 +762,7 @@ fn main() -> wry::Result<()> {
     let mut switcher_index: usize = 1;
     let mut switcher_ids: Vec<u64> = Vec::new();
     let tts_ctrl = TtsController::new();
+    let mut ra_autonext_tabs: HashMap<u64, String> = HashMap::new();
 
     let sidebar_proxy = proxy.clone();
     let ext_root_dir = storage.root.join("extensions");
@@ -1099,21 +1102,140 @@ fn main() -> wry::Result<()> {
             w
         };
         #[cfg(not(target_os = "linux"))]
-        let wv = match builder.build_as_child(&*spawn_win) {
-            Ok(w) => w,
-            Err(_) => {
-                let mut fb = WebViewBuilder::new_with_web_context(&mut *ctx)
-                    .with_background_color(DARK_BG)
-                    .with_url(&upgraded)
-                    .with_incognito(private || incognito)
-                    .with_bounds(Rect {
-                        position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
-                        size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
-                    });
-                if !init_js.is_empty() {
-                    fb = fb.with_initialization_script(&init_js);
+        let wv = {
+            let first_try = builder.build_as_child(&*spawn_win);
+            match first_try {
+                Ok(w) => {
+                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
+                        let _ = w.load_url(&upgraded);
+                    }
+                    w
                 }
-                fb.build_as_child(&*spawn_win)?
+                Err(first_err) => {
+                    let fb_ipc = spawn_proxy.clone();
+                    let fb_load = spawn_proxy.clone();
+                    let mut fb = WebViewBuilder::new_with_web_context(&mut *ctx)
+                        .with_background_color(DARK_BG)
+                        .with_url(&upgraded)
+                        .with_incognito(private || incognito)
+                        .with_bounds(Rect {
+                            position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                            size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+                        })
+                        .with_ipc_handler(move |req| {
+                            if let Ok(mut ev) = serde_json::from_str::<AppEvent>(req.body()) {
+                                match &mut ev {
+                                    AppEvent::ShieldBlocked { tab_id: tid } => *tid = tab_id,
+                                    AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
+                                    AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
+                                    AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                                    _ => {}
+                                }
+                                let _ = fb_ipc.send_event(ev);
+                            }
+                        })
+                        .with_on_page_load_handler(move |ev, url| match ev {
+                            wry::PageLoadEvent::Started => { let _ = fb_load.send_event(AppEvent::PageStarted { tab_id, url }); }
+                            wry::PageLoadEvent::Finished => { let _ = fb_load.send_event(AppEvent::PageLoaded { tab_id }); }
+                        });
+                    #[cfg(target_os = "windows")]
+                    {
+                        use wry::WebViewBuilderExtWindows;
+                        fb = fb.with_browser_extensions_enabled(true);
+                    }
+                    if !init_js.is_empty() {
+                        fb = fb.with_initialization_script(&init_js);
+                    }
+                    match fb.build_as_child(&*spawn_win) {
+                        Ok(w) => {
+                            if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
+                                let _ = w.load_url(&upgraded);
+                            }
+                            w
+                        }
+                        Err(_) => {
+                            let safe_key = format!("{profile_key}_safe");
+                            let safe_dir = profiles_root.join(&safe_key);
+                            let _ = std::fs::create_dir_all(&safe_dir);
+                            let safe_ctx = web_ctxs
+                                .entry(safe_key)
+                                .or_insert_with(|| WebContext::new(Some(safe_dir)));
+                            let fb2_ipc = spawn_proxy.clone();
+                            let fb2_load = spawn_proxy.clone();
+                            let mut fb2 = WebViewBuilder::new_with_web_context(&mut *safe_ctx)
+                                .with_background_color(DARK_BG)
+                                .with_url(&upgraded)
+                                .with_incognito(private || incognito)
+                                .with_bounds(Rect {
+                                    position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                                    size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+                                })
+                                .with_ipc_handler(move |req| {
+                                    if let Ok(mut ev) = serde_json::from_str::<AppEvent>(req.body()) {
+                                        match &mut ev {
+                                            AppEvent::ShieldBlocked { tab_id: tid } => *tid = tab_id,
+                                            AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
+                                            AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
+                                            AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                                            _ => {}
+                                        }
+                                        let _ = fb2_ipc.send_event(ev);
+                                    }
+                                })
+                                .with_on_page_load_handler(move |ev, url| match ev {
+                                    wry::PageLoadEvent::Started => { let _ = fb2_load.send_event(AppEvent::PageStarted { tab_id, url }); }
+                                    wry::PageLoadEvent::Finished => { let _ = fb2_load.send_event(AppEvent::PageLoaded { tab_id }); }
+                                });
+                            if !init_js.is_empty() {
+                                fb2 = fb2.with_initialization_script(&init_js);
+                            }
+                            match fb2.build_as_child(&*spawn_win) {
+                                Ok(w) => {
+                                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
+                                        let _ = w.load_url(&upgraded);
+                                    }
+                                    w
+                                }
+                                Err(_) => {
+                                    let _ = spawn_proxy.send_event(AppEvent::ShowToast {
+                                        title: "Page Recovery".into(),
+                                        msg: format!("Recovered tab in safe WebView ({first_err})"),
+                                    });
+                                    let fb3_ipc = spawn_proxy.clone();
+                                    let fb3_load = spawn_proxy.clone();
+                                    let w = WebViewBuilder::new()
+                                        .with_background_color(DARK_BG)
+                                        .with_url(&upgraded)
+                                        .with_bounds(Rect {
+                                            position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                                            size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+                                        })
+                                        .with_ipc_handler(move |req| {
+                                            if let Ok(mut ev) = serde_json::from_str::<AppEvent>(req.body()) {
+                                                match &mut ev {
+                                                    AppEvent::ShieldBlocked { tab_id: tid } => *tid = tab_id,
+                                                    AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
+                                                    AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
+                                                    AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                                                    _ => {}
+                                                }
+                                                let _ = fb3_ipc.send_event(ev);
+                                            }
+                                        })
+                                        .with_on_page_load_handler(move |ev, url| match ev {
+                                            wry::PageLoadEvent::Started => { let _ = fb3_load.send_event(AppEvent::PageStarted { tab_id, url }); }
+                                            wry::PageLoadEvent::Finished => { let _ = fb3_load.send_event(AppEvent::PageLoaded { tab_id }); }
+                                        })
+                                        .build_as_child(&*spawn_win)?;
+                                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
+                                        let _ = w.load_url(&upgraded);
+                                    }
+                                    w
+                                }
+                            }
+                        }
+                    }
+                }
             }
         };
         Ok(wv)
@@ -1833,14 +1955,39 @@ fn main() -> wry::Result<()> {
                     AppEvent::Reload => {
                         if let Some(id) = state.active_tab {
                             shields.reset_tab(id);
-                            if let Some(t) = state.active_tab_mut() {
+                            let tab_meta = state.tabs.iter_mut().find(|t| t.id == id).map(|t| {
                                 t.loading = true;
-                            }
+                                t.unloaded = false;
+                                (t.url.clone(), t.private, t.workspace_id.clone())
+                            });
                             if let Some(wv) = tab_views.get(&id) {
-                                let _ = wv.evaluate_script("location.reload()");
+                                let cur_url = wv.url().unwrap_or_default();
+                                if let Some((ref target_url, _, _)) = tab_meta {
+                                    if (target_url.starts_with("http://") || target_url.starts_with("https://"))
+                                        && (cur_url.is_empty() || cur_url == "about:blank")
+                                    {
+                                        let _ = wv.load_url(target_url);
+                                    } else {
+                                        let _ = wv.evaluate_script("location.reload()");
+                                    }
+                                } else {
+                                    let _ = wv.evaluate_script("location.reload()");
+                                }
+                                needs_layout = false;
+                            } else if let Some((url, private, ws_id)) = tab_meta {
+                                let pkey = profile_key_for(&state, &ws_id);
+                                let cfg = storage.shield_for(&extract_host(&url));
+                                if let Ok(wv) = spawn_tab_view(
+                                    id, &url, private, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(id, wv);
+                                }
+                                needs_layout = true;
                             }
+                        } else {
+                            needs_layout = false;
                         }
-                        needs_layout = false;
                     }
                     AppEvent::SwitchWorkspace { id } => {
                         state.active_workspace = id.clone();
@@ -1851,7 +1998,7 @@ fn main() -> wry::Result<()> {
                         if let Some(first) = state.workspace_tabs().first().cloned() {
                             state.active_tab = Some(first.id);
                             state.touch_mru(first.id);
-                            if first.unloaded && !tab_views.contains_key(&first.id) {
+                            if !tab_views.contains_key(&first.id) {
                                 if let Some(t) = state.tabs.iter_mut().find(|t| t.id == first.id) {
                                     t.unloaded = false;
                                 }
@@ -2496,12 +2643,30 @@ fn main() -> wry::Result<()> {
                     AppEvent::ReadActivePage => {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
-                                let _ = wv.evaluate_script(
-                                    "if(window.ipc) window.ipc.postMessage(JSON.stringify({cmd:'read_aloud', text:(document.body.innerText||'').trim().slice(0,2200)}));"
+                                let rate = storage.data.tts.rate.clamp(0.5, 3.0);
+                                let voice_json = serde_json::to_string(&storage.data.tts.edge_voice).unwrap_or_else(|_| "\"\"".into());
+                                let script = format!(
+                                    "if(window.__STATRA_READ_ALOUD_TOGGLE){{window.__STATRA_READ_ALOUD_TOGGLE({{rate:{rate},voice:{voice_json}}});}}else if(window.ipc){{window.ipc.postMessage(JSON.stringify({{cmd:'read_aloud', text:(document.body.innerText||'').trim().slice(0,2200)}}));}}"
                                 );
+                                let _ = wv.evaluate_script(&script);
                             }
                         }
                         needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RaAutonextArm { config } => {
+                        if let Some(id) = state.active_tab {
+                            if config.is_empty() {
+                                ra_autonext_tabs.remove(&id);
+                            } else {
+                                ra_autonext_tabs.insert(id, config);
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RaStateChanged { active } => {
+                        state.tts_playing = active;
                         needs_layout = false;
                     }
                     AppEvent::TtsFallback { text } => {
@@ -2628,6 +2793,13 @@ fn main() -> wry::Result<()> {
                             let ext_css = storage.combined_extensions_css(&host);
                             if let Ok(css_json) = serde_json::to_string(&ext_css) {
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_APPLY_EXT_CSS({css_json});"));
+                            }
+                            if let Some(ra_cfg) = ra_autonext_tabs.remove(&tab_id) {
+                                if let Ok(escaped_cfg) = serde_json::to_string(&ra_cfg) {
+                                    let _ = wv.evaluate_script(&format!(
+                                        "setTimeout(function(){{if(window.__STATRA_READ_ALOUD_AUTOSTART)window.__STATRA_READ_ALOUD_AUTOSTART({escaped_cfg});}},650);"
+                                    ));
+                                }
                             }
                         }
                     }
@@ -3431,7 +3603,8 @@ fn main() -> wry::Result<()> {
                                 state.active_tab = Some(existing_id);
                                 state.touch_mru(existing_id);
                                 if let Some((was_unloaded, url, ws_id)) = wake {
-                                    if was_unloaded && !tab_views.contains_key(&existing_id) {
+                                    let _ = was_unloaded;
+                                    if !tab_views.contains_key(&existing_id) {
                                         let pkey = profile_key_for(&state, &ws_id);
                                         let cfg = storage.shield_for(&extract_host(&url));
                                         if let Ok(wv) = spawn_tab_view(
@@ -3451,6 +3624,9 @@ fn main() -> wry::Result<()> {
                                 let tab = state.alloc_tab(final_url.clone(), ess.title.clone(), false);
                                 if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
                                     t.essential_id = Some(id);
+                                    if final_url.starts_with("http://") || final_url.starts_with("https://") {
+                                        t.loading = true;
+                                    }
                                 }
                                 if let Ok(wv) = spawn_tab_view(
                                     tab.id, &final_url, false, &pkey, &profiles_dir,

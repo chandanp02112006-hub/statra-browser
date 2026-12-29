@@ -234,7 +234,7 @@ pub fn default_shortcuts() -> Vec<ShortcutEntry> {
         ("toggle_split", "Toggle Split View", "Statra UI", "Ctrl+Alt+S"),
         ("new_incognito", "New Incognito Window", "Window", "Ctrl+Shift+N"),
         ("open_settings", "Open Statra Settings", "Window", "Ctrl+,"),
-        ("read_aloud", "Read Aloud Active Page", "AI & Audio", "Ctrl+Shift+R"),
+        ("read_aloud", "Read Aloud Active Page", "AI & Audio", "Ctrl+Shift+U"),
         ("ai_summarize", "AI Summarize Page", "AI & Audio", "Ctrl+Shift+A"),
         ("quick_notes", "Quick Notes Scratchpad", "Statra UI", "Alt+N"),
         ("task_manager", "Tab Task Manager (RAM)", "Tools", "Shift+Escape"),
@@ -803,6 +803,12 @@ impl Storage {
             for def in default_shortcuts() {
                 if !data.shortcuts.iter().any(|s| s.id == def.id) {
                     data.shortcuts.push(def);
+                }
+            }
+            if let Some(ra) = data.shortcuts.iter_mut().find(|s| s.id == "read_aloud") {
+                ra.default_keys = "Ctrl+Shift+U".into();
+                if ra.keys.eq_ignore_ascii_case("Ctrl+Shift+R") || ra.keys.trim().is_empty() {
+                    ra.keys = "Ctrl+Shift+U".into();
                 }
             }
         }

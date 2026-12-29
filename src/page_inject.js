@@ -77,16 +77,32 @@
       .pop-close { background:transparent; border:none; color:#9ca3af; cursor:pointer; font-size:16px; }
       .pop-body { max-height:260px; overflow-y:auto; white-space:pre-wrap; color:#d1d5db; }
 
-      /* Floating Read-Aloud Controller Bar */
-      .tts-bar { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); min-width:380px; max-width:min(620px,92vw); background:rgba(20,22,28,0.96); backdrop-filter:blur(18px); border:1px solid rgba(255,255,255,0.16); border-radius:16px; padding:10px 14px; box-shadow:0 18px 50px rgba(0,0,0,0.72); pointer-events:auto; color:#f3f4f6; display:flex; flex-direction:column; gap:8px; }
-      .tts-row { display:flex; align-items:center; gap:8px; }
-      .tts-btn { width:32px; height:32px; border-radius:9px; border:1px solid rgba(255,255,255,0.1); background:rgba(255,255,255,0.06); color:#f3f4f6; cursor:pointer; font-size:14px; display:flex; align-items:center; justify-content:center; }
+      /* Floating Read-Aloud Controller Bar (Full Controls + Highlight + Auto-Scroll + Auto-Next) */
+      .tts-bar { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); width:min(760px,95vw); background:rgba(16,18,24,0.96); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.15); border-radius:16px; padding:10px 14px; box-shadow:0 22px 60px rgba(0,0,0,0.78); pointer-events:auto; color:#f3f4f6; display:flex; flex-direction:column; gap:8px; animation:fadeIn .16s ease; }
+      .tts-row { display:flex; align-items:center; gap:6px; flex-wrap:nowrap; }
+      .tts-controls-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:6px; border-top:1px solid rgba(255,255,255,0.08); }
+      .tts-btn { min-width:30px; height:30px; padding:0 6px; border-radius:8px; border:1px solid rgba(255,255,255,0.1); background:rgba(255,255,255,0.06); color:#f3f4f6; cursor:pointer; font-size:13px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; transition:background .12s, border-color .12s; }
       .tts-btn:hover { background:rgba(255,255,255,0.15); }
-      .tts-btn.primary { background:#38bdf8; color:#091018; border-color:transparent; font-weight:700; }
+      .tts-btn.primary { background:#38bdf8; color:#091018; border-color:transparent; font-weight:700; min-width:34px; }
+      .tts-btn.primary:hover { background:#7dd3fc; }
       .tts-btn.danger:hover { background:rgba(239,68,68,0.28); color:#fca5a5; }
+      .tts-pill { height:26px; padding:0 9px; border-radius:99px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#d1d5db; cursor:pointer; font-size:11.5px; font-weight:500; display:inline-flex; align-items:center; gap:5px; white-space:nowrap; transition:all .12s; }
+      .tts-pill:hover { background:rgba(255,255,255,0.13); color:#fff; }
+      .tts-pill.on { background:rgba(56,189,248,0.2); border-color:rgba(56,189,248,0.55); color:#7dd3fc; }
+      .tts-pill.warn { background:rgba(250,204,21,0.18); border-color:rgba(250,204,21,0.5); color:#fde047; }
+      .tts-spd { display:inline-flex; align-items:center; gap:2px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1); border-radius:99px; padding:1px 4px; height:26px; }
+      .tts-spd button { background:transparent; border:none; color:#e5e7eb; cursor:pointer; width:20px; height:20px; border-radius:50%; font-size:13px; display:flex; align-items:center; justify-content:center; }
+      .tts-spd button:hover { background:rgba(255,255,255,0.14); }
+      .tts-spd span { font-size:11.5px; font-weight:600; min-width:34px; text-align:center; color:#f9fafb; }
+      .tts-sel { height:26px; max-width:175px; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.12); border-radius:8px; color:#f3f4f6; font-size:11.5px; padding:0 6px; outline:none; cursor:pointer; }
+      .tts-sel option { background:#14161c; color:#f3f4f6; }
+      .tts-vol { display:inline-flex; align-items:center; gap:4px; font-size:11.5px; color:#d1d5db; }
+      .tts-vol input { width:58px; accent-color:#38bdf8; cursor:pointer; }
       .tts-meta { flex:1; min-width:0; }
       .tts-snippet { font-size:12px; color:#e5e7eb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .tts-sub { font-size:10.5px; color:#9ca3af; display:flex; gap:8px; margin-top:2px; }
+      .tts-sub { font-size:10.5px; color:#9ca3af; display:flex; gap:8px; margin-top:2px; align-items:center; }
+      .tts-prog-wrap { width:100%; height:5px; background:rgba(255,255,255,0.1); border-radius:99px; overflow:hidden; cursor:pointer; position:relative; }
+      .tts-prog-fill { height:100%; background:linear-gradient(90deg,#38bdf8,#818cf8); border-radius:99px; transition:width .2s ease; }
 
       /* Zen/Arc Extensions & Site Control Popover (image_ff2b54.png) */
       .ext-wrap { position:fixed; top:12px; left:12px; width:284px; background:rgba(24,25,28,0.98); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.13); border-radius:16px; padding:12px; box-shadow:0 24px 70px rgba(0,0,0,0.78); pointer-events:auto; color:#f3f4f6; font-size:13px; }
@@ -327,13 +343,902 @@
     sh.appendChild(p);
   };
 
-  // 4. Floating Read-Aloud Controller Bar (Edge TTS + Web Speech fallback)
+  // 4. Statra Read Aloud Engine (Paragraph + Word-by-Word Highlight, Auto-Scroll, Auto-Next Page, Full Controls)
   let wsChunks = [];
   let wsIdx = 0;
   let wsPaused = false;
   let wsActive = false;
 
+  const RA_PREFS_KEY = '__statra_ra_prefs_v1';
+  const RA_AUTONEXT_KEY = '__statra_ra_autonext_v1';
+
+  function loadRaPrefs() {
+    const def = { mode: 'both', autoScroll: true, autoNext: true, rate: 1.0, volume: 1.0, voiceName: '', expanded: true };
+    try {
+      const raw = localStorage.getItem(RA_PREFS_KEY);
+      if (raw) return Object.assign(def, JSON.parse(raw));
+    } catch (_) {}
+    return def;
+  }
+
+  function saveRaPrefs(p) {
+    try { localStorage.setItem(RA_PREFS_KEY, JSON.stringify(p)); } catch (_) {}
+  }
+
+  const ra = {
+    active: false,
+    paused: false,
+    blocks: [],
+    blockIdx: 0,
+    sentIdx: 0,
+    prefs: loadRaPrefs(),
+    wordTimer: null,
+    nextTimer: null,
+    nextCountdown: 0,
+    currentWordMap: null,
+    currentWordRange: null,
+    currentSentOffset: 0,
+    currentEl: null,
+    utterance: null,
+    gen: 0,
+    boundarySeen: false,
+    nextTarget: null,
+    scrollBound: false,
+  };
+
+  function ensureRaDocStyle() {
+    let st = document.getElementById('__statra_ra_style');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = '__statra_ra_style';
+      st.textContent = `
+        .statra-ra-para {
+          background: rgba(56, 189, 248, 0.16) !important;
+          box-shadow: inset 3px 0 0 #38bdf8, 0 0 0 2px rgba(56, 189, 248, 0.14) !important;
+          border-radius: 6px !important;
+          transition: background 0.2s ease, box-shadow 0.2s ease !important;
+        }
+        #__statra_ra_word_layer {
+          position: fixed;
+          inset: 0;
+          pointer-events: none;
+          z-index: 2147483645;
+          overflow: hidden;
+        }
+        .statra-ra-word-box {
+          position: fixed;
+          background: rgba(250, 204, 21, 0.36);
+          border-bottom: 2px solid #facc15;
+          border-radius: 4px;
+          pointer-events: none;
+          transition: left 45ms linear, top 45ms linear, width 45ms linear, height 45ms linear;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    let layer = document.getElementById('__statra_ra_word_layer');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = '__statra_ra_word_layer';
+      document.documentElement.appendChild(layer);
+    }
+    return layer;
+  }
+
+  function clearRaWordBox() {
+    const layer = document.getElementById('__statra_ra_word_layer');
+    if (layer) {
+      while (layer.firstChild) layer.removeChild(layer.firstChild);
+    }
+    ra.currentWordRange = null;
+  }
+
+  function clearRaHighlights() {
+    if (ra.currentEl) {
+      try { ra.currentEl.classList.remove('statra-ra-para'); } catch (_) {}
+      ra.currentEl = null;
+    }
+    document.querySelectorAll('.statra-ra-para').forEach((el) => el.classList.remove('statra-ra-para'));
+    clearRaWordBox();
+  }
+
+  function renderWordBoxFromRange(range) {
+    const layer = ensureRaDocStyle();
+    while (layer.firstChild) layer.removeChild(layer.firstChild);
+    if (!range || ra.prefs.mode === 'paragraph') return;
+    try {
+      const rects = range.getClientRects();
+      let firstRect = null;
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width < 1 || r.height < 1) continue;
+        if (!firstRect) firstRect = r;
+        const box = document.createElement('div');
+        box.className = 'statra-ra-word-box';
+        box.style.left = (r.left - 2) + 'px';
+        box.style.top = (r.top - 1) + 'px';
+        box.style.width = (r.width + 4) + 'px';
+        box.style.height = (r.height + 2) + 'px';
+        layer.appendChild(box);
+      }
+      if (firstRect && ra.prefs.autoScroll) {
+        const vh = window.innerHeight || 800;
+        if (firstRect.bottom > vh * 0.78 || firstRect.top < vh * 0.14) {
+          window.scrollBy({ top: firstRect.top - vh * 0.42, behavior: 'smooth' });
+        }
+      }
+    } catch (_) {}
+  }
+
+  function syncWordBoxPosition() {
+    if (!ra.active || !ra.currentWordRange) return;
+    renderWordBoxFromRange(ra.currentWordRange);
+  }
+
+  function bindRaScrollSync() {
+    if (ra.scrollBound) return;
+    ra.scrollBound = true;
+    window.addEventListener('scroll', syncWordBoxPosition, { passive: true });
+    window.addEventListener('resize', syncWordBoxPosition, { passive: true });
+  }
+
+  function splitIntoSentences(text) {
+    const out = [];
+    const re = /[^.!?\n]+(?:[.!?]+["')\]\s]*|\n+|$)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const raw = m[0];
+      const trimmed = raw.trim();
+      if (trimmed.length > 0) {
+        const lead = raw.indexOf(trimmed);
+        out.push({ text: trimmed, offset: m.index + Math.max(0, lead) });
+      }
+      if (m.index === re.lastIndex) re.lastIndex++;
+    }
+    if (!out.length && text.trim()) {
+      out.push({ text: text.trim(), offset: 0 });
+    }
+    return out;
+  }
+
+  function buildElementWordMap(el) {
+    const segments = [];
+    let fullText = '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('script,style,noscript,svg,code.hidden,[aria-hidden="true"]')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let n;
+    while ((n = walker.nextNode())) {
+      const val = n.nodeValue || '';
+      if (!val.length) continue;
+      segments.push({ node: n, start: fullText.length, end: fullText.length + val.length });
+      fullText += val;
+    }
+
+    const words = [];
+    const re = /\S+/g;
+    let m;
+    while ((m = re.exec(fullText)) !== null) {
+      words.push({ start: m.index, end: m.index + m[0].length, text: m[0] });
+    }
+
+    function rangeForSpan(startIdx, endIdx) {
+      if (!segments.length || endIdx <= startIdx) return null;
+      let sNode = null, sOff = 0, eNode = null, eOff = 0;
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (!sNode && startIdx >= seg.start && startIdx < seg.end) {
+          sNode = seg.node;
+          sOff = startIdx - seg.start;
+        }
+        if (endIdx > seg.start && endIdx <= seg.end) {
+          eNode = seg.node;
+          eOff = endIdx - seg.start;
+          break;
+        }
+      }
+      if (!sNode || !eNode) return null;
+      try {
+        const r = document.createRange();
+        r.setStart(sNode, sOff);
+        r.setEnd(eNode, eOff);
+        return r;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    return { fullText, words, rangeForSpan };
+  }
+
+  function isElementVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.closest('#__zen_overlay_host,nav,header,footer,aside,script,style,noscript,svg,button,input,textarea,select,[aria-hidden="true"]')) return false;
+    const cs = window.getComputedStyle(el);
+    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 12 && r.height > 8;
+  }
+
+  function collectReadableBlocks() {
+    const roots = [
+      'article',
+      'main',
+      '[role="main"]',
+      '#chapter-content',
+      '.chapter-content',
+      '.reading-content',
+      '.entry-content',
+      '.post-content',
+      '.article-body',
+      '.story-content',
+    ];
+    let root = null;
+    for (const sel of roots) {
+      const cand = document.querySelector(sel);
+      if (cand && (cand.innerText || '').trim().length >= 120) {
+        root = cand;
+        break;
+      }
+    }
+    if (!root) root = document.body;
+    if (!root) return [];
+
+    const selector = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,dt,dd,figcaption,td';
+    const raw = Array.from(root.querySelectorAll(selector));
+    const leafDivs = Array.from(root.querySelectorAll('div')).filter((d) => {
+      if (!isElementVisible(d)) return false;
+      if (d.querySelector('p,div,article,section,ul,ol,table,blockquote,h1,h2,h3')) return false;
+      return ((d.textContent || '').trim().length >= 28);
+    });
+    const candidates = raw.concat(leafDivs);
+
+    // Sort in document order and deduplicate nested containers
+    const unique = Array.from(new Set(candidates)).filter((el) => {
+      if (!isElementVisible(el)) return false;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length < 3) return false;
+      return true;
+    });
+    unique.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+
+    const filtered = unique.filter((el, idx) => {
+      for (let j = idx + 1; j < unique.length; j++) {
+        if (el.contains(unique[j])) return false;
+      }
+      return true;
+    });
+
+    return filtered.map((el) => {
+      const map = buildElementWordMap(el);
+      const sentences = splitIntoSentences(map.fullText);
+      return { el, text: map.fullText.replace(/\s+/g, ' ').trim(), map, sentences };
+    }).filter((b) => b.sentences.length > 0 && b.text.length > 1);
+  }
+
+  function findNextPageTarget() {
+    const linkRel = document.querySelector('link[rel="next"][href]');
+    if (linkRel && linkRel.href) {
+      return { type: 'href', href: linkRel.href, label: 'Next Page' };
+    }
+    const aRel = document.querySelector('a[rel="next"][href]');
+    if (aRel && isElementVisible(aRel)) {
+      return { type: 'click', el: aRel, href: aRel.href, label: (aRel.innerText || 'Next Page').trim().slice(0, 28) };
+    }
+
+    const negRe = /\b(prev|previous|back|older|comment|reply|share|login|sign\s*in|skip\s*to)\b/i;
+    const posRe = /\b(next\s*chapter|next\s*page|next\s*episode|next\s*part|continue\s*reading|next)\b|^(›|»|→|>>|>)$/i;
+    let best = null;
+    let bestScore = 0;
+
+    const nodes = document.querySelectorAll('a[href], button');
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (el.closest('#__zen_overlay_host')) continue;
+      const cs = window.getComputedStyle(el);
+      if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8) continue;
+
+      const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      const aria = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '');
+      const idCls = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+      const href = el.tagName === 'A' ? (el.getAttribute('href') || '') : '';
+      if (el.tagName === 'A' && (!href || href === '#' || href.startsWith('javascript:void'))) continue;
+      if (negRe.test(text + ' ' + aria)) continue;
+
+      let score = 0;
+      if (/\bnext\s*(chapter|episode|part|page)\b/i.test(text + ' ' + aria)) score += 10;
+      else if (/^next(\s*[›»→>])?$/i.test(text) || /\bnext\b/i.test(aria)) score += 8;
+      else if (posRe.test(text)) score += 6;
+      if (/\bnext[-_]?(page|chap|chapter|btn|link)?\b/i.test(idCls)) score += 4;
+      if (el.closest('nav[aria-label*="pag" i], .pagination, .pager, .nav-links, .chapter-nav')) score += 3;
+      if (score > bestScore && text.length <= 45) {
+        bestScore = score;
+        best = { type: 'click', el, href: el.href || '', label: (text || aria || 'Next Page').trim().slice(0, 28) };
+      }
+    }
+    return bestScore >= 6 ? best : null;
+  }
+
+  function highlightWordAtOffset(block, absCharIdx) {
+    if (!block || !block.map || ra.prefs.mode === 'paragraph') {
+      clearRaWordBox();
+      return;
+    }
+    const words = block.map.words;
+    if (!words.length) return;
+    let chosen = null;
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (absCharIdx >= w.start && absCharIdx <= w.end) {
+        chosen = w;
+        break;
+      }
+      if (w.start > absCharIdx) {
+        chosen = words[Math.max(0, i - 1)];
+        break;
+      }
+    }
+    if (!chosen) chosen = words[words.length - 1];
+    const range = block.map.rangeForSpan(chosen.start, chosen.end);
+    ra.currentWordRange = range;
+    if (range) renderWordBoxFromRange(range);
+  }
+
+  function stopRaTimers() {
+    if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+    if (ra.nextTimer) { clearInterval(ra.nextTimer); ra.nextTimer = null; }
+    ra.nextCountdown = 0;
+  }
+
+  function getVoicesList() {
+    try { return (window.speechSynthesis && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; }
+  }
+
+  function pickVoice() {
+    const voices = getVoicesList();
+    if (!voices.length) return null;
+    if (ra.prefs.voiceName) {
+      const exact = voices.find((v) => v.name === ra.prefs.voiceName);
+      if (exact) return exact;
+      const partial = voices.find((v) => v.name.toLowerCase().includes(ra.prefs.voiceName.toLowerCase()));
+      if (partial) return partial;
+    }
+    return voices.find((v) => v.default) || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
+  }
+
+  function applyParagraphHighlight(block) {
+    clearRaHighlights();
+    if (!block || !block.el) return;
+    ensureRaDocStyle();
+    if (ra.prefs.mode === 'both' || ra.prefs.mode === 'paragraph') {
+      block.el.classList.add('statra-ra-para');
+      ra.currentEl = block.el;
+    }
+    if (ra.prefs.autoScroll) {
+      try {
+        const r = block.el.getBoundingClientRect();
+        const vh = window.innerHeight || 800;
+        if (r.top < vh * 0.14 || r.bottom > vh * 0.78 || r.top > vh * 0.65) {
+          block.el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        }
+      } catch (_) {}
+    }
+  }
+
+  function triggerNextPageNavigation() {
+    const target = ra.nextTarget || findNextPageTarget();
+    if (!target) {
+      stopReadAloud();
+      return;
+    }
+    const payload = JSON.stringify({
+      ts: Date.now(),
+      prefs: ra.prefs,
+      fromUrl: location.href,
+    });
+    try { sessionStorage.setItem(RA_AUTONEXT_KEY, payload); } catch (_) {}
+    ipc({ cmd: 'ra_autonext_arm', config: payload });
+
+    const prevUrl = location.href;
+    stopRaTimers();
+    try { speechSynthesis.cancel(); } catch (_) {}
+    clearRaHighlights();
+
+    if (target.type === 'click' && target.el) {
+      try { target.el.click(); } catch (_) {
+        if (target.href) location.href = target.href;
+      }
+    } else if (target.href) {
+      location.href = target.href;
+    }
+
+    // SPA fallback: if clicking Next changes URL/content without a full page reload
+    let checks = 0;
+    const spaPoll = setInterval(() => {
+      checks++;
+      if (location.href !== prevUrl) {
+        clearInterval(spaPoll);
+        setTimeout(() => {
+          if (window.__STATRA_READ_ALOUD_AUTOSTART) window.__STATRA_READ_ALOUD_AUTOSTART(payload);
+        }, 700);
+      } else if (checks >= 16) {
+        clearInterval(spaPoll);
+      }
+    }, 250);
+  }
+
+  function startAutoNextCountdown() {
+    ra.nextTarget = findNextPageTarget();
+    if (!ra.prefs.autoNext || !ra.nextTarget) {
+      stopReadAloud();
+      return;
+    }
+    stopRaTimers();
+    ra.nextCountdown = 3;
+    renderRaBar();
+    ra.nextTimer = setInterval(() => {
+      ra.nextCountdown -= 1;
+      if (ra.nextCountdown <= 0) {
+        clearInterval(ra.nextTimer);
+        ra.nextTimer = null;
+        triggerNextPageNavigation();
+      } else {
+        renderRaBar();
+      }
+    }, 1000);
+  }
+
+  function scheduleWordFallback(block, sentObj, gen) {
+    if (ra.prefs.mode === 'paragraph') return;
+    const startOff = sentObj.offset;
+    const endOff = startOff + sentObj.text.length;
+    const sentWords = block.map.words.filter((w) => w.end > startOff && w.start < endOff);
+    if (!sentWords.length) return;
+    let wi = 0;
+    const step = () => {
+      if (!ra.active || ra.paused || ra.gen !== gen || ra.boundarySeen) return;
+      if (wi >= sentWords.length) return;
+      const w = sentWords[wi];
+      highlightWordAtOffset(block, w.start);
+      wi += 1;
+      const ms = Math.max(120, Math.round((w.text.length * 52 + 120) / Math.max(0.5, ra.prefs.rate)));
+      ra.wordTimer = setTimeout(step, ms);
+    };
+    ra.wordTimer = setTimeout(step, 80);
+  }
+
+  function speakCurrentSentence() {
+    stopRaTimers();
+    if (!ra.active) return;
+    if (ra.blockIdx >= ra.blocks.length) {
+      startAutoNextCountdown();
+      return;
+    }
+    const block = ra.blocks[ra.blockIdx];
+    if (!block || !block.sentences.length) {
+      ra.blockIdx += 1;
+      ra.sentIdx = 0;
+      speakCurrentSentence();
+      return;
+    }
+    if (ra.sentIdx >= block.sentences.length) {
+      ra.blockIdx += 1;
+      ra.sentIdx = 0;
+      speakCurrentSentence();
+      return;
+    }
+
+    const sentObj = block.sentences[ra.sentIdx];
+    ra.currentSentOffset = sentObj.offset;
+    ra.boundarySeen = false;
+    ra.gen += 1;
+    const myGen = ra.gen;
+
+    applyParagraphHighlight(block);
+    if (ra.prefs.mode !== 'paragraph') {
+      highlightWordAtOffset(block, sentObj.offset);
+    }
+
+    try { speechSynthesis.cancel(); } catch (_) {}
+    ra.paused = false;
+
+    const u = new SpeechSynthesisUtterance(sentObj.text);
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
+    u.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
+    ra.utterance = u;
+
+    u.onboundary = (e) => {
+      if (!ra.active || ra.gen !== myGen) return;
+      if (e.name === 'word' || typeof e.charIndex === 'number') {
+        ra.boundarySeen = true;
+        if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+        highlightWordAtOffset(block, sentObj.offset + (e.charIndex || 0));
+      }
+    };
+
+    u.onend = () => {
+      if (!ra.active || ra.paused || ra.gen !== myGen) return;
+      if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+      ra.sentIdx += 1;
+      if (ra.sentIdx >= block.sentences.length) {
+        ra.blockIdx += 1;
+        ra.sentIdx = 0;
+      }
+      speakCurrentSentence();
+    };
+
+    u.onerror = (e) => {
+      if (!ra.active || ra.gen !== myGen) return;
+      if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+      ra.sentIdx += 1;
+      if (ra.sentIdx >= block.sentences.length) {
+        ra.blockIdx += 1;
+        ra.sentIdx = 0;
+      }
+      setTimeout(() => { if (ra.active && ra.gen === myGen) speakCurrentSentence(); }, 150);
+    };
+
+    renderRaBar();
+    try {
+      speechSynthesis.speak(u);
+      scheduleWordFallback(block, sentObj, myGen);
+    } catch (_) {
+      stopReadAloud();
+    }
+  }
+
+  function stopReadAloud() {
+    ra.active = false;
+    ra.paused = false;
+    ra.gen += 1;
+    stopRaTimers();
+    try { speechSynthesis.cancel(); } catch (_) {}
+    try { sessionStorage.removeItem(RA_AUTONEXT_KEY); } catch (_) {}
+    ipc({ cmd: 'ra_autonext_arm', config: '' });
+    ipc({ cmd: 'ra_state_changed', active: false });
+    clearRaHighlights();
+    clearOverlay('tts-bar');
+  }
+
+  function toggleRaPause() {
+    if (!ra.active) return;
+    if (ra.nextTimer) {
+      stopRaTimers();
+      ra.paused = true;
+      renderRaBar();
+      return;
+    }
+    if (ra.paused) {
+      ra.paused = false;
+      try {
+        if (speechSynthesis.paused) speechSynthesis.resume();
+        else speakCurrentSentence();
+      } catch (_) { speakCurrentSentence(); }
+    } else {
+      ra.paused = true;
+      if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+      try { speechSynthesis.pause(); } catch (_) {}
+    }
+    renderRaBar();
+  }
+
+  function renderRaBar() {
+    clearOverlay('tts-bar');
+    if (!ra.active) return;
+    const sh = ensureShadow();
+    const bar = document.createElement('div');
+    bar.className = 'tts-bar';
+
+    const mkBtn = (cls, title, txt, fn) => {
+      const b = document.createElement('button');
+      b.className = cls;
+      b.title = title;
+      b.textContent = txt;
+      b.onclick = fn;
+      return b;
+    };
+
+    const block = ra.blocks[ra.blockIdx] || null;
+    const sent = block && block.sentences[ra.sentIdx] ? block.sentences[ra.sentIdx].text : '';
+
+    // Row 1: Primary Transport + Live Text + Expand/Stop
+    const row1 = document.createElement('div');
+    row1.className = 'tts-row';
+
+    row1.appendChild(mkBtn('tts-btn', 'Previous Paragraph', '⏮', () => {
+      ra.blockIdx = Math.max(0, ra.blockIdx - 1);
+      ra.sentIdx = 0;
+      speakCurrentSentence();
+    }));
+    row1.appendChild(mkBtn('tts-btn', 'Previous Sentence', '⏪', () => {
+      if (ra.sentIdx > 0) ra.sentIdx -= 1;
+      else if (ra.blockIdx > 0) {
+        ra.blockIdx -= 1;
+        ra.sentIdx = Math.max(0, (ra.blocks[ra.blockIdx]?.sentences.length || 1) - 1);
+      }
+      speakCurrentSentence();
+    }));
+    row1.appendChild(mkBtn('tts-btn primary', ra.paused ? 'Resume' : 'Pause', ra.paused ? '▶' : '⏸', toggleRaPause));
+    row1.appendChild(mkBtn('tts-btn', 'Next Sentence', '⏩', () => {
+      if (block && ra.sentIdx + 1 < block.sentences.length) ra.sentIdx += 1;
+      else if (ra.blockIdx + 1 < ra.blocks.length) { ra.blockIdx += 1; ra.sentIdx = 0; }
+      speakCurrentSentence();
+    }));
+    row1.appendChild(mkBtn('tts-btn', 'Next Paragraph', '⏭', () => {
+      if (ra.blockIdx + 1 < ra.blocks.length) {
+        ra.blockIdx += 1;
+        ra.sentIdx = 0;
+        speakCurrentSentence();
+      } else if (ra.nextTarget) {
+        triggerNextPageNavigation();
+      }
+    }));
+
+    const meta = document.createElement('div');
+    meta.className = 'tts-meta';
+    const snip = document.createElement('div');
+    snip.className = 'tts-snippet';
+    snip.textContent = ra.nextCountdown > 0
+      ? ('Auto-Next: opening "' + ((ra.nextTarget && ra.nextTarget.label) || 'Next Page') + '" in ' + ra.nextCountdown + 's...')
+      : (sent || (block && block.text) || 'Ready to read');
+    const sub = document.createElement('div');
+    sub.className = 'tts-sub';
+    const s1 = document.createElement('span');
+    s1.textContent = 'Para ' + Math.min(ra.blockIdx + 1, ra.blocks.length) + ' / ' + Math.max(1, ra.blocks.length);
+    const s2 = document.createElement('span');
+    s2.textContent = ra.nextCountdown > 0 ? 'Auto-Next...' : (ra.paused ? 'Paused' : 'Reading');
+    const s3 = document.createElement('span');
+    s3.textContent = 'Ctrl+Shift+U';
+    sub.appendChild(s1); sub.appendChild(s2); sub.appendChild(s3);
+    meta.appendChild(snip); meta.appendChild(sub);
+    row1.appendChild(meta);
+
+    if (ra.nextCountdown > 0) {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'tts-pill warn';
+      cancelBtn.textContent = 'Cancel Next';
+      cancelBtn.onclick = () => { stopRaTimers(); ra.paused = true; renderRaBar(); };
+      row1.appendChild(cancelBtn);
+    }
+
+    row1.appendChild(mkBtn('tts-btn', ra.prefs.expanded ? 'Hide Controls' : 'Show All Controls', ra.prefs.expanded ? '▾' : '▴', () => {
+      ra.prefs.expanded = !ra.prefs.expanded;
+      saveRaPrefs(ra.prefs);
+      renderRaBar();
+    }));
+    row1.appendChild(mkBtn('tts-btn danger', 'Stop & Close (Ctrl+Shift+U)', '✕', stopReadAloud));
+    bar.appendChild(row1);
+
+    // Clickable Progress Bar
+    const progWrap = document.createElement('div');
+    progWrap.className = 'tts-prog-wrap';
+    progWrap.title = 'Click to jump to any paragraph';
+    const progFill = document.createElement('div');
+    progFill.className = 'tts-prog-fill';
+    const pct = ra.blocks.length > 0 ? Math.min(100, Math.round(((ra.blockIdx + 1) / ra.blocks.length) * 100)) : 0;
+    progFill.style.width = pct + '%';
+    progWrap.appendChild(progFill);
+    progWrap.onclick = (ev) => {
+      const rect = progWrap.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(1, rect.width)));
+      ra.blockIdx = Math.min(ra.blocks.length - 1, Math.floor(ratio * ra.blocks.length));
+      ra.sentIdx = 0;
+      speakCurrentSentence();
+    };
+    bar.appendChild(progWrap);
+
+    // Row 2: All Controls (Highlight Mode, Auto-Scroll, Auto-Next, Speed, Voice, Volume)
+    if (ra.prefs.expanded) {
+      const row2 = document.createElement('div');
+      row2.className = 'tts-controls-row';
+
+      // Highlight mode cycle: both -> paragraph -> word
+      const modeLabels = { both: '✨ Para + Word', paragraph: '¶ Paragraph', word: 'Aa Word' };
+      const modeBtn = document.createElement('button');
+      modeBtn.className = 'tts-pill on';
+      modeBtn.title = 'Switch highlight mode: Paragraph + Word, Paragraph only, or Word-to-Word';
+      modeBtn.textContent = modeLabels[ra.prefs.mode] || modeLabels.both;
+      modeBtn.onclick = () => {
+        const order = ['both', 'paragraph', 'word'];
+        ra.prefs.mode = order[(order.indexOf(ra.prefs.mode) + 1) % order.length];
+        saveRaPrefs(ra.prefs);
+        if (ra.blocks[ra.blockIdx]) applyParagraphHighlight(ra.blocks[ra.blockIdx]);
+        if (ra.prefs.mode === 'paragraph') clearRaWordBox();
+        renderRaBar();
+      };
+      row2.appendChild(modeBtn);
+
+      // Auto-Scroll toggle
+      const scrollBtn = document.createElement('button');
+      scrollBtn.className = 'tts-pill' + (ra.prefs.autoScroll ? ' on' : '');
+      scrollBtn.title = 'Automatically scroll page as Read Aloud progresses';
+      scrollBtn.textContent = ra.prefs.autoScroll ? '⇅ Auto-Scroll: ON' : '⇅ Auto-Scroll: OFF';
+      scrollBtn.onclick = () => {
+        ra.prefs.autoScroll = !ra.prefs.autoScroll;
+        saveRaPrefs(ra.prefs);
+        renderRaBar();
+      };
+      row2.appendChild(scrollBtn);
+
+      // Auto-Next Page toggle
+      const nextBtn = document.createElement('button');
+      nextBtn.className = 'tts-pill' + (ra.prefs.autoNext ? ' on' : '');
+      nextBtn.title = ra.nextTarget
+        ? ('Auto-advance to "' + ra.nextTarget.label + '" when page ends')
+        : 'Automatically go to next page/chapter if one exists';
+      nextBtn.textContent = ra.prefs.autoNext ? '⏭ Auto-Next: ON' : '⏭ Auto-Next: OFF';
+      nextBtn.onclick = () => {
+        ra.prefs.autoNext = !ra.prefs.autoNext;
+        saveRaPrefs(ra.prefs);
+        renderRaBar();
+      };
+      row2.appendChild(nextBtn);
+
+      if (ra.nextTarget) {
+        const jumpNext = document.createElement('button');
+        jumpNext.className = 'tts-pill';
+        jumpNext.title = 'Jump to ' + ra.nextTarget.label + ' and keep reading';
+        jumpNext.textContent = 'Next Page ➔';
+        jumpNext.onclick = triggerNextPageNavigation;
+        row2.appendChild(jumpNext);
+      }
+
+      // Speed control
+      const spd = document.createElement('div');
+      spd.className = 'tts-spd';
+      const sm = document.createElement('button'); sm.textContent = '−'; sm.title = 'Slower';
+      const sv = document.createElement('span'); sv.textContent = Number(ra.prefs.rate || 1).toFixed(2).replace(/\.00$/, '.0') + 'x';
+      const sp = document.createElement('button'); sp.textContent = '+'; sp.title = 'Faster';
+      const setRate = (delta) => {
+        ra.prefs.rate = Math.round(Math.max(0.5, Math.min(3.0, (Number(ra.prefs.rate) || 1.0) + delta)) * 100) / 100;
+        saveRaPrefs(ra.prefs);
+        if (ra.active && !ra.paused) speakCurrentSentence();
+        else renderRaBar();
+      };
+      sm.onclick = () => setRate(-0.15);
+      sp.onclick = () => setRate(0.15);
+      spd.appendChild(sm); spd.appendChild(sv); spd.appendChild(sp);
+      row2.appendChild(spd);
+
+      // Voice selector
+      const sel = document.createElement('select');
+      sel.className = 'tts-sel';
+      sel.title = 'Select Read Aloud Voice';
+      const voices = getVoicesList();
+      const defOpt = document.createElement('option');
+      defOpt.value = '';
+      defOpt.textContent = voices.length ? 'Default Voice' : 'System Voice';
+      sel.appendChild(defOpt);
+      voices.slice(0, 60).forEach((v) => {
+        const o = document.createElement('option');
+        o.value = v.name;
+        o.textContent = v.name.replace(/Microsoft |Google /g, '') + ' (' + v.lang + ')';
+        if (v.name === ra.prefs.voiceName) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.onchange = () => {
+        ra.prefs.voiceName = sel.value;
+        saveRaPrefs(ra.prefs);
+        if (ra.active && !ra.paused) speakCurrentSentence();
+      };
+      row2.appendChild(sel);
+
+      // Volume slider
+      const volWrap = document.createElement('label');
+      volWrap.className = 'tts-vol';
+      volWrap.title = 'Volume';
+      const vIc = document.createElement('span'); vIc.textContent = '🔊';
+      const vIn = document.createElement('input');
+      vIn.type = 'range'; vIn.min = '0'; vIn.max = '1'; vIn.step = '0.05';
+      vIn.value = String(ra.prefs.volume ?? 1);
+      vIn.oninput = () => {
+        ra.prefs.volume = parseFloat(vIn.value);
+        saveRaPrefs(ra.prefs);
+      };
+      volWrap.appendChild(vIc); volWrap.appendChild(vIn);
+      row2.appendChild(volWrap);
+
+      bar.appendChild(row2);
+    }
+
+    sh.appendChild(bar);
+  }
+
+  function startReadAloud(opts) {
+    bindRaScrollSync();
+    if (opts && typeof opts.rate === 'number' && !localStorage.getItem(RA_PREFS_KEY)) {
+      ra.prefs.rate = Math.max(0.5, Math.min(3.0, opts.rate));
+    }
+    if (opts && opts.prefs) {
+      ra.prefs = Object.assign(ra.prefs, opts.prefs);
+    }
+    ra.blocks = collectReadableBlocks();
+    if (!ra.blocks.length) {
+      if (window.__ZEN_SHOW_TOAST) window.__ZEN_SHOW_TOAST('Read Aloud', 'No readable paragraphs found on this page.');
+      return;
+    }
+    ra.nextTarget = findNextPageTarget();
+    ra.blockIdx = 0;
+    ra.sentIdx = 0;
+
+    // If started from a specific element or current text selection, jump right to that paragraph
+    const startEl = (opts && opts.startEl) || null;
+    if (startEl) {
+      const idx = ra.blocks.findIndex((b) => b.el === startEl || b.el.contains(startEl) || startEl.contains(b.el));
+      if (idx >= 0) ra.blockIdx = idx;
+    } else {
+      try {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+          const anchor = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+          if (anchor) {
+            const idx = ra.blocks.findIndex((b) => b.el === anchor || b.el.contains(anchor));
+            if (idx >= 0) ra.blockIdx = idx;
+          }
+        }
+      } catch (_) {}
+    }
+
+    ra.active = true;
+    ra.paused = false;
+    ipc({ cmd: 'ra_state_changed', active: true });
+    speakCurrentSentence();
+  }
+
+  window.__STATRA_READ_ALOUD_TOGGLE = function (opts) {
+    if (ra.active) {
+      stopReadAloud();
+    } else {
+      startReadAloud(opts || {});
+    }
+  };
+
+  window.__STATRA_READ_ALOUD_AUTOSTART = function (rawCfg) {
+    try {
+      const data = typeof rawCfg === 'string' ? JSON.parse(rawCfg) : rawCfg;
+      if (!data || (Date.now() - (data.ts || 0)) > 25000) return;
+      try { sessionStorage.removeItem(RA_AUTONEXT_KEY); } catch (_) {}
+      if (!ra.active) startReadAloud({ prefs: data.prefs || {} });
+    } catch (_) {}
+  };
+
+  // Auto-resume on same-origin page load when Auto-Next was armed
+  (function checkPendingAutoNext() {
+    try {
+      const raw = sessionStorage.getItem(RA_AUTONEXT_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      if (!data || (Date.now() - (data.ts || 0)) > 25000) {
+        sessionStorage.removeItem(RA_AUTONEXT_KEY);
+        return;
+      }
+      if (data.fromUrl && data.fromUrl === location.href) return;
+      sessionStorage.removeItem(RA_AUTONEXT_KEY);
+      const go = () => setTimeout(() => { if (!ra.active) startReadAloud({ prefs: data.prefs || {} }); }, 650);
+      if (document.readyState === 'complete' || document.readyState === 'interactive') go();
+      else window.addEventListener('DOMContentLoaded', go, { once: true });
+    } catch (_) {}
+  })();
+
+  if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+    window.speechSynthesis.addEventListener('voiceschanged', () => {
+      if (ra.active) renderRaBar();
+    });
+  }
+
+  // Legacy Edge TTS / fallback hooks kept compatible
   function renderTtsBar(st) {
+    if (ra.active) return;
     clearOverlay('tts-bar');
     if (!st || !st.active) return;
     const sh = ensureShadow();
@@ -359,7 +1264,7 @@
       if (wsActive) {
         if (wsPaused) { wsPaused = false; speechSynthesis.resume(); }
         else { wsPaused = true; speechSynthesis.pause(); }
-        renderTtsBar({ active: true, paused: wsPaused, index: wsIdx, total: wsChunks.length, text: wsChunks[wsIdx] || '', voice: 'Web Speech (Download Statra Voice in Settings)' });
+        renderTtsBar({ active: true, paused: wsPaused, index: wsIdx, total: wsChunks.length, text: wsChunks[wsIdx] || '', voice: 'Web Speech' });
       } else {
         ipc({ cmd: 'tts_pause' });
       }
@@ -783,6 +1688,7 @@
         },
       });
       rows.push({ label: '🔊 Read Selection Aloud', fn: () => ipc({ cmd: 'read_aloud', text: sel }) });
+      rows.push({ label: '🔊 Read Aloud From Here (Ctrl+Shift+U)', fn: () => startReadAloud({ startEl: e.target }) });
       rows.push({
         label: '✨ Ask AI to Explain',
         fn: () => {
@@ -847,7 +1753,7 @@
     { id: 'toggle_split', keys: 'Ctrl+Alt+S' },
     { id: 'new_incognito', keys: 'Ctrl+Shift+N' },
     { id: 'open_settings', keys: 'Ctrl+,' },
-    { id: 'read_aloud', keys: 'Ctrl+Shift+R' },
+    { id: 'read_aloud', keys: 'Ctrl+Shift+U' },
     { id: 'ai_summarize', keys: 'Ctrl+Shift+A' },
     { id: 'quit_browser', keys: 'Ctrl+Q' },
   ];
@@ -893,6 +1799,12 @@
       ipc({ cmd: 'reload' });
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'U' || e.key === 'u')) {
+      e.preventDefault();
+      if (window.__STATRA_READ_ALOUD_TOGGLE) window.__STATRA_READ_ALOUD_TOGGLE();
+      else ipc({ cmd: 'read_active_page' });
+      return;
+    }
     // Ctrl+1..6 quick space switching
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key >= '1' && e.key <= '6') {
       e.preventDefault();
@@ -926,7 +1838,7 @@
       case 'toggle_split': ipc({ cmd: 'toggle_split' }); break;
       case 'new_incognito': ipc({ cmd: 'open_incognito_window' }); break;
       case 'open_settings': ipc({ cmd: 'open_settings', section: 'general' }); break;
-      case 'read_aloud': ipc({ cmd: 'read_active_page' }); break;
+      case 'read_aloud': if (window.__STATRA_READ_ALOUD_TOGGLE) window.__STATRA_READ_ALOUD_TOGGLE(); else ipc({ cmd: 'read_active_page' }); break;
       case 'ai_summarize': ipc({ cmd: 'summarize_active_page' }); break;
       case 'quick_notes': ipc({ cmd: 'open_quick_notes' }); break;
       case 'task_manager': ipc({ cmd: 'open_task_manager' }); break;
@@ -999,7 +1911,7 @@
     addRow('🧩 Extensions & Themes', 'Ctrl+Shift+A', () => ipc({ cmd: 'open_settings', section: 'ai_ext' }));
     addSep();
     addRow('🔍 Find in Page...', 'Ctrl+F', () => openFindBar());
-    addRow('🔊 Read Page Aloud', 'Ctrl+Shift+R', () => ipc({ cmd: 'read_active_page' }));
+    addRow('🔊 Read Page Aloud', 'Ctrl+Shift+U', () => { if (window.__STATRA_READ_ALOUD_TOGGLE) window.__STATRA_READ_ALOUD_TOGGLE(); else ipc({ cmd: 'read_active_page' }); });
 
     const zRow = document.createElement('div');
     zRow.className = 'am-zoom';

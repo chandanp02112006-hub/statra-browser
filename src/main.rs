@@ -1961,15 +1961,12 @@ fn main() -> wry::Result<()> {
                                 (t.url.clone(), t.private, t.workspace_id.clone())
                             });
                             if let Some(wv) = tab_views.get(&id) {
+                                let cur_url = wv.url().unwrap_or_default();
                                 if let Some((ref target_url, _, _)) = tab_meta {
-                                    if target_url.starts_with("http://") || target_url.starts_with("https://") {
-                                        if let Ok(uj) = serde_json::to_string(target_url) {
-                                            let _ = wv.evaluate_script(&format!(
-                                                "if(!location.href||location.href==='about:blank')location.href={uj};else location.reload();"
-                                            ));
-                                        } else {
-                                            let _ = wv.evaluate_script("location.reload()");
-                                        }
+                                    if (target_url.starts_with("http://") || target_url.starts_with("https://"))
+                                        && (cur_url.is_empty() || cur_url == "about:blank")
+                                    {
+                                        let _ = wv.load_url(target_url);
                                     } else {
                                         let _ = wv.evaluate_script("location.reload()");
                                     }
@@ -2646,15 +2643,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::ReadActivePage => {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
-                                let rate: f64 = {
-                                    let s = storage.data.tts.rate.trim();
-                                    if let Some(pct_str) = s.strip_suffix('%') {
-                                        let pct = pct_str.trim().parse::<f64>().unwrap_or(0.0);
-                                        (1.0 + pct / 100.0).clamp(0.5, 3.0)
-                                    } else {
-                                        s.parse::<f64>().unwrap_or(1.0).clamp(0.5, 3.0)
-                                    }
-                                };
+                                let rate = storage.data.tts.rate.clamp(0.5, 3.0);
                                 let voice_json = serde_json::to_string(&storage.data.tts.edge_voice).unwrap_or_else(|_| "\"\"".into());
                                 let script = format!(
                                     "if(window.__STATRA_READ_ALOUD_TOGGLE){{window.__STATRA_READ_ALOUD_TOGGLE({{rate:{rate},voice:{voice_json}}});}}else if(window.ipc){{window.ipc.postMessage(JSON.stringify({{cmd:'read_aloud', text:(document.body.innerText||'').trim().slice(0,2200)}}));}}"

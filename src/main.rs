@@ -770,8 +770,11 @@ fn main() -> wry::Result<()> {
         #[cfg(target_os = "windows")]
         let b = {
             use wry::WebViewBuilderExtWindows;
-            b.with_browser_extensions_enabled(true)
-                .with_extensions_path(ext_root_dir.clone())
+            let has_valid_ext = std::fs::read_dir(&ext_root_dir)
+                .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.path().join("manifest.json").exists()))
+                .unwrap_or(false);
+            let b = b.with_browser_extensions_enabled(true);
+            if has_valid_ext { b.with_extensions_path(ext_root_dir.clone()) } else { b }
         };
         #[cfg(target_os = "linux")]
         let b = b.with_transparent(true);
@@ -805,6 +808,12 @@ fn main() -> wry::Result<()> {
     let spawn_proxy = proxy.clone();
     #[cfg(not(target_os = "linux"))]
     let spawn_win = std::rc::Rc::clone(&window);
+    let ext_loaded_profiles: Arc<Mutex<std::collections::HashSet<String>>> = {
+        let mut s = std::collections::HashSet::new();
+        s.insert("shared".to_string());
+        Arc::new(Mutex::new(s))
+    };
+    let ext_loaded_spawn = Arc::clone(&ext_loaded_profiles);
     let spawn_tab_view = move |tab_id: u64,
                                url: &str,
                                private: bool,
@@ -835,11 +844,7 @@ fn main() -> wry::Result<()> {
             #[cfg(target_os = "windows")]
             {
                 use wry::WebViewBuilderExtWindows;
-                let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
-                let _ = std::fs::create_dir_all(&ext_dir);
-                builder = builder
-                    .with_browser_extensions_enabled(true)
-                    .with_extensions_path(ext_dir);
+                builder = builder.with_browser_extensions_enabled(true);
             }
             let builder = builder
                 .with_initialization_script(PAGE_INJECT_JS)
@@ -895,18 +900,28 @@ fn main() -> wry::Result<()> {
             .entry(profile_key.to_string())
             .or_insert_with(|| WebContext::new(Some(ctx_dir)));
 
-        let mut builder = WebViewBuilder::new_with_web_context(ctx)
+        let mut builder = WebViewBuilder::new_with_web_context(&mut *ctx)
             .with_background_color(DARK_BG)
             .with_url(&upgraded)
             .with_incognito(private || incognito);
         #[cfg(target_os = "windows")]
         {
             use wry::WebViewBuilderExtWindows;
-            let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
-            let _ = std::fs::create_dir_all(&ext_dir);
             builder = builder.with_browser_extensions_enabled(true);
             if !(private || incognito) {
-                builder = builder.with_extensions_path(ext_dir);
+                let should_load_ext = ext_loaded_spawn
+                    .lock()
+                    .map(|mut s| s.insert(profile_key.to_string()))
+                    .unwrap_or(false);
+                if should_load_ext {
+                    let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
+                    let has_valid_ext = std::fs::read_dir(&ext_dir)
+                        .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.path().join("manifest.json").exists()))
+                        .unwrap_or(false);
+                    if has_valid_ext {
+                        builder = builder.with_extensions_path(ext_dir);
+                    }
+                }
             }
         }
         if !init_js.is_empty() {
@@ -1058,7 +1073,8 @@ fn main() -> wry::Result<()> {
                             || low.contains("/sso")
                             || low.contains("/authorize");
                         if is_auth {
-                            return wry::NewWindowResponse::Allow;
+                            let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                            return wry::NewWindowResponse::Deny;
                         }
                         if is_dl {
                             let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
@@ -1083,7 +1099,23 @@ fn main() -> wry::Result<()> {
             w
         };
         #[cfg(not(target_os = "linux"))]
-        let wv = builder.build_as_child(&*spawn_win)?;
+        let wv = match builder.build_as_child(&*spawn_win) {
+            Ok(w) => w,
+            Err(_) => {
+                let mut fb = WebViewBuilder::new_with_web_context(&mut *ctx)
+                    .with_background_color(DARK_BG)
+                    .with_url(&upgraded)
+                    .with_incognito(private || incognito)
+                    .with_bounds(Rect {
+                        position: LogicalPosition::new(SIDEBAR_WIDTH, 0.0).into(),
+                        size: LogicalSize::new(1320.0 - SIDEBAR_WIDTH, 820.0).into(),
+                    });
+                if !init_js.is_empty() {
+                    fb = fb.with_initialization_script(&init_js);
+                }
+                fb.build_as_child(&*spawn_win)?
+            }
+        };
         Ok(wv)
     };
 
@@ -1102,8 +1134,11 @@ fn main() -> wry::Result<()> {
     // Session restore (skipped in incognito)
     if !incognito && storage.data.restore_session && !storage.data.saved_tabs.is_empty() {
         let saved = storage.data.saved_tabs.clone();
+        let mut seen_restored: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
         for st_tab in saved {
-            if state.workspaces.iter().any(|w| w.id == st_tab.workspace_id) {
+            if state.workspaces.iter().any(|w| w.id == st_tab.workspace_id)
+                && seen_restored.insert((st_tab.workspace_id.clone(), st_tab.url.clone()))
+            {
                 state.alloc_tab_in(
                     st_tab.workspace_id,
                     st_tab.url,
@@ -1752,7 +1787,7 @@ fn main() -> wry::Result<()> {
                                         .map(|t| (t.url.starts_with("statra://") || t.url.starts_with("zen://")) || t.unloaded)
                                         .unwrap_or(false);
                                     shields.reset_tab(id);
-                                    if was_internal {
+                                    if was_internal || !tab_views.contains_key(&id) {
                                         tab_views.remove(&id);
                                         if let Ok(wv) = spawn_tab_view(
                                             id, &final_url, false, &pkey, &profiles_dir,
@@ -3380,7 +3415,14 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::OpenEssential { id } => {
                         if let Some(ess) = state.essentials.iter().find(|e| e.id == id).cloned() {
-                            if let Some(existing_id) = state.tabs.iter().find(|t| t.essential_id.as_deref() == Some(id.as_str())).map(|t| t.id) {
+                            let ess_clean = normalize_url(&ess.url, &storage.data.search_engine);
+                            let ess_host = extract_host(&ess_clean);
+                            if let Some(existing_id) = state.tabs.iter().find(|t| {
+                                t.workspace_id == state.active_workspace
+                                    && (t.essential_id.as_deref() == Some(id.as_str())
+                                        || t.url == ess_clean
+                                        || (!ess_host.is_empty() && extract_host(&t.url) == ess_host))
+                            }).map(|t| t.id) {
                                 let wake = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == existing_id) {
                                     let was_unloaded = t.unloaded;
                                     t.unloaded = false;
@@ -3409,7 +3451,6 @@ fn main() -> wry::Result<()> {
                                 let tab = state.alloc_tab(final_url.clone(), ess.title.clone(), false);
                                 if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
                                     t.essential_id = Some(id);
-                                    t.pinned = true;
                                 }
                                 if let Ok(wv) = spawn_tab_view(
                                     tab.id, &final_url, false, &pkey, &profiles_dir,
@@ -3593,8 +3634,9 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
+                                    let active_pkey = profile_key_for(&state, &state.active_workspace);
                                     #[cfg(target_os = "windows")]
-                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir)
+                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir, &active_pkey)
                                         .map(|nid| format!("chrome-extension://{nid}/{pop_clean}"));
                                     #[cfg(not(target_os = "windows"))]
                                     let native_ext_url: Option<String> = None;

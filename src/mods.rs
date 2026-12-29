@@ -136,6 +136,7 @@ impl ModManager {
                     continue;
                 }
                 normalize_firefox_extension_for_chromium(&path, false);
+                ensure_extension_popup_accessible(&path);
                 if let Ok(raw) = fs::read_to_string(path.join("manifest.json")) {
                     if let Ok(cm) = serde_json::from_str::<ChromeManifest>(&raw) {
                         for cs in cm.content_scripts {
@@ -324,6 +325,7 @@ impl ModManager {
             }
         }
         normalize_firefox_extension_for_chromium(&dest_dir, ext_lower == "xpi");
+        ensure_extension_popup_accessible(&dest_dir);
         let raw_manifest = fs::read_to_string(&manifest_path).unwrap_or(raw_manifest);
         let cm: ChromeManifest = serde_json::from_str(&raw_manifest).map_err(|e| {
             let _ = fs::remove_dir_all(&dest_dir);
@@ -931,16 +933,27 @@ fn norm_ext_path(p: &str) -> String {
     s.trim_end_matches('\\').to_ascii_lowercase()
 }
 
-pub fn resolve_native_extension_id(install_dir: &str, profiles_dir: &Path) -> Option<String> {
+pub fn resolve_native_extension_id(install_dir: &str, profiles_dir: &Path, preferred_profile: &str) -> Option<String> {
     if install_dir.trim().is_empty() {
         return None;
     }
     let target_norm = norm_ext_path(install_dir);
 
-    // 1. Authoritative: inspect WebView2's EBWebView/Default/Preferences for loaded extensions.settings
+    // 1. Authoritative: inspect WebView2's EBWebView/Default/Preferences (checking active profile first)
+    let mut pref_paths: Vec<PathBuf> = Vec::new();
+    if !preferred_profile.is_empty() {
+        pref_paths.push(profiles_dir.join(preferred_profile).join("EBWebView").join("Default").join("Preferences"));
+    }
     if let Ok(entries) = fs::read_dir(profiles_dir) {
         for ent in entries.flatten() {
-            let pref = ent.path().join("EBWebView").join("Default").join("Preferences");
+            let p = ent.path().join("EBWebView").join("Default").join("Preferences");
+            if !pref_paths.contains(&p) {
+                pref_paths.push(p);
+            }
+        }
+    }
+    for pref in pref_paths {
+        {
             if let Ok(raw) = fs::read_to_string(&pref) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                     if let Some(settings) = v.pointer("/extensions/settings").and_then(|x| x.as_object()) {
@@ -1263,6 +1276,67 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
         inject_polyfill_into_html(ext_dir, &p);
     }
 
+    if changed {
+        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
+            let _ = fs::write(&manifest_path, pretty);
+        }
+    }
+}
+
+
+pub fn ensure_extension_popup_accessible(ext_dir: &Path) {
+    let manifest_path = ext_dir.join("manifest.json");
+    let Ok(raw) = fs::read_to_string(&manifest_path) else { return; };
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else { return; };
+    let mv = val.get("manifest_version").and_then(|v| v.as_u64()).unwrap_or(2);
+    let mut pages: Vec<String> = Vec::new();
+    for ptr in ["/action/default_popup", "/browser_action/default_popup", "/options_page", "/options_ui/page"] {
+        if let Some(p) = val.pointer(ptr).and_then(|x| x.as_str()) {
+            let clean = p.trim().trim_start_matches('/').to_string();
+            if !clean.is_empty() && !pages.contains(&clean) {
+                pages.push(clean);
+            }
+        }
+    }
+    if pages.is_empty() {
+        return;
+    }
+    let Some(obj) = val.as_object_mut() else { return; };
+    let mut changed = false;
+    if mv >= 3 {
+        let war = obj
+            .entry("web_accessible_resources".to_string())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        if let Some(arr) = war.as_array_mut() {
+            let already_has_all = arr.iter().any(|item| {
+                item.get("resources")
+                    .and_then(|r| r.as_array())
+                    .map(|rs| pages.iter().all(|p| rs.iter().any(|x| x.as_str() == Some(p.as_str()) || x.as_str() == Some("*.html"))))
+                    .unwrap_or(false)
+            });
+            if !already_has_all {
+                let mut res_list: Vec<serde_json::Value> = pages.iter().map(|p| serde_json::Value::String(p.clone())).collect();
+                res_list.push(serde_json::Value::String("*.html".to_string()));
+                arr.push(serde_json::json!({
+                    "resources": res_list,
+                    "matches": ["<all_urls>"]
+                }));
+                changed = true;
+            }
+        }
+    } else {
+        let war = obj
+            .entry("web_accessible_resources".to_string())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        if let Some(arr) = war.as_array_mut() {
+            for p in &pages {
+                if !arr.iter().any(|x| x.as_str() == Some(p.as_str())) {
+                    arr.push(serde_json::Value::String(p.clone()));
+                    changed = true;
+                }
+            }
+        }
+    }
     if changed {
         if let Ok(pretty) = serde_json::to_string_pretty(&val) {
             let _ = fs::write(&manifest_path, pretty);

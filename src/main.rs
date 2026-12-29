@@ -232,6 +232,7 @@ enum AppEvent {
     SetBookmarkFolder { url: String, folder: String },
     RemoveBookmark { url: String },
     ShowBookmarkHover { open: bool },
+    ShowTabsHover { open: bool },
     ToggleBookmarksBar,
     TriggerFindInPage,
     OpenDownloadsPanel,
@@ -1961,12 +1962,15 @@ fn main() -> wry::Result<()> {
                                 (t.url.clone(), t.private, t.workspace_id.clone())
                             });
                             if let Some(wv) = tab_views.get(&id) {
-                                let cur_url = wv.url().unwrap_or_default();
                                 if let Some((ref target_url, _, _)) = tab_meta {
-                                    if (target_url.starts_with("http://") || target_url.starts_with("https://"))
-                                        && (cur_url.is_empty() || cur_url == "about:blank")
-                                    {
-                                        let _ = wv.load_url(target_url);
+                                    if target_url.starts_with("http://") || target_url.starts_with("https://") {
+                                        if let Ok(uj) = serde_json::to_string(target_url) {
+                                            let _ = wv.evaluate_script(&format!(
+                                                "if(!location.href||location.href==='about:blank')location.href={uj};else location.reload();"
+                                            ));
+                                        } else {
+                                            let _ = wv.evaluate_script("location.reload()");
+                                        }
                                     } else {
                                         let _ = wv.evaluate_script("location.reload()");
                                     }
@@ -2643,7 +2647,15 @@ fn main() -> wry::Result<()> {
                     AppEvent::ReadActivePage => {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
-                                let rate = storage.data.tts.rate.clamp(0.5, 3.0);
+                                let rate: f64 = {
+                                    let s = storage.data.tts.rate.trim();
+                                    if let Some(pct_str) = s.strip_suffix('%') {
+                                        let pct = pct_str.trim().parse::<f64>().unwrap_or(0.0);
+                                        (1.0 + pct / 100.0).clamp(0.5, 3.0)
+                                    } else {
+                                        s.parse::<f64>().unwrap_or(1.0).clamp(0.5, 3.0)
+                                    }
+                                };
                                 let voice_json = serde_json::to_string(&storage.data.tts.edge_voice).unwrap_or_else(|_| "\"\"".into());
                                 let script = format!(
                                     "if(window.__STATRA_READ_ALOUD_TOGGLE){{window.__STATRA_READ_ALOUD_TOGGLE({{rate:{rate},voice:{voice_json}}});}}else if(window.ipc){{window.ipc.postMessage(JSON.stringify({{cmd:'read_aloud', text:(document.body.innerText||'').trim().slice(0,2200)}}));}}"
@@ -2693,9 +2705,16 @@ fn main() -> wry::Result<()> {
                     AppEvent::SummarizeActivePage => {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
-                                let _ = wv.evaluate_script(
-                                    "window.__ZEN_SHOW_TOAST('Statra AI Summary','Summarizing page...'); if(window.ipc) window.ipc.postMessage(JSON.stringify({cmd:'ask_ai', prompt:'Summarize this webpage in 4 crisp bullet points:\\n\\n'+(document.body.innerText||'').trim().slice(0,4000)}));"
-                                );
+                                let prov_json = serde_json::to_string(&storage.data.ai.provider).unwrap_or_else(|_| "\"gemini\"".into());
+                                let active_model = if !storage.data.ai.model.trim().is_empty() {
+                                    storage.data.ai.model.as_str()
+                                } else {
+                                    storage.data.ai.ollama_model.as_str()
+                                };
+                                let model_json = serde_json::to_string(active_model).unwrap_or_else(|_| "\"gemini-2.5-flash\"".into());
+                                let _ = wv.evaluate_script(&format!(
+                                    "if(window.__STATRA_OPEN_AI_HUB){{window.__STATRA_OPEN_AI_HUB({{provider:{prov_json},model:{model_json}}});}}else{{window.__ZEN_SHOW_TOAST('Statra AI Summary','Summarizing page...'); if(window.ipc) window.ipc.postMessage(JSON.stringify({{cmd:'ask_ai', prompt:'Summarize this webpage in 4 crisp bullet points:\\n\\n'+(document.body.innerText||'').trim().slice(0,4000)}}));}}"
+                                ));
                             }
                         }
                         needs_full_ui = false;
@@ -2705,7 +2724,9 @@ fn main() -> wry::Result<()> {
                         if let Some(id) = state.active_tab {
                             if let Some(wv) = tab_views.get(&id) {
                                 if let (Ok(tj), Ok(bj)) = (serde_json::to_string(&title), serde_json::to_string(&body)) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST({tj},{bj});"));
+                                    let _ = wv.evaluate_script(&format!(
+                                        "if(window.__STATRA_AI_HUB_RESULT && window.__STATRA_AI_HUB_RESULT({tj},{bj})){{}}else if(window.__ZEN_SHOW_TOAST){{window.__ZEN_SHOW_TOAST({tj},{bj});}}"
+                                    ));
                                 }
                             }
                         }
@@ -3720,6 +3741,40 @@ fn main() -> wry::Result<()> {
                                     }
                                 } else {
                                     let _ = wv.evaluate_script("window.__ZEN_SHOW_BM_HOVER && window.__ZEN_SHOW_BM_HOVER(false, []);");
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::ShowTabsHover { open } => {
+                        if let Some(aid) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&aid) {
+                                if open {
+                                    let ws_tabs: Vec<serde_json::Value> = state
+                                        .workspace_tabs()
+                                        .into_iter()
+                                        .map(|t| {
+                                            serde_json::json!({
+                                                "id": t.id,
+                                                "title": t.title,
+                                                "url": t.url,
+                                                "active": Some(t.id) == state.active_tab,
+                                                "pinned": t.pinned,
+                                                "unloaded": t.unloaded,
+                                                "loading": t.loading,
+                                                "playing_audio": t.playing_audio,
+                                                "est_ram_mb": t.est_ram_mb
+                                            })
+                                        })
+                                        .collect();
+                                    if let Ok(tj) = serde_json::to_string(&ws_tabs) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__STATRA_SHOW_TABS_HOVER && window.__STATRA_SHOW_TABS_HOVER(true, {tj});"
+                                        ));
+                                    }
+                                } else {
+                                    let _ = wv.evaluate_script("window.__STATRA_SHOW_TABS_HOVER && window.__STATRA_SHOW_TABS_HOVER(false, []);");
                                 }
                             }
                         }

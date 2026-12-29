@@ -129,11 +129,14 @@ pub struct AiSettings {
     pub provider: String,
     #[serde(default)]
     pub api_key: String,
+    #[serde(default = "default_ai_model")]
+    pub model: String,
     #[serde(default = "default_ollama_model")]
     pub ollama_model: String,
 }
 
 fn default_ai_provider() -> String { "gemini".into() }
+fn default_ai_model() -> String { "gemini-2.5-flash".into() }
 fn default_ollama_model() -> String { "llama3.2".into() }
 
 impl Default for AiSettings {
@@ -141,6 +144,7 @@ impl Default for AiSettings {
         Self {
             provider: default_ai_provider(),
             api_key: String::new(),
+            model: default_ai_model(),
             ollama_model: default_ollama_model(),
         }
     }
@@ -158,7 +162,7 @@ pub struct TtsSettings {
     pub engine_installed: bool,
 }
 
-fn default_edge_voice() -> String { "en-US-AriaNeural".into() }
+fn default_edge_voice() -> String { "en-US-AvaMultilingualNeural".into() }
 fn default_tts_rate() -> String { "+0%".into() }
 
 impl Default for TtsSettings {

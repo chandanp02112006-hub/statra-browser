@@ -48,6 +48,35 @@
       .bm-hc-meta { flex:1; min-width:0; }
       .bm-hc-t { font-size:13px; font-weight:600; color:#f3f4f6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .bm-hc-u { font-size:11px; color:#9ca3af; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+      .tabs-hover-card { position:fixed; top:8px; left:52px; width:min(340px,90vw); max-height:430px; overflow-y:auto; background:rgba(18,19,24,0.97); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.14); border-radius:14px; padding:8px; box-shadow:0 22px 64px rgba(0,0,0,0.82); pointer-events:auto; color:#f3f4f6; animation:fadeIn .13s ease; display:flex; flex-direction:column; gap:4px; }
+      .thc-head { display:flex; align-items:center; justify-content:space-between; padding:3px 6px 7px; border-bottom:1px solid rgba(255,255,255,0.08); margin-bottom:2px; font-size:12px; font-weight:600; color:#e5e7eb; }
+      .thc-new { background:rgba(255,255,255,0.08); border:none; color:#e5e7eb; border-radius:7px; padding:3px 8px; font-size:11px; cursor:pointer; }
+      .thc-new:hover { background:rgba(56,189,248,0.22); color:#7dd3fc; }
+      .thc-tab { display:flex; align-items:center; gap:8px; padding:7px 9px; border-radius:9px; background:rgba(255,255,255,0.04); border:1px solid transparent; cursor:pointer; transition:background .12s, border-color .12s; }
+      .thc-tab:hover { background:rgba(255,255,255,0.11); color:#fff; }
+      .thc-tab.active { background:rgba(56,189,248,0.16); border-color:rgba(56,189,248,0.55); color:#fff; }
+      .thc-tab.unloaded { opacity:0.55; }
+      .thc-fav { width:16px; height:16px; border-radius:4px; flex-shrink:0; object-fit:contain; }
+      .thc-meta { flex:1; min-width:0; }
+      .thc-title { font-size:12.5px; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .thc-host { font-size:10.5px; color:#9ca3af; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .thc-x { background:transparent; border:none; color:#9ca3af; cursor:pointer; font-size:14px; width:22px; height:22px; border-radius:6px; flex-shrink:0; }
+      .thc-x:hover { background:rgba(239,68,68,0.25); color:#fca5a5; }
+
+      .ai-hub { position:fixed; top:16px; right:16px; width:min(420px,92vw); max-height:82vh; background:rgba(16,18,24,0.97); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.15); border-radius:16px; padding:14px; box-shadow:0 24px 72px rgba(0,0,0,0.82); pointer-events:auto; color:#f3f4f6; display:flex; flex-direction:column; gap:10px; animation:fadeIn .15s ease; }
+      .ai-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+      .ai-title { font-size:14px; font-weight:700; display:flex; align-items:center; gap:7px; }
+      .ai-badge { font-size:10.5px; font-weight:500; padding:2px 7px; border-radius:99px; background:rgba(56,189,248,0.18); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
+      .ai-chips { display:flex; flex-wrap:wrap; gap:6px; }
+      .ai-chip { padding:5px 10px; border-radius:99px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#e5e7eb; font-size:11.5px; cursor:pointer; transition:all .12s; }
+      .ai-chip:hover { background:rgba(56,189,248,0.22); border-color:rgba(56,189,248,0.5); color:#fff; }
+      .ai-ask-row { display:flex; gap:6px; }
+      .ai-ask-in { flex:1; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.13); border-radius:10px; padding:8px 10px; color:#fff; font-size:12.5px; outline:none; }
+      .ai-ask-in:focus { border-color:#38bdf8; }
+      .ai-send { background:#38bdf8; color:#091018; border:none; border-radius:10px; padding:0 13px; font-weight:700; font-size:12.5px; cursor:pointer; }
+      .ai-send:hover { background:#7dd3fc; }
+      .ai-out { max-height:300px; overflow-y:auto; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.08); border-radius:11px; padding:10px 12px; font-size:12.5px; line-height:1.55; white-space:pre-wrap; color:#e5e7eb; }
+      .ai-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 
       .app-menu { position:fixed; top:10px; left:10px; width:270px; background:rgba(24,25,29,0.98); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.13); border-radius:14px; padding:6px; box-shadow:0 24px 70px rgba(0,0,0,0.8); pointer-events:auto; color:#e5e7eb; font-size:13px; }
       .am-row { display:flex; align-items:center; justify-content:space-between; padding:7px 10px; border-radius:8px; cursor:pointer; }
@@ -702,10 +731,24 @@
     try { return (window.speechSynthesis && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; }
   }
 
+  function findAvaMultilingualVoice(voices) {
+    return (
+      voices.find((v) => /ava/i.test(v.name) && /multilingual/i.test(v.name)) ||
+      voices.find((v) => /ava/i.test(v.name) && /online|natural/i.test(v.name)) ||
+      voices.find((v) => /ava/i.test(v.name)) ||
+      voices.find((v) => /multilingual/i.test(v.name)) ||
+      null
+    );
+  }
+
   function pickVoice() {
     const voices = getVoicesList();
     if (!voices.length) return null;
-    if (ra.prefs.voiceName) {
+    if (!ra.prefs.voiceName || ra.prefs.voiceName === '__ava_multilingual__') {
+      const ava = findAvaMultilingualVoice(voices);
+      if (ava) return ava;
+    }
+    if (ra.prefs.voiceName && ra.prefs.voiceName !== '__ava_multilingual__') {
       const exact = voices.find((v) => v.name === ra.prefs.voiceName);
       if (exact) return exact;
       const partial = voices.find((v) => v.name.toLowerCase().includes(ra.prefs.voiceName.toLowerCase()));
@@ -1115,11 +1158,17 @@
       sel.className = 'tts-sel';
       sel.title = 'Select Read Aloud Voice';
       const voices = getVoicesList();
-      const defOpt = document.createElement('option');
-      defOpt.value = '';
-      defOpt.textContent = voices.length ? 'Default Voice' : 'System Voice';
-      sel.appendChild(defOpt);
-      voices.slice(0, 60).forEach((v) => {
+      const avaOpt = document.createElement('option');
+      avaOpt.value = '__ava_multilingual__';
+      avaOpt.textContent = '🌟 Ava Multilingual (Auto Multi-Lang)';
+      if (!ra.prefs.voiceName || ra.prefs.voiceName === '__ava_multilingual__') avaOpt.selected = true;
+      sel.appendChild(avaOpt);
+      const sortedVoices = voices.slice().sort((a, b) => {
+        const am = /ava|multilingual|natural|online/i.test(a.name) ? 0 : 1;
+        const bm = /ava|multilingual|natural|online/i.test(b.name) ? 0 : 1;
+        return am - bm;
+      });
+      sortedVoices.slice(0, 75).forEach((v) => {
         const o = document.createElement('option');
         o.value = v.name;
         o.textContent = v.name.replace(/Microsoft |Google /g, '') + ' (' + v.lang + ')';
@@ -1688,6 +1737,9 @@
         },
       });
       rows.push({ label: '🔊 Read Selection Aloud', fn: () => ipc({ cmd: 'read_aloud', text: sel }) });
+      rows.push({ label: '✨ AI Explain Selection', fn: () => { if (window.__STATRA_OPEN_AI_HUB) window.__STATRA_OPEN_AI_HUB({ autoPrompt: 'Explain this clearly and simply:\n\n' + sel.slice(0, 3000), autoLabel: 'Explaining selection...' }); else ipc({ cmd: 'ask_ai', prompt: 'Explain this clearly:\n\n' + sel.slice(0, 3000) }); } });
+      rows.push({ label: '🌐 AI Translate Selection', fn: () => { if (window.__STATRA_OPEN_AI_HUB) window.__STATRA_OPEN_AI_HUB({ autoPrompt: 'Translate this into clear, natural English (or explain if already English):\n\n' + sel.slice(0, 3000), autoLabel: 'Translating selection...' }); else ipc({ cmd: 'ask_ai', prompt: 'Translate to English:\n\n' + sel.slice(0, 3000) }); } });
+      rows.push({ label: '✍️ AI Rewrite & Polish', fn: () => { if (window.__STATRA_OPEN_AI_HUB) window.__STATRA_OPEN_AI_HUB({ autoPrompt: 'Rewrite and polish this text for clarity and grammar without changing its meaning:\n\n' + sel.slice(0, 3000), autoLabel: 'Polishing selection...' }); else ipc({ cmd: 'ask_ai', prompt: 'Rewrite clearly:\n\n' + sel.slice(0, 3000) }); } });
       rows.push({ label: '🔊 Read Aloud From Here (Ctrl+Shift+U)', fn: () => startReadAloud({ startEl: e.target }) });
       rows.push({
         label: '✨ Ask AI to Explain',
@@ -2357,6 +2409,234 @@
       });
     }
     sh.appendChild(card);
+  };
+
+  // Hover-over-tab All Tabs Popover (for Top Horizontal / Minimal tab bar)
+  let tabsHoverHideTimer = null;
+  window.__STATRA_SHOW_TABS_HOVER = function (open, tabs) {
+    const sh = ensureShadow();
+    if (!open) {
+      if (tabsHoverHideTimer) clearTimeout(tabsHoverHideTimer);
+      tabsHoverHideTimer = setTimeout(() => { clearOverlay('tabs-hover-card'); }, 260);
+      return;
+    }
+    if (tabsHoverHideTimer) { clearTimeout(tabsHoverHideTimer); tabsHoverHideTimer = null; }
+    clearOverlay('tabs-hover-card');
+    const list = Array.isArray(tabs) ? tabs : [];
+    const card = document.createElement('div');
+    card.className = 'tabs-hover-card';
+    card.addEventListener('mouseenter', () => {
+      if (tabsHoverHideTimer) { clearTimeout(tabsHoverHideTimer); tabsHoverHideTimer = null; }
+    });
+    card.addEventListener('mouseleave', () => {
+      if (tabsHoverHideTimer) clearTimeout(tabsHoverHideTimer);
+      tabsHoverHideTimer = setTimeout(() => { card.remove(); }, 180);
+    });
+
+    const hd = document.createElement('div');
+    hd.className = 'thc-head';
+    const ht = document.createElement('span');
+    ht.textContent = 'All Open Tabs (' + list.length + ')';
+    const addB = document.createElement('button');
+    addB.className = 'thc-new';
+    addB.textContent = '+ New Tab';
+    addB.onclick = (ev) => { ev.stopPropagation(); card.remove(); ipc({ cmd: 'open_spotlight', new_tab: true }); };
+    hd.appendChild(ht);
+    hd.appendChild(addB);
+    card.appendChild(hd);
+
+    list.forEach((t) => {
+      const row = document.createElement('div');
+      row.className = 'thc-tab' + (t.active ? ' active' : '') + (t.unloaded ? ' unloaded' : '');
+      const fav = document.createElement('img');
+      fav.className = 'thc-fav';
+      if (t.url && !t.url.startsWith('statra://') && !t.url.startsWith('zen://')) {
+        fav.src = favUrl(t.url);
+        fav.onerror = () => { fav.style.display = 'none'; };
+        row.appendChild(fav);
+      } else {
+        const ic = document.createElement('span');
+        ic.textContent = t.url && t.url.includes('settings') ? '⚙' : '✦';
+        ic.style.fontSize = '13px';
+        row.appendChild(ic);
+      }
+      const meta = document.createElement('div');
+      meta.className = 'thc-meta';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'thc-title';
+      titleEl.textContent = (t.pinned ? '📌 ' : '') + (t.title || t.url || 'Tab');
+      const hostEl = document.createElement('div');
+      hostEl.className = 'thc-host';
+      let hostTxt = (t.url || '').replace(/^https?:\/\//, '');
+      try { if (t.url && t.url.startsWith('http')) hostTxt = new URL(t.url).hostname; } catch (_) {}
+      hostEl.textContent = hostTxt + (t.unloaded ? ' · Sleeping' : '');
+      meta.appendChild(titleEl);
+      meta.appendChild(hostEl);
+      row.appendChild(meta);
+
+      const closeB = document.createElement('button');
+      closeB.className = 'thc-x';
+      closeB.title = 'Close Tab';
+      closeB.textContent = '×';
+      closeB.onclick = (ev) => {
+        ev.stopPropagation();
+        row.remove();
+        ipc({ cmd: 'close_tab', id: t.id });
+      };
+      row.appendChild(closeB);
+
+      row.onclick = () => {
+        card.remove();
+        ipc({ cmd: 'switch_tab', id: t.id });
+      };
+      card.appendChild(row);
+    });
+
+    sh.appendChild(card);
+  };
+
+  // Statra AI Quick Hub (Multi-Model Assistant with Summarize, Explain, Ask, Translate, Code/Math, Rewrite)
+  let aiHubOutEl = null;
+  let aiHubLastText = '';
+
+  window.__STATRA_AI_HUB_RESULT = function (title, body) {
+    if (!aiHubOutEl || !aiHubOutEl.isConnected) return false;
+    aiHubLastText = String(body || '');
+    aiHubOutEl.textContent = aiHubLastText;
+    return true;
+  };
+
+  window.__STATRA_OPEN_AI_HUB = function (opts) {
+    const sh = ensureShadow();
+    if (sh.querySelector('.ai-hub') && !(opts && opts.autoPrompt)) {
+      clearOverlay('ai-hub');
+      aiHubOutEl = null;
+      return;
+    }
+    clearOverlay('ai-hub');
+    clearOverlay('ctx');
+    clearOverlay('ext-wrap');
+
+    const box = document.createElement('div');
+    box.className = 'ai-hub';
+
+    const hd = document.createElement('div');
+    hd.className = 'ai-head';
+    const ttl = document.createElement('div');
+    ttl.className = 'ai-title';
+    const tSpan = document.createElement('span');
+    tSpan.textContent = '✨ Statra AI';
+    const badge = document.createElement('span');
+    badge.className = 'ai-badge';
+    badge.textContent = ((opts && opts.provider) || 'AI') + (opts && opts.model ? ' · ' + opts.model : '');
+    ttl.appendChild(tSpan);
+    ttl.appendChild(badge);
+
+    const hdRight = document.createElement('div');
+    hdRight.style.cssText = 'display:flex;gap:6px;align-items:center;';
+    const cfgB = document.createElement('button');
+    cfgB.className = 'thc-new';
+    cfgB.textContent = '⚙ Models';
+    cfgB.onclick = () => { clearOverlay('ai-hub'); aiHubOutEl = null; ipc({ cmd: 'open_settings', section: 'extensions' }); };
+    const clsB = document.createElement('button');
+    clsB.className = 'pop-close';
+    clsB.textContent = '✕';
+    clsB.onclick = () => { clearOverlay('ai-hub'); aiHubOutEl = null; };
+    hdRight.appendChild(cfgB);
+    hdRight.appendChild(clsB);
+    hd.appendChild(ttl);
+    hd.appendChild(hdRight);
+    box.appendChild(hd);
+
+    const getPageContext = () => {
+      const sel = (window.getSelection && window.getSelection().toString() || '').trim();
+      if (sel.length >= 20) return sel.slice(0, 5000);
+      return (document.body && document.body.innerText || '').trim().slice(0, 5500);
+    };
+
+    const runAction = (prompt, statusMsg) => {
+      if (aiHubOutEl) aiHubOutEl.textContent = statusMsg || 'Thinking...';
+      aiHubLastText = '';
+      ipc({ cmd: 'ask_ai', prompt });
+    };
+
+    const chips = document.createElement('div');
+    chips.className = 'ai-chips';
+    const langSel = document.createElement('select');
+    langSel.className = 'tts-sel';
+    langSel.style.maxWidth = '110px';
+    ['English', 'Hindi', 'Kannada', 'Spanish', 'French', 'German', 'Japanese'].forEach((l) => {
+      const o = document.createElement('option'); o.value = l; o.textContent = l; langSel.appendChild(o);
+    });
+
+    const actions = [
+      ['📝 Summarize', () => runAction('Summarize this webpage clearly in 5 concise bullet points:\n\n' + getPageContext(), 'Summarizing page...')],
+      ['💡 Explain Simply', () => runAction('Explain the main concepts of this page in simple, easy-to-understand terms:\n\n' + getPageContext(), 'Simplifying content...')],
+      ['✅ Key Notes', () => runAction('Extract key takeaways, definitions, and action items as structured study notes:\n\n' + getPageContext(), 'Extracting study notes...')],
+      ['💻 Explain Code/Math', () => runAction('Explain any code, equations, or technical concepts on this page step by step:\n\n' + getPageContext(), 'Analyzing code & math...')],
+      ['✍️ Rewrite / Polish', () => runAction('Rewrite and polish this text for clarity, grammar, and conciseness:\n\n' + getPageContext(), 'Polishing text...')],
+      ['🌐 Translate', () => runAction('Translate the main content below into natural ' + langSel.value + ':\n\n' + getPageContext(), 'Translating to ' + langSel.value + '...')],
+    ];
+    actions.forEach(([lbl, fn]) => {
+      const c = document.createElement('button');
+      c.className = 'ai-chip';
+      c.textContent = lbl;
+      c.onclick = fn;
+      chips.appendChild(c);
+    });
+    chips.appendChild(langSel);
+    box.appendChild(chips);
+
+    const askRow = document.createElement('div');
+    askRow.className = 'ai-ask-row';
+    const askIn = document.createElement('input');
+    askIn.className = 'ai-ask-in';
+    askIn.placeholder = 'Ask anything about this page...';
+    const askSend = document.createElement('button');
+    askSend.className = 'ai-send';
+    askSend.textContent = 'Ask';
+    const submitAsk = () => {
+      const q = askIn.value.trim();
+      if (!q) return;
+      runAction('Answer this question using the webpage content below.\nQuestion: ' + q + '\n\nPage Content:\n' + getPageContext(), 'Answering "' + q + '"...');
+    };
+    askSend.onclick = submitAsk;
+    askIn.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submitAsk(); } };
+    askRow.appendChild(askIn);
+    askRow.appendChild(askSend);
+    box.appendChild(askRow);
+
+    const out = document.createElement('div');
+    out.className = 'ai-out';
+    out.textContent = 'Pick an action above or ask a question about this page.';
+    aiHubOutEl = out;
+    box.appendChild(out);
+
+    const ft = document.createElement('div');
+    ft.className = 'ai-foot';
+    const copyB = document.createElement('button');
+    copyB.className = 'thc-new';
+    copyB.textContent = '📋 Copy Answer';
+    copyB.onclick = () => {
+      if (!aiHubLastText) return;
+      try { navigator.clipboard.writeText(aiHubLastText); copyB.textContent = '✓ Copied'; setTimeout(() => { copyB.textContent = '📋 Copy Answer'; }, 1200); } catch (_) {}
+    };
+    const speakB = document.createElement('button');
+    speakB.className = 'thc-new';
+    speakB.textContent = '🔊 Read Answer';
+    speakB.onclick = () => {
+      if (aiHubLastText && window.__ZEN_SPEAK_FALLBACK) window.__ZEN_SPEAK_FALLBACK(aiHubLastText);
+    };
+    ft.appendChild(copyB);
+    ft.appendChild(speakB);
+    box.appendChild(ft);
+
+    sh.appendChild(box);
+    if (opts && opts.autoPrompt) {
+      runAction(opts.autoPrompt, opts.autoLabel || 'Thinking...');
+    } else {
+      setTimeout(() => { try { askIn.focus(); } catch (_) {} }, 30);
+    }
   };
 
   // 9. CORS-Safe Visual Page Preview Thumbnail Generator for Alt+Tab Switcher

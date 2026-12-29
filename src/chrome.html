@@ -694,7 +694,7 @@
       <button class="icon-btn" title="Statra Menu" onclick="send({cmd:'open_app_menu'})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <button id="hz-btn-compact" class="icon-btn" title="Compact Mode" onclick="send({cmd:'toggle_compact'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
       <div class="hz-tabs-wrap">
-        <div class="hz-tabs" id="hz-tabs"></div>
+        <div class="hz-tabs" id="hz-tabs" onmouseenter="send({cmd:'show_tabs_hover',open:true})" onmouseleave="send({cmd:'show_tabs_hover',open:false})"></div>
         <button class="icon-btn hz-add-btn" title="New Tab (Ctrl+T)" onclick="send({cmd:'open_spotlight', new_tab:true})"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <div class="hz-spaces-bundle" id="hz-spaces-bundle">
           <button class="hz-space-trigger" id="hz-space-trigger" title="Spaces — click to show all spaces" onclick="toggleSpacesBundle(event)"></button>
@@ -1338,6 +1338,17 @@
 
 
   let __statraTipEl = null;
+  let __statraTipTimer = null;
+  function scheduleStatraTabTip(ev, t, state) {
+    if (__statraTipTimer) { clearTimeout(__statraTipTimer); __statraTipTimer = null; }
+    if (__statraTipEl) __statraTipEl.classList.remove("show");
+    const targetEl = ev.currentTarget;
+    __statraTipTimer = setTimeout(() => {
+      __statraTipTimer = null;
+      if (!targetEl || !targetEl.isConnected) return;
+      showStatraTabTip({ currentTarget: targetEl }, t, state);
+    }, 3000);
+  }
   function showStatraTabTip(ev, t, state) {
     if (!__statraTipEl) {
       __statraTipEl = document.createElement("div");
@@ -1375,6 +1386,7 @@
     __statraTipEl.classList.add("show");
   }
   function hideStatraTabTip() {
+    if (__statraTipTimer) { clearTimeout(__statraTipTimer); __statraTipTimer = null; }
     if (__statraTipEl) __statraTipEl.classList.remove("show");
   }
 
@@ -1392,8 +1404,9 @@
     row.onclick = () => { send({ cmd: "switch_tab", id: t.id }); if (LAST_STATE && LAST_STATE.vivaldi && LAST_STATE.vivaldi.panel_auto_close && LAST_STATE.compact_mode) send({ cmd: "compact_peek", peek: false }); };
       row.ondblclick = () => { if (LAST_STATE && LAST_STATE.vivaldi && LAST_STATE.vivaldi.double_click_close_tab) send({ cmd: "close_tab", id: t.id }); };
     row.oncontextmenu = (ev) => openTabContextMenu(ev, t);
-    row.onmouseenter = (ev) => showStatraTabTip(ev, t, state);
+    row.onmouseenter = (ev) => scheduleStatraTabTip(ev, t, state);
     row.onmouseleave = () => hideStatraTabTip();
+    row.onmousedown = () => hideStatraTabTip();
 
     const fav = (!t.url.startsWith("statra://") && !t.url.startsWith("zen://")) ? faviconUrl(t.url) : "";
     if (t.loading) {
@@ -1761,6 +1774,7 @@
       for (const t of state.tabs) {
         const pill = document.createElement("div");
         pill.className = "hz-tab" + (t.id === state.active_tab ? " active" : "") + (t.unloaded ? " unloaded" : "");
+        pill.onmouseenter = () => send({ cmd: "show_tabs_hover", open: true });
         const fav = faviconUrl(t.url);
         if (t.loading) {
           const spin = document.createElement("span");

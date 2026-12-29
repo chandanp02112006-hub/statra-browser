@@ -1186,25 +1186,37 @@
       </div>
       <h2>Installed Extensions</h2>
       <div class="card" id="ext-list"></div>
-      <h2>AI Assistant (Page Summary &amp; Explain)</h2>
+      <h2>Statra AI Assistant (Models &amp; Page Tools)</h2>
       <div class="card">
         <div class="row">
-          <div class="row-l"><div class="row-title">AI Provider</div></div>
+          <div class="row-l"><div class="row-title">AI Provider</div><div class="row-sub">Choose from Gemini, OpenAI, Claude, Groq, DeepSeek, OpenRouter, or Local Ollama</div></div>
           <select id="sel-ai-prov">
-            <option value="gemini">Google Gemini API (gemini-2.5-flash)</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai">OpenAI (GPT-4o / o3-mini)</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="groq">Groq Cloud (Ultra-Fast)</option>
+            <option value="deepseek">DeepSeek API</option>
+            <option value="openrouter">OpenRouter (100+ Models)</option>
             <option value="ollama">Local Ollama (localhost:11434)</option>
           </select>
         </div>
         <div class="row">
-          <div class="row-l"><div class="row-title">Gemini API Key</div></div>
-          <input type="password" id="inp-ai-key" placeholder="AIza..." style="width:280px" />
+          <div class="row-l"><div class="row-title">AI Model</div><div class="row-sub">Pick a preset model or type any custom model ID below</div></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="sel-ai-model-preset" style="width:210px"></select>
+            <input type="text" id="inp-ai-model" placeholder="gemini-2.5-flash" style="width:190px" />
+          </div>
         </div>
-        <div class="row">
-          <div class="row-l"><div class="row-title">Ollama Model</div></div>
+        <div class="row" id="row-ai-key">
+          <div class="row-l"><div class="row-title" id="lbl-ai-key">API Key</div><div class="row-sub">Stored locally on your device — never sent to Statra servers</div></div>
+          <input type="password" id="inp-ai-key" placeholder="AIza... / sk-..." style="width:280px" />
+        </div>
+        <div class="row" id="row-ollama-model">
+          <div class="row-l"><div class="row-title">Local Ollama Model</div><div class="row-sub">Used when Local Ollama is selected (e.g. llama3.2, qwen2.5, deepseek-r1, mistral)</div></div>
           <input type="text" id="inp-ollama-model" placeholder="llama3.2" style="width:200px" />
         </div>
         <div class="row">
-          <div class="row-l"></div>
+          <div class="row-l"><div class="row-sub">Press <code>Ctrl+Shift+A</code> or click ✨ on the toolbar to Summarize, Explain (ELI5), Ask Questions, Translate, Explain Code/Math, or Rewrite text.</div></div>
           <button class="btn primary" id="btn-save-ai">Save AI Settings</button>
         </div>
       </div>
@@ -1708,14 +1720,99 @@ document.getElementById('btn-install-ext').onclick = () => {
   inp.value = '';
 };
 
+const AI_MODEL_PRESETS = {
+  gemini: [
+    ['gemini-2.5-flash', 'Gemini 2.5 Flash (Fast & Smart)'],
+    ['gemini-2.5-pro', 'Gemini 2.5 Pro (Deep Reasoning)'],
+    ['gemini-2.0-flash', 'Gemini 2.0 Flash'],
+  ],
+  openai: [
+    ['gpt-4o-mini', 'GPT-4o Mini (Fast)'],
+    ['gpt-4o', 'GPT-4o (Flagship)'],
+    ['gpt-4.1-mini', 'GPT-4.1 Mini'],
+    ['o3-mini', 'o3-mini (Reasoning)'],
+  ],
+  anthropic: [
+    ['claude-3-5-sonnet-latest', 'Claude 3.5 Sonnet'],
+    ['claude-3-5-haiku-latest', 'Claude 3.5 Haiku (Fast)'],
+    ['claude-3-7-sonnet-latest', 'Claude 3.7 Sonnet'],
+  ],
+  groq: [
+    ['llama-3.3-70b-versatile', 'Llama 3.3 70B Versatile'],
+    ['deepseek-r1-distill-llama-70b', 'DeepSeek R1 Distill 70B'],
+    ['gemma2-9b-it', 'Gemma 2 9B'],
+  ],
+  deepseek: [
+    ['deepseek-chat', 'DeepSeek Chat (V3)'],
+    ['deepseek-reasoner', 'DeepSeek Reasoner (R1)'],
+  ],
+  openrouter: [
+    ['openai/gpt-4o-mini', 'OpenAI GPT-4o Mini'],
+    ['anthropic/claude-3.5-sonnet', 'Anthropic Claude 3.5 Sonnet'],
+    ['google/gemini-2.5-flash', 'Google Gemini 2.5 Flash'],
+    ['deepseek/deepseek-r1', 'DeepSeek R1'],
+    ['meta-llama/llama-3.3-70b-instruct', 'Meta Llama 3.3 70B'],
+  ],
+  ollama: [
+    ['llama3.2', 'Llama 3.2 (Local)'],
+    ['qwen2.5', 'Qwen 2.5 (Local)'],
+    ['deepseek-r1', 'DeepSeek R1 (Local)'],
+    ['mistral', 'Mistral (Local)'],
+    ['gemma3', 'Gemma 3 (Local)'],
+  ],
+};
+
+function syncAiModelDropdown(prov, currentModel) {
+  const sel = document.getElementById('sel-ai-model-preset');
+  const inp = document.getElementById('inp-ai-model');
+  const keyRow = document.getElementById('row-ai-key');
+  const keyLbl = document.getElementById('lbl-ai-key');
+  const olRow = document.getElementById('row-ollama-model');
+  const list = AI_MODEL_PRESETS[prov] || AI_MODEL_PRESETS.gemini;
+  if (sel) {
+    sel.innerHTML = list.map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+    const matched = list.find(([id]) => id === currentModel);
+    if (matched) sel.value = currentModel;
+    else if (list.length) sel.value = list[0][0];
+  }
+  if (inp) {
+    inp.value = currentModel || (list[0] ? list[0][0] : '');
+    inp.placeholder = list[0] ? list[0][0] : 'model-id';
+  }
+  if (keyRow) keyRow.style.display = prov === 'ollama' ? 'none' : '';
+  if (olRow) olRow.style.display = prov === 'ollama' ? '' : 'none';
+  if (keyLbl) {
+    const names = { gemini: 'Gemini API Key', openai: 'OpenAI API Key', anthropic: 'Anthropic API Key', groq: 'Groq API Key', deepseek: 'DeepSeek API Key', openrouter: 'OpenRouter API Key' };
+    keyLbl.textContent = names[prov] || 'API Key';
+  }
+}
+
+document.getElementById('sel-ai-prov').onchange = (e) => {
+  const prov = e.target.value;
+  const defModel = (AI_MODEL_PRESETS[prov] && AI_MODEL_PRESETS[prov][0]) ? AI_MODEL_PRESETS[prov][0][0] : '';
+  syncAiModelDropdown(prov, defModel);
+};
+document.getElementById('sel-ai-model-preset').onchange = (e) => {
+  const inp = document.getElementById('inp-ai-model');
+  if (inp) inp.value = e.target.value;
+  if (document.getElementById('sel-ai-prov').value === 'ollama') {
+    const ol = document.getElementById('inp-ollama-model');
+    if (ol) ol.value = e.target.value;
+  }
+};
+
 document.getElementById('btn-save-ai').onclick = () => {
   if (!SNAP) return;
+  const prov = document.getElementById('sel-ai-prov').value;
+  const modelVal = document.getElementById('inp-ai-model').value.trim();
+  const olVal = document.getElementById('inp-ollama-model').value.trim() || (prov === 'ollama' ? modelVal : '') || 'llama3.2';
   send({
     cmd: 'update_ai_tts',
     ai: {
-      provider: document.getElementById('sel-ai-prov').value,
+      provider: prov,
       api_key: document.getElementById('inp-ai-key').value.trim(),
-      ollama_model: document.getElementById('inp-ollama-model').value.trim() || 'llama3.2',
+      model: modelVal || (prov === 'ollama' ? olVal : 'gemini-2.5-flash'),
+      ollama_model: olVal,
     },
     tts: SNAP.tts
   });
@@ -2307,9 +2404,11 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
         </div>
       </div>`).join('');
   if (snap.ai) {
-    document.getElementById('sel-ai-prov').value = snap.ai.provider || 'gemini';
+    const prov = snap.ai.provider || 'gemini';
+    document.getElementById('sel-ai-prov').value = prov;
     document.getElementById('inp-ai-key').value = snap.ai.api_key || '';
     document.getElementById('inp-ollama-model').value = snap.ai.ollama_model || 'llama3.2';
+    syncAiModelDropdown(prov, snap.ai.model || (prov === 'ollama' ? snap.ai.ollama_model : 'gemini-2.5-flash'));
   }
 
   // Sync

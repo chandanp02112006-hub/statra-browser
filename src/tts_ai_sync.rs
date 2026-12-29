@@ -16,6 +16,9 @@ pub struct VoiceCatalogEntry {
 
 pub fn voice_catalog() -> Vec<VoiceCatalogEntry> {
     let list = [
+        ("en-US-AvaMultilingualNeural", "Ava Multilingual (Neural — Auto Multi-Lang)", "multi", "Female", "~1.4 MB"),
+        ("en-US-AndrewMultilingualNeural", "Andrew Multilingual (Neural — Auto Multi-Lang)", "multi", "Male", "~1.4 MB"),
+        ("en-US-EmmaMultilingualNeural", "Emma Multilingual (Neural — Auto Multi-Lang)", "multi", "Female", "~1.4 MB"),
         ("en-US-AriaNeural", "Aria (US Natural)", "en-US", "Female", "~1.2 MB"),
         ("en-US-GuyNeural", "Guy (US Natural)", "en-US", "Male", "~1.2 MB"),
         ("en-US-JennyNeural", "Jenny (US Conversational)", "en-US", "Female", "~1.2 MB"),
@@ -283,10 +286,31 @@ impl TtsController {
     }
 }
 
-/// Ask AI (Gemini API or local Ollama) using system curl without extra crate bloat.
+/// Ask AI (Gemini, OpenAI, Anthropic Claude, Groq, DeepSeek, OpenRouter, or Local Ollama) using system curl.
 pub fn run_ai_prompt(prompt: &str, cfg: &AiSettings) -> Result<String, String> {
-    if cfg.provider == "ollama" {
-        let model = if cfg.ollama_model.is_empty() { "llama3.2" } else { &cfg.ollama_model };
+    let prov = cfg.provider.trim().to_ascii_lowercase();
+    let chosen_model = if !cfg.model.trim().is_empty() {
+        cfg.model.trim().to_string()
+    } else if prov == "ollama" && !cfg.ollama_model.trim().is_empty() {
+        cfg.ollama_model.trim().to_string()
+    } else {
+        match prov.as_str() {
+            "openai" => "gpt-4o-mini".into(),
+            "anthropic" => "claude-3-5-sonnet-latest".into(),
+            "groq" => "llama-3.3-70b-versatile".into(),
+            "deepseek" => "deepseek-chat".into(),
+            "openrouter" => "openai/gpt-4o-mini".into(),
+            "ollama" => "llama3.2".into(),
+            _ => "gemini-2.5-flash".into(),
+        }
+    };
+
+    if prov == "ollama" {
+        let model = if !cfg.ollama_model.trim().is_empty() {
+            cfg.ollama_model.trim()
+        } else {
+            chosen_model.as_str()
+        };
         let body = serde_json::json!({
             "model": model,
             "prompt": prompt,
@@ -301,17 +325,83 @@ pub fn run_ai_prompt(prompt: &str, cfg: &AiSettings) -> Result<String, String> {
 
         let raw = String::from_utf8_lossy(&out.stdout);
         let parsed: serde_json::Value = serde_json::from_str(&raw)
-            .map_err(|_| "Ollama is not running on localhost:11434. Start Ollama or switch to Gemini in Settings → AI & Extensions.".to_string())?;
+            .map_err(|_| "Ollama is not running on localhost:11434. Start Ollama or pick a cloud AI provider in Settings → Extensions & AI.".to_string())?;
         return Ok(parsed["response"].as_str().unwrap_or("No response from Ollama.").to_string());
     }
 
-    if cfg.api_key.trim().is_empty() {
-        return Err("Add your Gemini API key (or switch to local Ollama) in Statra Settings → AI & Extensions.".to_string());
+    let key = cfg.api_key.trim();
+    if key.is_empty() {
+        return Err(format!("Add your API key for '{}' (or switch to local Ollama) in Statra Settings → Extensions & AI.", cfg.provider));
     }
 
+    if prov == "anthropic" {
+        let body = serde_json::json!({
+            "model": chosen_model,
+            "max_tokens": 1024,
+            "messages": [{ "role": "user", "content": prompt }]
+        })
+        .to_string();
+        let key_hdr = format!("x-api-key: {key}");
+        let out = Command::new("curl")
+            .args([
+                "-sS", "-X", "POST", "https://api.anthropic.com/v1/messages",
+                "-H", "Content-Type: application/json",
+                "-H", "anthropic-version: 2023-06-01",
+                "-H", &key_hdr,
+                "-d", &body,
+            ])
+            .output()
+            .map_err(|e| format!("Network error: {e}"))?;
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|_| "Invalid response from Anthropic API.".to_string())?;
+        if let Some(txt) = parsed["content"][0]["text"].as_str() {
+            return Ok(txt.to_string());
+        }
+        if let Some(err) = parsed["error"]["message"].as_str() {
+            return Err(format!("Anthropic API error: {err}"));
+        }
+        return Err("No response returned by Anthropic API.".to_string());
+    }
+
+    if matches!(prov.as_str(), "openai" | "groq" | "deepseek" | "openrouter") {
+        let endpoint = match prov.as_str() {
+            "groq" => "https://api.groq.com/openai/v1/chat/completions",
+            "deepseek" => "https://api.deepseek.com/chat/completions",
+            "openrouter" => "https://openrouter.ai/api/v1/chat/completions",
+            _ => "https://api.openai.com/v1/chat/completions",
+        };
+        let body = serde_json::json!({
+            "model": chosen_model,
+            "messages": [{ "role": "user", "content": prompt }]
+        })
+        .to_string();
+        let auth_hdr = format!("Authorization: Bearer {key}");
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-sS", "-X", "POST", endpoint,
+            "-H", "Content-Type: application/json",
+            "-H", &auth_hdr,
+        ]);
+        if prov == "openrouter" {
+            cmd.args(["-H", "HTTP-Referer: https://statra.browser", "-H", "X-Title: Statra Browser"]);
+        }
+        let out = cmd.args(["-d", &body]).output().map_err(|e| format!("Network error: {e}"))?;
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|_| format!("Invalid response from {} API.", cfg.provider))?;
+        if let Some(txt) = parsed["choices"][0]["message"]["content"].as_str() {
+            return Ok(txt.to_string());
+        }
+        if let Some(err) = parsed["error"]["message"].as_str() {
+            return Err(format!("{} API error: {err}", cfg.provider));
+        }
+        return Err(format!("No response returned by {} API.", cfg.provider));
+    }
+
+    // Default: Google Gemini API
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
-        cfg.api_key.trim()
+        "https://generativelanguage.googleapis.com/v1beta/models/{chosen_model}:generateContent?key={key}"
     );
     let body = serde_json::json!({
         "contents": [{ "parts": [{ "text": prompt }] }]

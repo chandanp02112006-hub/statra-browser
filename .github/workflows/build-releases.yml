@@ -6,11 +6,34 @@ on:
     branches: [ main, master ]
     tags: [ "v*" ]
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "5"
+
 permissions:
   contents: write
 
 jobs:
+  check-main:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev pkg-config
+      - name: Fast Rust compile check
+        run: cargo check
+
   linux-appimage:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +51,11 @@ jobs:
         with:
           name: statra-browser-linux-x86_64-appimage
           path: statra-browser-*.AppImage
+          compression-level: 1
+          retention-days: 5
 
   windows-x64:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +71,11 @@ jobs:
         with:
           name: statra-browser-windows-x64-exe
           path: statra-browser-*-windows-x64.exe
+          compression-level: 1
+          retention-days: 5
 
   windows-arm64:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +91,8 @@ jobs:
         with:
           name: statra-browser-windows-arm64-exe
           path: statra-browser-*-windows-arm64.exe
+          compression-level: 1
+          retention-days: 5
 
   publish-release:
     needs: [ linux-appimage, windows-x64, windows-arm64 ]
@@ -75,6 +106,7 @@ jobs:
       - name: Publish GitHub Release (Windows & Linux)
         uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
           files: dist/*
 
   macos-apple-silicon:
@@ -109,6 +141,8 @@ jobs:
         with:
           name: statra-browser-macos-apple-silicon-dmg
           path: statra-browser-*-macos-apple-silicon.dmg
+          compression-level: 1
+          retention-days: 5
       - name: Attach macOS DMG to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

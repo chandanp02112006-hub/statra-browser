@@ -883,7 +883,7 @@ fn main() -> wry::Result<()> {
         let cache_proxy = proxy.clone();
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_secs(900));
+                std::thread::sleep(Duration::from_secs(600));
                 if cache_proxy.send_event(AppEvent::IdleCacheCleanupTick).is_err() {
                     break;
                 }
@@ -4387,19 +4387,21 @@ fn main() -> wry::Result<()> {
                             if Some(t.id) == active_id || Some(t.id) == split_id || t.unloaded || t.pinned || t.playing_audio {
                                 continue;
                             }
-                            if now_sec.saturating_sub(t.last_active_ts) >= 900 {
+                            if now_sec.saturating_sub(t.last_active_ts) >= 600 {
                                 if let Some(wv) = tab_views.get(&t.id) {
                                     let _ = wv.evaluate_script(trim_js);
                                 }
                             }
                         }
+                        edge_ram::trim_browser_tree_ram(false);
                         needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::SoftRamTrimAfterLoad => {
-                        // Do not force working-set eviction or EcoQoS throttling while browsing;
-                        // idle cache cleanup runs gently every 15 minutes on inactive tabs only.
-                        let _ = last_soft_trim;
+                        if last_soft_trim.elapsed() >= Duration::from_secs(45) {
+                            last_soft_trim = Instant::now();
+                            edge_ram::trim_browser_tree_ram(false);
+                        }
                         needs_full_ui = false;
                         needs_layout = false;
                     }

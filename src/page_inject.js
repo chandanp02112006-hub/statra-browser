@@ -95,10 +95,11 @@
       .sw-label { font-size:12.5px; font-weight:600; color:#f9fafb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .sw-icon { width:20px; height:20px; border-radius:5px; flex-shrink:0; }
 
-      .ctx { position:fixed; min-width:225px; background:rgba(24,25,30,0.97); backdrop-filter:blur(16px); border:1px solid rgba(255,255,255,0.14); border-radius:12px; padding:6px; box-shadow:0 16px 48px rgba(0,0,0,0.7); pointer-events:auto; color:#e5e7eb; font-size:13px; }
-      .ctx-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 10px; border-radius:7px; cursor:pointer; }
-      .ctx-item:hover { background:rgba(255,255,255,0.1); color:#fff; }
-      .ctx-sep { height:1px; background:rgba(255,255,255,0.09); margin:5px 4px; }
+      .ctx { position:fixed; min-width:236px; background:rgba(15,17,24,0.93); backdrop-filter:blur(26px) saturate(165%); -webkit-backdrop-filter:blur(26px) saturate(165%); border:1px solid rgba(255,255,255,0.13); border-radius:14px; padding:6px; box-shadow:0 24px 60px rgba(0,0,0,0.78), inset 0 1px 0 rgba(255,255,255,0.08); pointer-events:auto; color:#e5e7eb; font-size:12.8px; animation:ctxPop .13s cubic-bezier(0.22,1,0.36,1); }
+      @keyframes ctxPop { from { opacity:0; transform:translateY(-4px) scale(0.97); } to { opacity:1; transform:translateY(0) scale(1); } }
+      .ctx-item { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7.5px 11px; border-radius:9px; border:1px solid transparent; cursor:pointer; font-weight:500; transition:background .13s ease, border-color .13s ease, color .13s ease; }
+      .ctx-item:hover { background:rgba(56,189,248,0.17); border-color:rgba(56,189,248,0.35); color:#fff; }
+      .ctx-sep { height:1px; background:linear-gradient(90deg, transparent, rgba(255,255,255,0.12), transparent); margin:5px 6px; }
 
       .pop { position:fixed; max-width:390px; background:rgba(20,22,28,0.98); border:1px solid rgba(255,255,255,0.16); border-radius:14px; padding:14px 16px; color:#f3f4f6; box-shadow:0 20px 60px rgba(0,0,0,0.75); pointer-events:auto; font-size:13px; line-height:1.5; }
       .pop-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
@@ -2430,8 +2431,17 @@
     });
     card.addEventListener('mouseleave', () => {
       if (tabsHoverHideTimer) clearTimeout(tabsHoverHideTimer);
-      tabsHoverHideTimer = setTimeout(() => { card.remove(); }, 180);
+      tabsHoverHideTimer = setTimeout(() => { card.remove(); }, 150);
     });
+    const dismissOutside = (ev) => {
+      if (!card.isConnected) { window.removeEventListener('mousedown', dismissOutside, true); return; }
+      const path = ev.composedPath ? ev.composedPath() : [];
+      if (!path.includes(card)) {
+        card.remove();
+        window.removeEventListener('mousedown', dismissOutside, true);
+      }
+    };
+    window.addEventListener('mousedown', dismissOutside, true);
 
     const hd = document.createElement('div');
     hd.className = 'thc-head';

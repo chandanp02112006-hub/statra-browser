@@ -1106,12 +1106,7 @@ fn main() -> wry::Result<()> {
         let wv = {
             let first_try = builder.build_as_child(&*spawn_win);
             match first_try {
-                Ok(w) => {
-                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
-                        let _ = w.load_url(&upgraded);
-                    }
-                    w
-                }
+                Ok(w) => w,
                 Err(first_err) => {
                     let fb_ipc = spawn_proxy.clone();
                     let fb_load = spawn_proxy.clone();
@@ -1148,12 +1143,7 @@ fn main() -> wry::Result<()> {
                         fb = fb.with_initialization_script(&init_js);
                     }
                     match fb.build_as_child(&*spawn_win) {
-                        Ok(w) => {
-                            if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
-                                let _ = w.load_url(&upgraded);
-                            }
-                            w
-                        }
+                        Ok(w) => w,
                         Err(_) => {
                             let safe_key = format!("{profile_key}_safe");
                             let safe_dir = profiles_root.join(&safe_key);
@@ -1191,12 +1181,7 @@ fn main() -> wry::Result<()> {
                                 fb2 = fb2.with_initialization_script(&init_js);
                             }
                             match fb2.build_as_child(&*spawn_win) {
-                                Ok(w) => {
-                                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
-                                        let _ = w.load_url(&upgraded);
-                                    }
-                                    w
-                                }
+                                Ok(w) => w,
                                 Err(_) => {
                                     let _ = spawn_proxy.send_event(AppEvent::ShowToast {
                                         title: "Page Recovery".into(),
@@ -1227,11 +1212,7 @@ fn main() -> wry::Result<()> {
                                             wry::PageLoadEvent::Started => { let _ = fb3_load.send_event(AppEvent::PageStarted { tab_id, url }); }
                                             wry::PageLoadEvent::Finished => { let _ = fb3_load.send_event(AppEvent::PageLoaded { tab_id }); }
                                         })
-                                        .build_as_child(&*spawn_win)?;
-                                    if upgraded.starts_with("http://") || upgraded.starts_with("https://") {
-                                        let _ = w.load_url(&upgraded);
-                                    }
-                                    w
+                                        .build_as_child(&*spawn_win)?
                                 }
                             }
                         }
@@ -1666,7 +1647,15 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::NewTab { url, private } => {
                         let clean = normalize_url(&url, &storage.data.search_engine);
-                        let pkey = profile_key_for(&state, &state.active_workspace);
+                        let is_ext_url = clean.starts_with("chrome-extension://")
+                            || clean.starts_with("edge-extension://")
+                            || clean.starts_with("moz-extension://")
+                            || clean.contains("__statra_ext=");
+                        let pkey = if !private && !state.incognito && is_ext_url && storage.data.prefs.share_extension_account_across_spaces {
+                            "shared".to_string()
+                        } else {
+                            profile_key_for(&state, &state.active_workspace)
+                        };
                         if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
@@ -3771,7 +3760,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::ShowTabsHover { open } => {
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                if open {
+                                if open && state.compact_mode {
                                     let ws_tabs: Vec<serde_json::Value> = state
                                         .workspace_tabs()
                                         .into_iter()
@@ -3886,9 +3875,13 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
-                                    let active_pkey = profile_key_for(&state, &state.active_workspace);
+                                    let ext_pkey = if !state.incognito && storage.data.prefs.share_extension_account_across_spaces {
+                                        "shared".to_string()
+                                    } else {
+                                        profile_key_for(&state, &state.active_workspace)
+                                    };
                                     #[cfg(target_os = "windows")]
-                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir, &active_pkey)
+                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir, &ext_pkey)
                                         .map(|nid| format!("chrome-extension://{nid}/{pop_clean}"));
                                     #[cfg(not(target_os = "windows"))]
                                     let native_ext_url: Option<String> = None;

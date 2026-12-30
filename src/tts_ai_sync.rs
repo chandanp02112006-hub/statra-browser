@@ -46,13 +46,23 @@ pub fn voice_catalog() -> Vec<VoiceCatalogEntry> {
 }
 
 pub fn find_edge_tts_bin(config_root: &Path) -> Option<PathBuf> {
-    let managed = config_root.join("tts-runtime").join("bin").join("edge-tts");
+    let managed = if cfg!(windows) {
+        config_root.join("tts-runtime").join("Scripts").join("edge-tts.exe")
+    } else {
+        config_root.join("tts-runtime").join("bin").join("edge-tts")
+    };
     if managed.exists() {
         return Some(managed);
     }
-    if let Ok(out) = Command::new("which").arg("edge-tts").output() {
+    let locator = if cfg!(windows) { "where" } else { "which" };
+    if let Ok(out) = Command::new(locator).arg("edge-tts").output() {
         if out.status.success() {
-            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let p = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             if !p.is_empty() {
                 return Some(PathBuf::from(p));
             }
@@ -69,14 +79,28 @@ pub fn download_single_voice(config_root: &Path, voice_id: &str) -> Result<Strin
     } else {
         let venv_dir = config_root.join("tts-runtime");
         let venv_str = venv_dir.to_string_lossy().to_string();
-        let st = Command::new("python3")
-            .args(["-m", "venv", &venv_str])
-            .status()
-            .map_err(|e| format!("Could not initialize in-browser TTS runtime: {e}"))?;
-        if !st.success() {
-            return Err("Failed to create in-browser TTS runtime environment.".into());
+        let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+            &[("py", &["-3", "-m", "venv"]), ("python", &["-m", "venv"]), ("python3", &["-m", "venv"])]
+        } else {
+            &[("python3", &["-m", "venv"]), ("python", &["-m", "venv"])]
+        };
+        let mut created = false;
+        for (exe, base_args) in candidates {
+            let mut cmd = Command::new(exe);
+            cmd.args(*base_args).arg(&venv_str);
+            if matches!(cmd.status(), Ok(st) if st.success()) {
+                created = true;
+                break;
+            }
         }
-        let pip = venv_dir.join("bin").join("pip");
+        if !created {
+            return Err("Python 3 was not found to install offline Neural TTS (you can still use Ava Multilingual directly in Read Aloud via Ctrl+Shift+U without downloading).".into());
+        }
+        let pip = if cfg!(windows) {
+            venv_dir.join("Scripts").join("pip.exe")
+        } else {
+            venv_dir.join("bin").join("pip")
+        };
         let pip_st = Command::new(&pip)
             .args(["install", "--quiet", "--no-cache-dir", "edge-tts"])
             .status()
@@ -84,7 +108,11 @@ pub fn download_single_voice(config_root: &Path, voice_id: &str) -> Result<Strin
         if !pip_st.success() {
             return Err("Could not download Statra TTS engine (check internet connection).".into());
         }
-        venv_dir.join("bin").join("edge-tts")
+        if cfg!(windows) {
+            venv_dir.join("Scripts").join("edge-tts.exe")
+        } else {
+            venv_dir.join("bin").join("edge-tts")
+        }
     };
 
     let voices_dir = config_root.join("voices");

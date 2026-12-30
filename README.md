@@ -37,3 +37,14 @@ cargo run --release
 ```bash
 cargo run --release
 ```
+
+## Support & Donate
+
+Statra Browser is 100% free, open, and ad-free. If you enjoy using Statra and want to support independent development, you can donate via **UPI** (PhonePe, Google Pay, Paytm, BHIM, or any UPI app):
+
+- **Recipient**: Chandan P
+- **Scan & Pay (UPI QR)**:
+
+<p align="left">
+  <img src="assets/donate-upi-qr.png" alt="Donate via UPI — Chandan P" width="260" />
+</p>

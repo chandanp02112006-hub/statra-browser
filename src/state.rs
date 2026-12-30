@@ -416,6 +416,7 @@ impl BrowserState {
                 private: false,
                 pinned: t.pinned,
                 folder_id: t.folder_id.clone(),
+                essential_id: t.essential_id.clone(),
             })
             .collect();
         storage.save();

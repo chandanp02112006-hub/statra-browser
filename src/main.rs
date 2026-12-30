@@ -1262,7 +1262,7 @@ fn main() -> wry::Result<()> {
             if state.workspaces.iter().any(|w| w.id == st_tab.workspace_id)
                 && seen_restored.insert((st_tab.workspace_id.clone(), st_tab.url.clone()))
             {
-                state.alloc_tab_in(
+                let restored = state.alloc_tab_in(
                     st_tab.workspace_id,
                     st_tab.url,
                     st_tab.title,
@@ -1271,6 +1271,11 @@ fn main() -> wry::Result<()> {
                     st_tab.pinned,
                     st_tab.folder_id,
                 );
+                if let Some(eid) = st_tab.essential_id {
+                    if let Some(t) = state.tabs.iter_mut().find(|t| t.id == restored.id) {
+                        t.essential_id = Some(eid);
+                    }
+                }
             }
         }
         let target_id = state
@@ -1749,6 +1754,7 @@ fn main() -> wry::Result<()> {
                                     private: t.private,
                                     pinned: t.pinned,
                                     folder_id: t.folder_id,
+                                    essential_id: t.essential_id,
                                 });
                             }
                         }
@@ -1795,6 +1801,11 @@ fn main() -> wry::Result<()> {
                             let tab = state.alloc_tab_in(
                                 last.workspace_id, last.url.clone(), last.title, last.private, false, last.pinned, last.folder_id,
                             );
+                            if let Some(eid) = last.essential_id {
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
+                                    t.essential_id = Some(eid);
+                                }
+                            }
                             if let Ok(wv) = spawn_tab_view(
                                 tab.id, &last.url, last.private, &pkey, &profiles_dir,
                                 &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
@@ -3608,23 +3619,25 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::OpenEssential { id } => {
                         if let Some(ess) = state.essentials.iter().find(|e| e.id == id).cloned() {
-                            let ess_clean = normalize_url(&ess.url, &storage.data.search_engine);
-                            let ess_host = extract_host(&ess_clean);
-                            if let Some(existing_id) = state.tabs.iter().find(|t| {
-                                t.workspace_id == state.active_workspace
-                                    && (t.essential_id.as_deref() == Some(id.as_str())
-                                        || t.url == ess_clean
-                                        || (!ess_host.is_empty() && extract_host(&t.url) == ess_host))
-                            }).map(|t| t.id) {
+                            let active_ws = state.active_workspace.clone();
+                            let existing_id = state
+                                .tabs
+                                .iter()
+                                .find(|t| t.essential_id.as_deref() == Some(id.as_str()) && t.workspace_id == active_ws)
+                                .or_else(|| state.tabs.iter().find(|t| t.essential_id.as_deref() == Some(id.as_str())))
+                                .map(|t| t.id);
+                            if let Some(existing_id) = existing_id {
                                 let wake = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == existing_id) {
-                                    let was_unloaded = t.unloaded;
+                                    t.workspace_id = active_ws.clone();
+                                    t.essential_id = Some(id.clone());
+                                    t.folder_id = None;
+                                    t.pinned = true;
                                     t.unloaded = false;
-                                    Some((was_unloaded, t.url.clone(), t.workspace_id.clone()))
+                                    Some((t.url.clone(), t.workspace_id.clone()))
                                 } else { None };
                                 state.active_tab = Some(existing_id);
                                 state.touch_mru(existing_id);
-                                if let Some((was_unloaded, url, ws_id)) = wake {
-                                    let _ = was_unloaded;
+                                if let Some((url, ws_id)) = wake {
                                     if !tab_views.contains_key(&existing_id) {
                                         let pkey = profile_key_for(&state, &ws_id);
                                         let cfg = storage.shield_for(&extract_host(&url));
@@ -3636,25 +3649,33 @@ fn main() -> wry::Result<()> {
                                         }
                                     }
                                 }
+                                last_sidebar_json.clear();
+                                save_session = true;
                             } else {
                                 let clean = normalize_url(&ess.url, &storage.data.search_engine);
                                 let host = extract_host(&clean);
                                 let cfg = storage.shield_for(&host);
                                 let final_url = shields.maybe_upgrade_https(&clean, &cfg);
-                                let pkey = profile_key_for(&state, &state.active_workspace);
+                                let pkey = profile_key_for(&state, &active_ws);
                                 let tab = state.alloc_tab(final_url.clone(), ess.title.clone(), false);
                                 if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
-                                    t.essential_id = Some(id);
+                                    t.essential_id = Some(id.clone());
+                                    t.folder_id = None;
+                                    t.pinned = true;
+                                    t.unloaded = false;
                                     if final_url.starts_with("http://") || final_url.starts_with("https://") {
                                         t.loading = true;
                                     }
                                 }
+                                state.active_tab = Some(tab.id);
+                                state.touch_mru(tab.id);
                                 if let Ok(wv) = spawn_tab_view(
                                     tab.id, &final_url, false, &pkey, &profiles_dir,
                                     &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
                                 ) {
                                     tab_views.insert(tab.id, wv);
                                 }
+                                last_sidebar_json.clear();
                                 save_session = true;
                             }
                         }

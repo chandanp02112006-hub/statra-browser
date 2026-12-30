@@ -360,6 +360,8 @@ pub struct SavedTab {
     pub pinned: bool,
     #[serde(default)]
     pub folder_id: Option<String>,
+    #[serde(default)]
+    pub essential_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

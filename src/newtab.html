@@ -26,19 +26,12 @@
     display: flex; align-items: center; justify-content: center;
     transition: background 0.55s ease;
   }
-  @keyframes ntAmbientDrift {
-    0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.92; }
-    50% { transform: translate3d(1.5%, -1.5%, 0) scale(1.05); opacity: 1; }
-  }
   .ambient {
-    position: fixed; inset: -4%; pointer-events: none; z-index: 0;
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
     background:
-      radial-gradient(620px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent) 24%, transparent), transparent 60%),
-      radial-gradient(560px circle at 82% 78%, color-mix(in srgb, var(--accent2) 18%, transparent), transparent 62%),
-      radial-gradient(480px circle at 18% 82%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 64%);
+      radial-gradient(620px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%),
+      radial-gradient(540px circle at 82% 78%, color-mix(in srgb, var(--accent2) 16%, transparent), transparent 62%);
     transition: opacity 0.45s ease;
-    animation: ntAmbientDrift 12s ease-in-out infinite;
-    will-change: transform, opacity;
   }
   .grid-overlay {
     position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: 0;

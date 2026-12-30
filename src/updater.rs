@@ -54,29 +54,87 @@ fn register_windows_start_menu_and_apps(installed_exe: &Path, version: &str) {
         .unwrap_or_default();
     let ver_str = version.replace('\'', "''");
     let script = format!(
-        "$ErrorActionPreference='SilentlyContinue'; \
-         $exe='{exe}'; \
-         $dir='{dir}'; \
-         $ver='{ver}'; \
-         $sm=Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\statra-browser.lnk'; \
-         $ws=New-Object -ComObject WScript.Shell; \
-         $sc=$ws.CreateShortcut($sm); \
-         $sc.TargetPath=$exe; \
-         $sc.WorkingDirectory=$dir; \
-         $sc.IconLocation=\"$exe,0\"; \
-         $sc.Description='statra-browser'; \
-         $sc.Save(); \
-         $rk='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\statra-browser'; \
-         New-Item -Path $rk -Force | Out-Null; \
-         Set-ItemProperty -Path $rk -Name 'DisplayName' -Value 'statra-browser'; \
-         Set-ItemProperty -Path $rk -Name 'DisplayVersion' -Value $ver; \
-         Set-ItemProperty -Path $rk -Name 'Publisher' -Value 'statra-browser'; \
-         Set-ItemProperty -Path $rk -Name 'InstallLocation' -Value $dir; \
-         Set-ItemProperty -Path $rk -Name 'DisplayIcon' -Value $exe; \
-         Set-ItemProperty -Path $rk -Name 'NoModify' -Value 1 -Type DWord; \
-         Set-ItemProperty -Path $rk -Name 'NoRepair' -Value 1 -Type DWord; \
-         $uninst=\"powershell -NoProfile -WindowStyle Hidden -Command `\"Remove-Item -Recurse -Force '$dir'; Remove-Item -Force '$sm'; Remove-Item -Recurse -Force '$rk'`\"\"; \
-         Set-ItemProperty -Path $rk -Name 'UninstallString' -Value $uninst;",
+        r#"$ErrorActionPreference='SilentlyContinue';
+$exe='{exe}';
+$dir='{dir}';
+$ver='{ver}';
+$sm=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Statra Browser.lnk';
+$ws=New-Object -ComObject WScript.Shell;
+$sc=$ws.CreateShortcut($sm);
+$sc.TargetPath=$exe;
+$sc.WorkingDirectory=$dir;
+$sc.IconLocation="$exe,0";
+$sc.Description='Statra Browser';
+$sc.Save();
+$rk='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\statra-browser';
+New-Item -Path $rk -Force | Out-Null;
+Set-ItemProperty -Path $rk -Name 'DisplayName' -Value 'Statra Browser';
+Set-ItemProperty -Path $rk -Name 'DisplayVersion' -Value $ver;
+Set-ItemProperty -Path $rk -Name 'Publisher' -Value 'Statra Browser';
+Set-ItemProperty -Path $rk -Name 'InstallLocation' -Value $dir;
+Set-ItemProperty -Path $rk -Name 'DisplayIcon' -Value $exe;
+Set-ItemProperty -Path $rk -Name 'NoModify' -Value 1 -Type DWord;
+Set-ItemProperty -Path $rk -Name 'NoRepair' -Value 1 -Type DWord;
+$uninst="powershell -NoProfile -WindowStyle Hidden -Command `"Remove-Item -Recurse -Force '$dir'; Remove-Item -Force '$sm'; Remove-Item -Recurse -Force '$rk'`"";
+Set-ItemProperty -Path $rk -Name 'UninstallString' -Value $uninst;
+
+$openCmd="`"$exe`" `"%1`"";
+$appKey='HKCU:\Software\Classes\Applications\statra-browser.exe';
+New-Item -Path "$appKey\DefaultIcon" -Force | Out-Null;
+New-Item -Path "$appKey\shell\open\command" -Force | Out-Null;
+New-Item -Path "$appKey\SupportedTypes" -Force | Out-Null;
+Set-ItemProperty -Path $appKey -Name 'FriendlyAppName' -Value 'Statra Browser';
+Set-ItemProperty -Path "$appKey\DefaultIcon" -Name '(default)' -Value "$exe,0";
+Set-ItemProperty -Path "$appKey\shell\open\command" -Name '(default)' -Value $openCmd;
+
+$allExts=@('.pdf','.htm','.html','.xhtml','.shtml','.svg','.webp','.mhtml','.mht','.xml','.png','.jpg','.jpeg','.gif','.txt','.md');
+foreach ($ext in $allExts) {{
+    Set-ItemProperty -Path "$appKey\SupportedTypes" -Name $ext -Value '';
+}}
+
+foreach ($pidPair in @(
+    @('StatraBrowserPDF','Statra Browser PDF Document'),
+    @('StatraBrowserHTML','Statra Browser HTML Document')
+)) {{
+    $pk="HKCU:\Software\Classes\$($pidPair[0])";
+    New-Item -Path "$pk\DefaultIcon" -Force | Out-Null;
+    New-Item -Path "$pk\shell\open\command" -Force | Out-Null;
+    Set-ItemProperty -Path $pk -Name '(default)' -Value $pidPair[1];
+    Set-ItemProperty -Path "$pk\DefaultIcon" -Name '(default)' -Value "$exe,0";
+    Set-ItemProperty -Path "$pk\shell\open\command" -Name '(default)' -Value $openCmd;
+}}
+
+New-Item -Path 'HKCU:\Software\Classes\.pdf\OpenWithProgids' -Force | Out-Null;
+Set-ItemProperty -Path 'HKCU:\Software\Classes\.pdf\OpenWithProgids' -Name 'StatraBrowserPDF' -Value '';
+foreach ($webExt in @('.htm','.html','.xhtml','.shtml','.svg','.webp','.mhtml','.mht','.xml')) {{
+    $owp="HKCU:\Software\Classes\$webExt\OpenWithProgids";
+    New-Item -Path $owp -Force | Out-Null;
+    Set-ItemProperty -Path $owp -Name 'StatraBrowserHTML' -Value '';
+}}
+
+$smi='HKCU:\Software\Clients\StartMenuInternet\StatraBrowser';
+New-Item -Path "$smi\DefaultIcon" -Force | Out-Null;
+New-Item -Path "$smi\shell\open\command" -Force | Out-Null;
+New-Item -Path "$smi\Capabilities\FileAssociations" -Force | Out-Null;
+New-Item -Path "$smi\Capabilities\URLAssociations" -Force | Out-Null;
+Set-ItemProperty -Path $smi -Name '(default)' -Value 'Statra Browser';
+Set-ItemProperty -Path "$smi\DefaultIcon" -Name '(default)' -Value "$exe,0";
+Set-ItemProperty -Path "$smi\shell\open\command" -Name '(default)' -Value "`"$exe`"";
+Set-ItemProperty -Path "$smi\Capabilities" -Name 'ApplicationName' -Value 'Statra Browser';
+Set-ItemProperty -Path "$smi\Capabilities" -Name 'ApplicationDescription' -Value 'Fast, private desktop browser with Spaces and Shields';
+Set-ItemProperty -Path "$smi\Capabilities" -Name 'ApplicationIcon' -Value "$exe,0";
+Set-ItemProperty -Path "$smi\Capabilities\FileAssociations" -Name '.pdf' -Value 'StatraBrowserPDF';
+foreach ($webExt in @('.htm','.html','.xhtml','.shtml','.svg','.webp','.mhtml','.mht','.xml')) {{
+    Set-ItemProperty -Path "$smi\Capabilities\FileAssociations" -Name $webExt -Value 'StatraBrowserHTML';
+}}
+Set-ItemProperty -Path "$smi\Capabilities\URLAssociations" -Name 'http' -Value 'StatraBrowserHTML';
+Set-ItemProperty -Path "$smi\Capabilities\URLAssociations" -Name 'https' -Value 'StatraBrowserHTML';
+New-Item -Path 'HKCU:\Software\RegisteredApplications' -Force | Out-Null;
+Set-ItemProperty -Path 'HKCU:\Software\RegisteredApplications' -Name 'StatraBrowser' -Value 'Software\Clients\StartMenuInternet\StatraBrowser\Capabilities';
+
+Add-Type -Namespace StatraShell -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("shell32.dll")] public static extern void SHChangeNotify(int wEventId, uint uFlags, System.IntPtr dwItem1, System.IntPtr dwItem2);';
+[StatraShell.Native]::SHChangeNotify(0x08000000, 0x0000, [System.IntPtr]::Zero, [System.IntPtr]::Zero);
+"#,
         exe = exe_str,
         dir = install_dir,
         ver = ver_str

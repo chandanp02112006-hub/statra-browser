@@ -9,19 +9,16 @@ pub fn configure_engine_memory_flags() {
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--process-per-site \
-                 --enable-smooth-scrolling \
+                "--enable-smooth-scrolling \
                  --disable-component-update \
                  --disable-domain-reliability \
                  --disable-background-networking \
                  --disable-default-apps \
                  --disable-client-side-phishing-detection \
                  --disable-sync \
-                 --disk-cache-size=67108864 \
-                 --media-cache-size=33554432 \
                  --no-pings \
-                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
-                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
+                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
+                 --enable-features=PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
             );
         }
     }

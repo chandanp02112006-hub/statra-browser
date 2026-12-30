@@ -445,27 +445,10 @@
     setTimeout(focusAndSelect, 25);
   };
 
-  let __statraOverlayModCss = '';
-  function applyOverlayModCssToShadow(sh) {
-    if (!sh) return;
-    let st = sh.getElementById('statra-ov-mod-css');
-    if (!st) {
-      st = document.createElement('style');
-      st.id = 'statra-ov-mod-css';
-      sh.appendChild(st);
-    }
-    st.textContent = __statraOverlayModCss || '';
-  }
-  window.__STATRA_SET_OVERLAY_MOD_CSS = function (css) {
-    __statraOverlayModCss = String(css || '');
-    if (shadow) applyOverlayModCssToShadow(shadow);
-  };
-
   // 2. Horizontal Alt+Tab / Ctrl+Tab Preview Strip (Trusted-Types-safe DOM builder)
   let switcherOpen = false;
   window.__ZEN_SHOW_SWITCHER = function (tabs, activeIdx) {
     const sh = ensureShadow();
-    applyOverlayModCssToShadow(sh);
     clearOverlay('sw-bar');
     switcherOpen = true;
     const bar = document.createElement('div');
@@ -1040,53 +1023,15 @@
   function pickVoice() {
     const voices = getVoicesList();
     if (!voices.length) return null;
-    const target = (ra.prefs.voiceName || '').trim();
-    if (!target || target === '__ava_multilingual__') {
+    if (!ra.prefs.voiceName || ra.prefs.voiceName === '__ava_multilingual__') {
       const ava = findAvaMultilingualVoice(voices);
       if (ava) return ava;
     }
-    if (target && target !== '__ava_multilingual__') {
-      const low = target.toLowerCase();
-      const exact = voices.find((v) => v.name === target);
+    if (ra.prefs.voiceName && ra.prefs.voiceName !== '__ava_multilingual__') {
+      const exact = voices.find((v) => v.name === ra.prefs.voiceName);
       if (exact) return exact;
-      const partial = voices.find((v) => v.name.toLowerCase().includes(low));
+      const partial = voices.find((v) => v.name.toLowerCase().includes(ra.prefs.voiceName.toLowerCase()));
       if (partial) return partial;
-
-      // Parse catalog IDs like "en-US-AndrewMultilingualNeural" or "hi-IN-SwaraNeural"
-      const m = /^([a-z]{2}-[A-Z]{2})-([A-Za-z0-9]+?)(?:Neural)?$/i.exec(target);
-      if (m) {
-        const loc = m[1].toLowerCase();
-        const langPrefix = loc.split('-')[0];
-        const core = m[2].toLowerCase();
-        const base = core.replace(/multilingual$/i, '');
-        const byCoreOnline = voices.find((v) => v.name.toLowerCase().includes(core) && /online|natural/i.test(v.name));
-        if (byCoreOnline) return byCoreOnline;
-        const byCore = voices.find((v) => v.name.toLowerCase().includes(core));
-        if (byCore) return byCore;
-        if (base && base !== core) {
-          const byBaseLoc = voices.find((v) => v.name.toLowerCase().includes(base) && (v.lang || '').toLowerCase().startsWith(loc));
-          if (byBaseLoc) return byBaseLoc;
-          const byBase = voices.find((v) => v.name.toLowerCase().includes(base));
-          if (byBase) return byBase;
-        }
-        const byLocOnline = voices.find((v) => (v.lang || '').toLowerCase() === loc && /online|natural/i.test(v.name));
-        if (byLocOnline) return byLocOnline;
-        const byLoc = voices.find((v) => (v.lang || '').toLowerCase().startsWith(loc));
-        if (byLoc) return byLoc;
-        const byLang = voices.find((v) => (v.lang || '').toLowerCase().startsWith(langPrefix));
-        if (byLang) return byLang;
-      }
-    }
-    if (target) {
-      const wantFemale = /ava|emma|aria|jenny|sonia|neerja|natasha|swara|sapna|nanami|katja|denise|elvira/i.test(target);
-      const wantMale = /andrew|guy|ryan|prabhat/i.test(target);
-      if (wantFemale) {
-        const fem = voices.find((v) => /zira|hazel|susan|samantha|ava|aria|jenny|female/i.test(v.name));
-        if (fem) return fem;
-      } else if (wantMale) {
-        const mal = voices.find((v) => /david|mark|george|ryan|guy|andrew|male/i.test(v.name));
-        if (mal) return mal;
-      }
     }
     return voices.find((v) => v.default) || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
   }
@@ -1225,13 +1170,25 @@
     }
 
     try { speechSynthesis.cancel(); } catch (_) {}
-    if (ra.audioEl) {
-      try { ra.audioEl.pause(); ra.audioEl.src = ''; } catch (_) {}
-      ra.audioEl = null;
-    }
     ra.paused = false;
 
-    const advanceNext = () => {
+    const u = new SpeechSynthesisUtterance(sentObj.text);
+    const v = pickVoice();
+    if (v) u.voice = v;
+    u.rate = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
+    u.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
+    ra.utterance = u;
+
+    u.onboundary = (e) => {
+      if (!ra.active || ra.gen !== myGen) return;
+      if (e.name === 'word' || typeof e.charIndex === 'number') {
+        ra.boundarySeen = true;
+        if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+        highlightWordAtOffset(block, sentObj.offset + (e.charIndex || 0));
+      }
+    };
+
+    u.onend = () => {
       if (!ra.active || ra.paused || ra.gen !== myGen) return;
       if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
       ra.sentIdx += 1;
@@ -1242,89 +1199,31 @@
       speakCurrentSentence();
     };
 
-    const speakWebSpeechFallback = () => {
+    u.onerror = (e) => {
       if (!ra.active || ra.gen !== myGen) return;
-      const u = new SpeechSynthesisUtterance(sentObj.text);
-      const v = pickVoice();
-      if (v) u.voice = v;
-      u.rate = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
-      u.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
-      ra.utterance = u;
-      u.onboundary = (e) => {
-        if (!ra.active || ra.gen !== myGen) return;
-        if (e.name === 'word' || typeof e.charIndex === 'number') {
-          ra.boundarySeen = true;
-          if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
-          highlightWordAtOffset(block, sentObj.offset + (e.charIndex || 0));
-        }
-      };
-      u.onend = advanceNext;
-      u.onerror = (e) => {
-        if (!ra.active || ra.gen !== myGen) return;
-        if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
-        setTimeout(() => { if (ra.active && ra.gen === myGen) advanceNext(); }, 150);
-      };
-      try {
-        speechSynthesis.speak(u);
-        scheduleWordFallback(block, sentObj, myGen);
-      } catch (_) {
-        stopReadAloud();
+      if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+      ra.sentIdx += 1;
+      if (ra.sentIdx >= block.sentences.length) {
+        ra.blockIdx += 1;
+        ra.sentIdx = 0;
       }
+      setTimeout(() => { if (ra.active && ra.gen === myGen) speakCurrentSentence(); }, 150);
     };
 
     renderRaBar();
-
-    // First try genuine downloaded Statra Neural voice via Rust edge-tts -> HTML5 Audio
-    const rateNum = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
-    const pct = Math.round((rateNum - 1.0) * 100);
-    const rateStr = (pct >= 0 ? '+' : '') + pct + '%';
-    const voiceReq = (ra.prefs.voiceName && ra.prefs.voiceName !== '__ava_multilingual__')
-      ? ra.prefs.voiceName
-      : 'en-US-AvaMultilingualNeural';
-
-    ra.pendingNeural = {
-      reqId: myGen,
-      onReady: (dataUrl) => {
-        if (!ra.active || ra.gen !== myGen) return;
-        if (!dataUrl) {
-          speakWebSpeechFallback();
-          return;
-        }
-        try {
-          const aud = new Audio(dataUrl);
-          aud.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
-          ra.audioEl = aud;
-          aud.onended = advanceNext;
-          aud.onerror = () => speakWebSpeechFallback();
-          aud.play().then(() => {
-            scheduleWordFallback(block, sentObj, myGen);
-          }).catch(() => speakWebSpeechFallback());
-        } catch (_) {
-          speakWebSpeechFallback();
-        }
-      },
-    };
-    ipc({ cmd: 'synthesize_ra_chunk', req_id: myGen, text: sentObj.text, voice: voiceReq, rate: rateStr });
-  }
-
-  window.__STATRA_RA_AUDIO_READY = function (reqId, dataUrl) {
-    if (ra.pendingNeural && ra.pendingNeural.reqId === reqId) {
-      const fn = ra.pendingNeural.onReady;
-      ra.pendingNeural = null;
-      fn(dataUrl);
+    try {
+      speechSynthesis.speak(u);
+      scheduleWordFallback(block, sentObj, myGen);
+    } catch (_) {
+      stopReadAloud();
     }
-  };
+  }
 
   function stopReadAloud() {
     ra.active = false;
     ra.paused = false;
     ra.gen += 1;
-    ra.pendingNeural = null;
     stopRaTimers();
-    if (ra.audioEl) {
-      try { ra.audioEl.pause(); ra.audioEl.src = ''; } catch (_) {}
-      ra.audioEl = null;
-    }
     try { speechSynthesis.cancel(); } catch (_) {}
     try { sessionStorage.removeItem(RA_AUTONEXT_KEY); } catch (_) {}
     ipc({ cmd: 'ra_autonext_arm', config: '' });
@@ -1344,20 +1243,12 @@
     if (ra.paused) {
       ra.paused = false;
       try {
-        if (ra.audioEl && ra.audioEl.paused && ra.audioEl.src) {
-          ra.audioEl.play().catch(() => speakCurrentSentence());
-        } else if (speechSynthesis.paused) {
-          speechSynthesis.resume();
-        } else {
-          speakCurrentSentence();
-        }
+        if (speechSynthesis.paused) speechSynthesis.resume();
+        else speakCurrentSentence();
       } catch (_) { speakCurrentSentence(); }
     } else {
       ra.paused = true;
       if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
-      if (ra.audioEl) {
-        try { ra.audioEl.pause(); } catch (_) {}
-      }
       try { speechSynthesis.pause(); } catch (_) {}
     }
     renderRaBar();
@@ -1595,9 +1486,6 @@
     bindRaScrollSync();
     if (opts && typeof opts.rate === 'number' && !localStorage.getItem(RA_PREFS_KEY)) {
       ra.prefs.rate = Math.max(0.5, Math.min(3.0, opts.rate));
-    }
-    if (opts && typeof opts.voice === 'string' && opts.voice.trim()) {
-      ra.prefs.voiceName = opts.voice.trim();
     }
     if (opts && opts.prefs) {
       ra.prefs = Object.assign(ra.prefs, opts.prefs);
@@ -2354,7 +2242,6 @@
     addRow('🧩 Extensions & Themes', 'Ctrl+Shift+A', () => ipc({ cmd: 'open_settings', section: 'ai_ext' }));
     addSep();
     addRow('🔍 Find in Page...', 'Ctrl+F', () => openFindBar());
-    addRow('📄 Open PDF Reader', '', () => ipc({ cmd: 'new_tab', url: 'statra://pdf', private: false }));
     addRow('🔊 Read Page Aloud', 'Ctrl+Shift+U', () => { if (window.__STATRA_READ_ALOUD_TOGGLE) window.__STATRA_READ_ALOUD_TOGGLE(); else ipc({ cmd: 'read_active_page' }); });
 
     const zRow = document.createElement('div');
@@ -2469,187 +2356,79 @@
   }, true);
 
 
-  // Zen-Grade Pure-Visual Download & Install Orb Animation (Zero Text Clutter)
+  // Chrome-style Live Download Animation Pill + Interactive Downloads Bucket
   window.__STATRA_DL_ANIM = function (info) {
     const sh = ensureShadow();
-    let stTag = sh.getElementById('statra-zen-dl-style');
-    if (!stTag) {
-      stTag = document.createElement('style');
-      stTag.id = 'statra-zen-dl-style';
-      stTag.textContent = `
-        @keyframes statraOrbIn { from { opacity: 0; transform: translateY(-10px) scale(0.6); } to { opacity: 1; transform: translateY(0) scale(1); } }
-        @keyframes statraOrbSpin { to { transform: rotate(360deg); } }
-        @keyframes statraArrowBob { 0%, 100% { transform: translateY(-1.5px); } 50% { transform: translateY(2.5px); } }
-        @keyframes statraOrbBurst { 0% { transform: scale(0.85); opacity: 0.95; } 100% { transform: scale(2.4); opacity: 0; } }
-        @keyframes statraCheckDraw { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
-        @keyframes statraOrbFlyOut {
-          0% { opacity: 1; transform: translate(0, 0) scale(1); }
-          40% { opacity: 1; transform: translate(0, -4px) scale(1.08); }
-          100% { opacity: 0; transform: translate(22px, -34px) scale(0.28); }
-        }
-        @keyframes statraSpark {
-          0% { transform: translate(0, 0) scale(1); opacity: 1; }
-          100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
-        }
-        @keyframes statraOrbShake {
-          0%, 100% { transform: translateX(0); }
-          25% { transform: translateX(-5px); }
-          75% { transform: translateX(5px); }
-        }
-        .statra-dl-orb {
-          position: fixed; top: 14px; right: 20px;
-          width: 44px; height: 44px; border-radius: 50%;
-          background: rgba(16, 18, 28, 0.92);
-          backdrop-filter: blur(22px) saturate(170%); -webkit-backdrop-filter: blur(22px) saturate(170%);
-          border: 1px solid rgba(255, 255, 255, 0.14);
-          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), 0 0 22px rgba(139, 92, 246, 0.25);
-          display: flex; align-items: center; justify-content: center;
-          z-index: 2147483646; pointer-events: auto; cursor: pointer;
-          animation: statraOrbIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-        .statra-dl-orb .orb-ring {
-          position: absolute; inset: -2px; width: 48px; height: 48px;
-          animation: statraOrbSpin 0.95s linear infinite;
-        }
-        .statra-dl-orb .orb-arrow {
-          width: 19px; height: 19px; stroke: #c4b5fd; fill: none; stroke-width: 2.2;
-          stroke-linecap: round; stroke-linejoin: round;
-          animation: statraArrowBob 0.85s ease-in-out infinite;
-        }
-        .statra-dl-orb.done {
-          border-color: rgba(52, 211, 153, 0.65);
-          box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 26px rgba(52, 211, 153, 0.48);
-        }
-        .statra-dl-orb.done::after {
-          content: ""; position: absolute; inset: -2px; border-radius: 50%;
-          border: 2px solid #34d399;
-          animation: statraOrbBurst 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-        .statra-dl-orb .orb-check {
-          width: 21px; height: 21px; stroke: #34d399; fill: none; stroke-width: 2.6;
-          stroke-linecap: round; stroke-linejoin: round;
-        }
-        .statra-dl-orb .orb-check path {
-          stroke-dasharray: 36; stroke-dashoffset: 36;
-          animation: statraCheckDraw 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.05s forwards;
-        }
-        .statra-dl-orb.fly-out {
-          animation: statraOrbFlyOut 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-        .statra-dl-orb.failed {
-          border-color: rgba(248, 113, 113, 0.65);
-          box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55), 0 0 20px rgba(248, 113, 113, 0.35);
-          animation: statraOrbShake 0.35s ease;
-        }
-        .statra-dl-spark {
-          position: absolute; width: 5px; height: 5px; border-radius: 50%;
-          background: #34d399; pointer-events: none;
-          animation: statraSpark 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-      `;
+    let pill = sh.querySelector('.statra-dl-pill');
+    if (!pill) {
+      const stTag = document.createElement('style');
+      stTag.textContent = '@keyframes statraDlBar{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}@keyframes statraPillIn{from{opacity:0;transform:translateY(-10px) scale(0.96)}to{opacity:1;transform:none}}@keyframes statraRingRot{to{transform:rotate(360deg)}}';
       sh.appendChild(stTag);
+      pill = document.createElement('div');
+      pill.className = 'statra-dl-pill';
+      pill.style.cssText = 'position:fixed;top:14px;right:18px;width:300px;background:rgba(17,19,28,0.96);backdrop-filter:blur(18px);border:1px solid rgba(56,189,248,0.34);border-radius:14px;padding:10px 12px;color:#f3f4f6;box-shadow:0 20px 50px rgba(0,0,0,0.68);z-index:2147483646;pointer-events:auto;font-family:-apple-system,Segoe UI,sans-serif;animation:statraPillIn .2s ease;';
+      sh.appendChild(pill);
     }
-
-    let orb = sh.querySelector('.statra-dl-orb');
-    if (orb && orb._killTimer) { clearTimeout(orb._killTimer); orb._killTimer = null; }
-    if (!orb) {
-      orb = document.createElement('div');
-      orb.className = 'statra-dl-orb';
-      orb.title = 'Downloads';
-      orb.onclick = () => { orb.remove(); ipc({ cmd: 'open_downloads_panel' }); };
-      sh.appendChild(orb);
-    }
-    orb.classList.remove('done', 'fly-out', 'failed');
-    orb.innerHTML = '';
-
+    pill.innerHTML = '';
     const state = (info && info.state) || 'downloading';
+    const fname = (info && info.filename) || 'file';
+    const fpath = (info && info.path) || '';
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex;align-items:center;gap:10px;';
+    const ring = document.createElement('div');
+    ring.style.cssText = 'width:26px;height:26px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;' + (
+      state === 'downloading'
+        ? 'border:2px solid rgba(56,189,248,0.25);border-top-color:#38bdf8;color:#38bdf8;animation:statraRingRot .85s linear infinite;'
+        : state === 'done'
+          ? 'background:rgba(52,211,153,0.18);border:1.5px solid #34d399;color:#34d399;'
+          : 'background:rgba(248,113,113,0.18);border:1.5px solid #f87171;color:#f87171;'
+    );
+    ring.textContent = state === 'downloading' ? '↓' : state === 'done' ? '✓' : '!';
+    const meta = document.createElement('div');
+    meta.style.cssText = 'flex:1;min-width:0;';
+    const t1 = document.createElement('div');
+    t1.style.cssText = 'font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#fff;';
+    t1.textContent = fname;
+    const t2 = document.createElement('div');
+    t2.style.cssText = 'font-size:11px;color:' + (state === 'done' ? '#86efac' : state === 'failed' ? '#fca5a5' : '#93c5fd') + ';';
+    t2.textContent = state === 'downloading' ? 'Downloading…' : state === 'done' ? 'Saved to Downloads' : 'Download failed';
+    meta.appendChild(t1); meta.appendChild(t2);
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.style.cssText = 'background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:15px;';
+    xBtn.textContent = '×';
+    xBtn.onclick = () => pill.remove();
+    top.appendChild(ring); top.appendChild(meta); top.appendChild(xBtn);
+    pill.appendChild(top);
+
     if (state === 'downloading') {
-      orb.innerHTML =
-        '<svg class="orb-ring" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="none" stroke="rgba(139,92,246,0.22)" stroke-width="2.5"/><path d="M24 3 A21 21 0 0 1 45 24" fill="none" stroke="#a78bfa" stroke-width="2.8" stroke-linecap="round"/></svg>' +
-        '<svg class="orb-arrow" viewBox="0 0 24 24"><path d="M12 4v12m0 0-4.5-4.5M12 16l4.5-4.5M5 20h14"/></svg>';
-    } else if (state === 'done' || state === 'installed') {
-      orb.classList.add('done');
-      orb.innerHTML = '<svg class="orb-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-      const angles = [0, 60, 120, 180, 240, 300];
-      for (const deg of angles) {
-        const sp = document.createElement('span');
-        sp.className = 'statra-dl-spark';
-        const rad = (deg * Math.PI) / 180;
-        sp.style.setProperty('--tx', Math.round(Math.cos(rad) * 28) + 'px');
-        sp.style.setProperty('--ty', Math.round(Math.sin(rad) * 28) + 'px');
-        if (state === 'installed') sp.style.background = '#a78bfa';
-        orb.appendChild(sp);
+      const bar = document.createElement('div');
+      bar.style.cssText = 'margin-top:8px;height:3px;border-radius:99px;background:rgba(255,255,255,0.1);overflow:hidden;';
+      const fill = document.createElement('div');
+      fill.style.cssText = 'width:45%;height:100%;border-radius:99px;background:linear-gradient(90deg,#38bdf8,#8b5cf6);animation:statraDlBar 1.1s ease-in-out infinite;';
+      bar.appendChild(fill);
+      pill.appendChild(bar);
+    } else if (state === 'done') {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;margin-top:8px;';
+      const mkB = (lbl, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.style.cssText = 'flex:1;padding:5px 7px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:11px;font-weight:500;cursor:pointer;';
+        b.textContent = lbl;
+        b.onclick = fn;
+        return b;
+      };
+      if (fpath) {
+        row.appendChild(mkB('Open', () => { ipc({ cmd: 'open_download_file', path: fpath }); pill.remove(); }));
+        row.appendChild(mkB('Folder', () => { ipc({ cmd: 'reveal_download_folder', path: fpath }); pill.remove(); }));
       }
-      orb._killTimer = setTimeout(() => {
-        if (!orb || !orb.isConnected) return;
-        orb.classList.add('fly-out');
-        setTimeout(() => { if (orb && orb.isConnected) orb.remove(); }, 580);
-      }, 950);
+      row.appendChild(mkB('All Files', () => { pill.remove(); ipc({ cmd: 'open_downloads_panel' }); }));
+      pill.appendChild(row);
+      setTimeout(() => { if (pill && pill.isConnected) pill.remove(); }, 6500);
     } else {
-      orb.classList.add('failed');
-      orb.innerHTML = '<svg style="width:20px;height:20px;stroke:#f87171;fill:none;stroke-width:2.4;stroke-linecap:round" viewBox="0 0 24 24"><path d="M12 8v5m0 4h.01"/></svg>';
-      orb._killTimer = setTimeout(() => { if (orb && orb.isConnected) orb.remove(); }, 1800);
+      setTimeout(() => { if (pill && pill.isConnected) pill.remove(); }, 5000);
     }
-  };
-
-  // Floating In-Page Extension Popover (never navigates away from current page)
-  window.__STATRA_OPEN_EXT_POPUP = function (payload) {
-    if (!payload || !payload.url) return;
-    const sh = ensureShadow();
-    const prev = sh.querySelector('.statra-ext-pop-backdrop');
-    if (prev) prev.remove();
-    clearOverlay('ext-wrap');
-    clearOverlay('app-menu');
-
-    const backdrop = document.createElement('div');
-    backdrop.className = 'statra-ext-pop-backdrop';
-    backdrop.style.cssText = 'position:fixed;inset:0;z-index:2147483645;background:transparent;pointer-events:auto;';
-    backdrop.onclick = (e) => { if (e.target === backdrop) backdrop.remove(); };
-
-    const card = document.createElement('div');
-    card.style.cssText = 'position:fixed;top:12px;right:18px;width:min(390px,92vw);height:min(540px,82vh);background:#151822;border:1px solid rgba(255,255,255,0.14);border-radius:16px;box-shadow:0 24px 68px rgba(0,0,0,0.75);display:flex;flex-direction:column;overflow:hidden;font-family:-apple-system,Segoe UI,sans-serif;';
-
-    const hdr = document.createElement('div');
-    hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:rgba(255,255,255,0.04);border-bottom:1px solid rgba(255,255,255,0.08);gap:8px;';
-    const ttl = document.createElement('span');
-    ttl.style.cssText = 'font-size:12.5px;font-weight:600;color:#eef0f6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-    ttl.textContent = payload.title || 'Extension';
-
-    const btns = document.createElement('div');
-    btns.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
-    const mkH = (txt, title, fn) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.textContent = txt; b.title = title;
-      b.style.cssText = 'background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:13px;width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;';
-      b.onmouseenter = () => { b.style.background = 'rgba(255,255,255,0.1)'; b.style.color = '#fff'; };
-      b.onmouseleave = () => { b.style.background = 'transparent'; b.style.color = '#9ca3af'; };
-      b.onclick = fn;
-      return b;
-    };
-
-    const frame = document.createElement('iframe');
-    frame.src = payload.url;
-    frame.allow = 'clipboard-read; clipboard-write';
-    frame.style.cssText = 'flex:1;width:100%;border:none;background:#151822;';
-
-    if (!window.__STATRA_EXT_MSG_WIRED) {
-      window.__STATRA_EXT_MSG_WIRED = true;
-      window.addEventListener('message', (ev) => {
-        if (ev && ev.data && ev.data.__statra_ext_nav && typeof ev.data.url === 'string') {
-          const bd = sh.querySelector('.statra-ext-pop-backdrop');
-          if (bd) bd.remove();
-          ipc({ cmd: 'new_tab', url: ev.data.url, private: false });
-        }
-      });
-    }
-
-    btns.appendChild(mkH('↻', 'Reload popup', () => { frame.src = payload.url; }));
-    btns.appendChild(mkH('⚙', 'Manage Extensions', () => { backdrop.remove(); ipc({ cmd: 'open_settings', section: 'ai_ext' }); }));
-    btns.appendChild(mkH('×', 'Close', () => backdrop.remove()));
-    hdr.appendChild(ttl); hdr.appendChild(btns);
-    card.appendChild(hdr); card.appendChild(frame);
-    backdrop.appendChild(card);
-    sh.appendChild(backdrop);
   };
 
   window.__ZEN_SHOW_DOWNLOADS = function (list) {

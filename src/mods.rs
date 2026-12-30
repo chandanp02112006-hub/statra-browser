@@ -3,25 +3,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModPref {
-    pub key: String,
-    pub label: String,
-    /// "range" | "toggle" | "select"
-    pub kind: String,
-    pub value: String,
-    #[serde(default)]
-    pub options: Vec<String>,
-    #[serde(default)]
-    pub min: String,
-    #[serde(default)]
-    pub max: String,
-    #[serde(default)]
-    pub step: String,
-    #[serde(default)]
-    pub unit: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModManifest {
     pub id: String,
     pub name: String,
@@ -31,8 +12,6 @@ pub struct ModManifest {
     #[serde(default)]
     pub version: String,
     pub enabled: bool,
-    #[serde(default)]
-    pub prefs: Vec<ModPref>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,7 +24,6 @@ pub struct ModInfo {
     pub enabled: bool,
     pub chrome_css: String,
     pub is_builtin: bool,
-    pub prefs: Vec<ModPref>,
 }
 
 #[derive(Debug, Clone)]
@@ -97,7 +75,7 @@ impl ModManager {
         let _ = fs::create_dir_all(&scripts_dir);
         let _ = fs::create_dir_all(&ext_dir);
 
-        seed_statra_mods(&mods_dir);
+        seed_user_zen_mods(&mods_dir);
 
         let mut mgr = Self {
             config_root,
@@ -353,30 +331,7 @@ impl ModManager {
             let _ = fs::remove_dir_all(&dest_dir);
             format!("Invalid manifest.json: {e}")
         })?;
-        let name = if let Some(msg_key) = cm.name.trim().strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) {
-            let mut resolved = None;
-            for loc in ["en", "en_US", "en_GB"] {
-                let loc_path = dest_dir.join("_locales").join(loc).join("messages.json");
-                if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
-                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
-                        if let Some(obj) = val.as_object() {
-                            for (k, v) in obj {
-                                if k.eq_ignore_ascii_case(msg_key) {
-                                    if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
-                                        if !m.trim().is_empty() {
-                                            resolved = Some(m.trim().to_string());
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if resolved.is_some() { break; }
-            }
-            resolved.unwrap_or_else(|| slug.replace('-', " "))
-        } else if cm.name.trim().is_empty() {
+        let name = if cm.name.trim().is_empty() || cm.name.starts_with("__MSG_") {
             slug.replace('-', " ")
         } else {
             cm.name.trim().to_string()
@@ -418,8 +373,7 @@ impl ModManager {
                 version: m.manifest.version.clone(),
                 enabled: m.manifest.enabled,
                 chrome_css: m.chrome_css.clone(),
-                is_builtin: builtins.iter().any(|p| p.id == m.manifest.id),
-                prefs: m.manifest.prefs.clone(),
+                is_builtin: builtins.iter().any(|(bid, _, _, _, _, _)| *bid == m.manifest.id),
             })
             .collect()
     }
@@ -440,23 +394,11 @@ impl ModManager {
             author: "You".into(),
             version: "1.0.0".into(),
             enabled: true,
-            prefs: Vec::new(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&manifest) {
             let _ = fs::write(dir.join("mod.json"), json);
         }
         let _ = fs::write(dir.join("chrome.css"), chrome_css);
-        self.reload();
-    }
-
-    pub fn delete_custom_mod(&mut self, id: &str) {
-        let builtins = builtin_mod_presets();
-        if builtins.iter().any(|p| p.id == id) {
-            return;
-        }
-        if let Some(m) = self.mods.iter().find(|m| m.manifest.id == id) {
-            let _ = fs::remove_dir_all(&m.dir);
-        }
         self.reload();
     }
 
@@ -467,28 +409,13 @@ impl ModManager {
         }
     }
 
-    pub fn update_mod_pref(&mut self, id: &str, key: &str, value: String) {
-        if let Some(m) = self.mods.iter_mut().find(|m| m.manifest.id == id) {
-            if let Some(p) = m.manifest.prefs.iter_mut().find(|p| p.key == key) {
-                p.value = value;
-                if let Ok(json) = serde_json::to_string_pretty(&m.manifest) {
-                    let _ = fs::write(m.dir.join("mod.json"), json);
-                }
-            }
-        }
-    }
-
     pub fn reset_mod(&mut self, id: &str) {
         let builtins = builtin_mod_presets();
-        if let Some(preset) = builtins.iter().find(|p| p.id == id) {
+        if let Some((_, _, _, _, _, default_css)) = builtins.iter().find(|(bid, _, _, _, _, _)| *bid == id) {
             if let Some(m) = self.mods.iter_mut().find(|m| m.manifest.id == id) {
-                m.chrome_css = preset.css.to_string();
+                m.chrome_css = (*default_css).to_string();
                 m.manifest.enabled = true;
-                m.manifest.name = preset.name.to_string();
-                m.manifest.description = preset.description.to_string();
-                m.manifest.version = preset.version.to_string();
-                m.manifest.prefs = preset.prefs.clone();
-                let _ = fs::write(m.dir.join("chrome.css"), preset.css);
+                let _ = fs::write(m.dir.join("chrome.css"), default_css);
                 if let Ok(json) = serde_json::to_string_pretty(&m.manifest) {
                     let _ = fs::write(m.dir.join("mod.json"), json);
                 }
@@ -499,69 +426,16 @@ impl ModManager {
         }
     }
 
-    pub fn reset_all_mods(&mut self) {
-        let ids: Vec<String> = builtin_mod_presets().into_iter().map(|p| p.id.to_string()).collect();
-        for id in ids {
-            self.reset_mod(&id);
-        }
-    }
-
     pub fn combined_chrome_css(&self) -> String {
-        let mut root_vars = String::from(":root {
-");
-        let mut bodies = Vec::new();
-        for m in self.mods.iter().filter(|m| m.manifest.enabled) {
-            let slug: String = m.manifest.name
-                .to_lowercase()
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                .collect();
-            root_vars.push_str(&format!("  --statra-mod-{slug}: 1;
-"));
-            for p in &m.manifest.prefs {
-                let val = if p.unit.is_empty() {
-                    p.value.clone()
-                } else {
-                    format!("{}{}", p.value, p.unit)
-                };
-                root_vars.push_str(&format!("  --mod-{}: {};
-", p.key, val));
-            }
-            if !m.chrome_css.is_empty() {
-                bodies.push(format!("/* Statra Mod: {} */
-{}", m.manifest.name, m.chrome_css));
-            }
-        }
-        root_vars.push_str("}
+        self.mods
+            .iter()
+            .filter(|m| m.manifest.enabled && !m.chrome_css.is_empty())
+            .map(|m| format!("/* Mod: {} */
+{}", m.manifest.name, m.chrome_css))
+            .collect::<Vec<_>>()
+            .join("
 
-");
-        if bodies.is_empty() {
-            root_vars
-        } else {
-            format!("{root_vars}{}", bodies.join("
-
-"))
-        }
-    }
-
-    pub fn combined_overlay_css(&self) -> String {
-        let mut out = String::new();
-        if let Some(m) = self.mods.iter().find(|m| m.manifest.id == "72f8f48d-86b9-4487-acea-eb4977b18f21" && m.manifest.enabled) {
-            let glow = m.manifest.prefs.iter().find(|p| p.key == "ctrltab-glow").map(|p| p.value.as_str()).unwrap_or("true");
-            let radius = m.manifest.prefs.iter().find(|p| p.key == "ctrltab-radius").map(|p| p.value.as_str()).unwrap_or("22");
-            let border = if glow == "true" {
-                "border: 1.5px solid rgba(139, 92, 246, 0.55) !important; box-shadow: 0 28px 90px rgba(0,0,0,0.86), 0 0 36px rgba(139,92,246,0.28) !important;"
-            } else {
-                "border: 1px solid rgba(255,255,255,0.18) !important; box-shadow: 0 26px 84px rgba(0,0,0,0.84) !important;"
-            };
-            out.push_str(&format!(
-                ".sw-bar {{ border-radius: {radius}px !important; {border} backdrop-filter: blur(30px) saturate(185%) !important; }}
-                 .sw-card.sel .sw-thumb {{ border-color: #a78bfa !important; box-shadow: 0 0 0 3px rgba(139,92,246,0.38), 0 12px 28px rgba(0,0,0,0.5) !important; transform: translateY(-3px) scale(1.02) !important; }}
-                 .sw-thumb {{ border-radius: 14px !important; transition: transform 0.2s cubic-bezier(0.22,1,0.36,1), border-color 0.2s ease, box-shadow 0.2s ease !important; }}
-"
-            ));
-        }
-        out
+")
     }
 
     pub fn build_page_init_script(&self) -> String {
@@ -647,464 +521,147 @@ fn extract_userscript_match(code: &str) -> Option<String> {
     None
 }
 
-struct BuiltinModPreset {
-    id: &'static str,
-    name: &'static str,
-    description: &'static str,
-    author: &'static str,
-    version: &'static str,
-    css: &'static str,
-    prefs: Vec<ModPref>,
-}
-
-fn mp_range(key: &str, label: &str, val: &str, min: &str, max: &str, step: &str, unit: &str) -> ModPref {
-    ModPref {
-        key: key.into(),
-        label: label.into(),
-        kind: "range".into(),
-        value: val.into(),
-        options: Vec::new(),
-        min: min.into(),
-        max: max.into(),
-        step: step.into(),
-        unit: unit.into(),
-    }
-}
-
-fn mp_toggle(key: &str, label: &str, val: bool) -> ModPref {
-    ModPref {
-        key: key.into(),
-        label: label.into(),
-        kind: "toggle".into(),
-        value: if val { "true" } else { "false" }.into(),
-        options: Vec::new(),
-        min: String::new(),
-        max: String::new(),
-        step: String::new(),
-        unit: String::new(),
-    }
-}
-
-
-pub fn resolve_extension_display_name(dest_dir: &Path, fallback: &str) -> String {
-    let manifest_path = dest_dir.join("manifest.json");
-    let raw = match fs::read_to_string(&manifest_path) {
-        Ok(r) => r,
-        Err(_) => return fallback.to_string(),
-    };
-    let val: serde_json::Value = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(_) => return fallback.to_string(),
-    };
-    let raw_name = val.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
-    if let Some(msg_key) = raw_name.strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) {
-        for loc in ["en", "en_US", "en_GB", "en-US", "en-GB"] {
-            let loc_path = dest_dir.join("_locales").join(loc).join("messages.json");
-            if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
-                if let Ok(lval) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
-                    if let Some(obj) = lval.as_object() {
-                        for (k, v) in obj {
-                            if k.eq_ignore_ascii_case(msg_key) {
-                                if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
-                                    if !m.trim().is_empty() {
-                                        return m.trim().to_string();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Fallback: scan any locale folder under _locales
-        if let Ok(entries) = fs::read_dir(dest_dir.join("_locales")) {
-            for ent in entries.flatten() {
-                let loc_path = ent.path().join("messages.json");
-                if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
-                    if let Ok(lval) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
-                        if let Some(obj) = lval.as_object() {
-                            for (k, v) in obj {
-                                if k.eq_ignore_ascii_case(msg_key) {
-                                    if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
-                                        if !m.trim().is_empty() {
-                                            return m.trim().to_string();
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return fallback.to_string();
-    }
-    if !raw_name.is_empty() {
-        return raw_name.to_string();
-    }
-    fallback.to_string()
-}
-
-const MODS_SCHEMA_VERSION: &str = "3";
-
-/// Built-in Statra Mods with full Vertical + Horizontal chrome support and live CSS variables.
-fn builtin_mod_presets() -> Vec<BuiltinModPreset> {
+/// Seeds all 14 mods from the user's zen-mods-export.json on first launch.
+fn builtin_mod_presets() -> Vec<(&'static str, &'static str, &'static str, &'static str, &'static str, &'static str)> {
     vec![
-        BuiltinModPreset {
-            id: "f7c71d9a-bce2-420f-ae44-a64bd92975ab",
-            name: "Better Unloaded Tabs",
-            description: "Makes sleeping/unloaded tabs clearly stand out with greyscale dimming and italic titles in both sidebar and top bar.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#".tab-item.unloaded, .hz-tab.unloaded {
-  opacity: var(--mod-unloaded-opacity, 0.48) !important;
-  filter: grayscale(100%) !important;
-  font-style: italic !important;
-  border-style: dashed !important;
-  border-color: rgba(255,255,255,0.12) !important;
-}
-.tab-item.unloaded:hover, .hz-tab.unloaded:hover {
-  opacity: 0.85 !important;
-  filter: grayscale(25%) !important;
-}"#,
-            prefs: vec![mp_range("unloaded-opacity", "Unloaded Tab Opacity", "0.48", "0.20", "0.85", "0.05", "")],
-        },
-        BuiltinModPreset {
-            id: "72f8f48d-86b9-4487-acea-eb4977b18f21",
-            name: "Better CtrlTab Panel",
-            description: "Upgrades the Ctrl+Tab switcher panel with frosted glass blur, glowing accent borders, and smooth spring card elevation.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"#ctrltab-panel {
-  border: 1.5px solid color-mix(in srgb, var(--zen-accent) 52%, transparent) !important;
-  border-radius: var(--mod-ctrltab-radius, 22px) !important;
-  box-shadow: 0 24px 64px rgba(0,0,0,0.72), 0 0 32px color-mix(in srgb, var(--zen-accent) 26%, transparent) !important;
-}"#,
-            prefs: vec![
-                mp_toggle("ctrltab-glow", "Accent Glow Border", true),
-                mp_range("ctrltab-radius", "Panel Corner Radius", "22", "10", "30", "2", "px"),
-            ],
-        },
-        BuiltinModPreset {
-            id: "664c54f9-d97d-410b-a479-23dd8a08a628",
-            name: "Better Tab Indicators",
-            description: "Sleek glowing accent indicators for active, pinned, and split tabs across both vertical sidebar and horizontal top bar.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#".tab-item { position: relative; }
-.tab-item.active {
-  background: color-mix(in srgb, var(--zen-accent) 18%, rgba(255,255,255,0.06)) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--zen-accent) 36%, transparent) !important;
-}
-.tab-item.active::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 6px;
-  bottom: 6px;
-  width: var(--mod-indicator-width, 3px);
-  border-radius: 99px;
-  background: var(--zen-accent);
-  box-shadow: 0 0 10px var(--zen-accent);
-}
-.hz-tab { position: relative; }
-.hz-tab.active {
-  background: color-mix(in srgb, var(--zen-accent) 20%, rgba(255,255,255,0.08)) !important;
-  border-color: color-mix(in srgb, var(--zen-accent) 44%, transparent) !important;
-}
-.hz-tab.active::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 1px;
-  height: var(--mod-indicator-width, 3px);
-  border-radius: 99px;
-  background: var(--zen-accent);
-  box-shadow: 0 0 10px var(--zen-accent);
-}
-.tab-item.split, .hz-tab.split {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #38bdf8 65%, transparent) !important;
-}"#,
-            prefs: vec![mp_range("indicator-width", "Indicator Bar Thickness", "3", "2", "5", "1", "px")],
-        },
-        BuiltinModPreset {
-            id: "2317fd93-c3ed-4f37-b55a-304c1816819e",
-            name: "Audio Indicator Enhanced",
-            description: "Animated 3-bar accent equalizer on audio-playing tabs with one-click mute toggle.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"@keyframes eqBounce {
-  0% { height: 3px; opacity: 0.7; }
-  100% { height: 12px; opacity: 1; }
-}
-.audio-eq {
-  display: inline-flex !important;
-  align-items: flex-end;
-  gap: 2px;
-  height: 13px;
-  padding: 0 4px;
-  border-radius: 6px;
-  cursor: pointer;
-  flex-shrink: 0;
-  background: color-mix(in srgb, var(--zen-accent) 16%, transparent);
-}
-.audio-eq span {
-  width: 2.5px;
-  height: 6px;
-  background: var(--zen-accent);
-  border-radius: 2px;
-  animation: eqBounce 0.65s infinite ease-in-out alternate;
-}
-.audio-eq span:nth-child(2) { animation-delay: 0.18s; }
-.audio-eq span:nth-child(3) { animation-delay: 0.36s; }
-.audio-eq.muted span { animation: none !important; height: 3px !important; opacity: 0.45 !important; }"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "ae7868dc-1fa1-469e-8b89-a5edf7ab1f24",
-            name: "Load Bar",
-            description: "Sleek animated glowing progress sweep along the top edge while any page is loading.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"@keyframes loadSlide {
-  0% { background-position: -150% 0; }
-  100% { background-position: 250% 0; }
-}
-#load-bar.active {
-  opacity: 1 !important;
-  height: var(--mod-loadbar-height, 3px) !important;
-  background: linear-gradient(90deg, transparent 0%, var(--zen-accent) 45%, #ffffff 60%, var(--zen-accent) 75%, transparent 100%) !important;
-  background-size: 200% 100% !important;
-  animation: loadSlide 1.05s infinite linear !important;
-  box-shadow: 0 0 12px color-mix(in srgb, var(--zen-accent) 80%, transparent) !important;
-}
-#sb-load-bar.active .load-progress-bar,
-#hz-load-bar.active .load-progress-bar {
-  background: linear-gradient(90deg, transparent, var(--zen-accent), #ffffff, var(--zen-accent), transparent) !important;
-  box-shadow: 0 0 10px var(--zen-accent) !important;
-}"#,
-            prefs: vec![mp_range("loadbar-height", "Load Bar Height", "3", "2", "6", "1", "px")],
-        },
-        BuiltinModPreset {
-            id: "c8d9e6e6-e702-4e15-8972-3596e57cf398",
-            name: "Statra Back Forward",
-            description: "Automatically hides unavailable Back and Forward buttons to keep the navigation bar clean.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#".nav-hist-btn {
-  transition: opacity 0.18s ease, transform 0.18s ease, width 0.18s ease !important;
-}
-.nav-hist-btn.disabled {
-  display: none !important;
-}"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "ad97bb70-0066-4e42-9b5f-173a5e42c6fc",
-            name: "SuperPins",
-            description: "Transforms Essentials and pinned tabs into elevated glossy tiles with crisp accent hover glow.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#".essentials { gap: 8px !important; }
-.ess-btn {
-  height: var(--mod-superpins-height, 44px) !important;
-  border-radius: 13px !important;
-  background: rgba(255,255,255,0.085) !important;
-  border: 1px solid rgba(255,255,255,0.11) !important;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 4px 12px rgba(0,0,0,0.22) !important;
-  transition: transform 0.2s cubic-bezier(0.22,1,0.36,1), border-color 0.2s ease, box-shadow 0.2s ease !important;
-}
-.ess-btn:hover {
-  transform: translateY(-2px) scale(1.03) !important;
-  border-color: var(--zen-accent) !important;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--zen-accent) 42%, transparent) !important;
-}
-.tab-item.pinned, .hz-tab.pinned {
-  background: color-mix(in srgb, var(--zen-accent) 12%, rgba(255,255,255,0.07)) !important;
-  border: 1px solid color-mix(in srgb, var(--zen-accent) 32%, rgba(255,255,255,0.12)) !important;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.12) !important;
-}"#,
-            prefs: vec![mp_range("superpins-height", "Essentials Tile Height", "44", "34", "56", "2", "px")],
-        },
-        BuiltinModPreset {
-            id: "8039de3b-72e1-41ea-83b3-5077cf0f98d1",
-            name: "Trackpad Animation",
-            description: "Adds smooth frosted spring chevron pill animations when swiping back or forward.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"#gesture-pill {
-  backdrop-filter: blur(18px) saturate(160%) !important;
-  border: 1px solid color-mix(in srgb, var(--zen-accent) 60%, rgba(255,255,255,0.2)) !important;
-  box-shadow: 0 10px 28px rgba(0,0,0,0.45), 0 0 16px color-mix(in srgb, var(--zen-accent) 40%, transparent) !important;
-  transition: transform 0.26s cubic-bezier(0.22,1,0.36,1), opacity 0.22s ease !important;
-}
-#gesture-pill.show {
-  opacity: 1 !important;
-  transform: translateX(0) scale(1) !important;
-}"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "f4866f39-cfd6-4498-ab92-54213b8279dc",
-            name: "Animations Plus",
-            description: "Silky spring transitions, subtle hover lifts, and tactile press feedback across tabs, buttons, spaces, and popovers.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"@keyframes drawerPop {
-  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-.tab-item, .hz-tab, .icon-btn, .ess-btn, .space-icon-btn, .hz-space-trigger, .new-tab-btn {
-  transition: transform var(--mod-anim-speed, 220ms) cubic-bezier(0.22, 1, 0.36, 1),
-              opacity var(--mod-anim-speed, 220ms) ease,
-              background-color var(--mod-anim-speed, 220ms) ease,
-              border-color var(--mod-anim-speed, 220ms) ease,
-              box-shadow var(--mod-anim-speed, 220ms) ease !important;
-}
-.icon-btn:hover, .space-icon-btn:hover { transform: translateY(-1px) scale(1.04) !important; }
-.icon-btn:active, .hz-tab:active, .tab-item:active { transform: scale(0.97) !important; }
-#dl-popover.open, #tab-ctx-menu.open, #space-ctx-menu.open, #app-menu-pop.open, #bm-hover-pop.open {
-  animation: drawerPop var(--mod-anim-speed, 220ms) cubic-bezier(0.22, 1, 0.36, 1) !important;
-}"#,
-            prefs: vec![mp_range("anim-speed", "Transition Speed", "220", "100", "400", "20", "ms")],
-        },
-        BuiltinModPreset {
-            id: "03a8e7ef-cf00-4f41-bf24-a90deeafc9db",
-            name: "Statra Colored Picker",
-            description: "Adds vibrant spectrum accent rings to active Space badges and rainbow HSL theme accents.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#".space-icon-btn.active, #hz-space-trigger {
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--zen-accent) 75%, #fff),
-              0 4px 14px color-mix(in srgb, var(--zen-accent) 38%, transparent) !important;
-}
-#rainbow-pad {
-  display: block !important;
-  background: linear-gradient(90deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55) !important;
-  height: 22px !important;
-  border-radius: 99px !important;
-  cursor: crosshair !important;
-}"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "a5f6a231-e3c8-4ce8-8a8e-3e93efd6adec",
-            name: "Cleaned URL bar",
-            description: "Minimal borderless centered address bar pill when idle, expanding crisply with accent ring on focus.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"#url-input:not(:focus), #hz-url-input:not(:focus) {
-  text-align: center !important;
-  background: transparent !important;
-  border-color: transparent !important;
-}
-#url-row:not(:focus-within), .hz-url-wrap:not(:focus-within) {
-  background: rgba(255,255,255,0.045) !important;
-  border-color: rgba(255,255,255,0.06) !important;
-  box-shadow: none !important;
-}
-#url-row:focus-within, .hz-url-wrap:focus-within {
-  border-color: color-mix(in srgb, var(--zen-accent) 70%, transparent) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--zen-accent) 22%, transparent) !important;
-}"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "e74cb40a-f3b8-445a-9826-1b1b6e41b846",
-            name: "Custom uiFont",
-            description: "Applies crisp antialiased typography using your chosen custom interface font across the entire browser chrome.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"body, button, input, select, textarea, .tab-title, .hz-tab-t {
-  font-family: var(--zen-font) !important;
-  -webkit-font-smoothing: antialiased !important;
-  letter-spacing: -0.006em;
-}"#,
-            prefs: Vec::new(),
-        },
-        BuiltinModPreset {
-            id: "87196c08-8ca1-4848-b13b-7ea41ee830e7",
-            name: "Tab Preview Enhanced",
-            description: "Instant frosted hover preview cards on both vertical and horizontal tabs showing title, host, and live RAM usage.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"#statra-tab-tip {
-  backdrop-filter: blur(22px) saturate(165%) !important;
-  background: color-mix(in srgb, var(--zen-accent) 10%, rgba(16,18,26,0.92)) !important;
-  border: 1px solid color-mix(in srgb, var(--zen-accent) 52%, rgba(255,255,255,0.14)) !important;
-  border-radius: 14px !important;
-  box-shadow: 0 18px 44px rgba(0,0,0,0.62), 0 0 20px color-mix(in srgb, var(--zen-accent) 20%, transparent) !important;
-  transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22,1,0.36,1) !important;
-}"#,
-            prefs: vec![mp_range("preview-delay", "Hover Delay", "450", "150", "1500", "50", "ms")],
-        },
-        BuiltinModPreset {
-            id: "642854b5-88b4-4c40-b256-e035532109df",
-            name: "Transparent Statra",
-            description: "Translucent frosted glass chrome tinted gently by your active Space accent color.",
-            author: "Statra Mods",
-            version: "2.0.0",
-            css: r#"body:not(.has-img-theme):not(.theme-multicolour) #sidebar,
-body:not(.has-img-theme):not(.theme-multicolour) #horiz-bar {
-  background: color-mix(in srgb, var(--zen-accent) var(--mod-glass-tint, 14%), rgba(14,16,24,0.52)) !important;
-  backdrop-filter: blur(24px) saturate(165%) !important;
-}"#,
-            prefs: vec![mp_range("glass-tint", "Accent Glass Tint", "14", "4", "32", "2", "%")],
-        },
+        (
+            "f7c71d9a-bce2-420f-ae44-a64bd92975ab",
+            "Better Unloaded Tabs",
+            "Makes unloaded tabs easier to notice by making them greyscale and transparent.",
+            "Felkazz",
+            "1.0.1",
+            ".tab-item.unloaded { opacity: 0.45 !important; filter: grayscale(100%) !important; font-style: italic; }",
+        ),
+        (
+            "72f8f48d-86b9-4487-acea-eb4977b18f21",
+            "Better CtrlTab Panel",
+            "Re-style and add customization options for the CtrlTab panel.",
+            "psu",
+            "1.0.1",
+            "#ctrltab-panel { border: 1px solid color-mix(in srgb, var(--zen-accent) 45%, transparent); box-shadow: 0 20px 50px rgba(0,0,0,0.6); }",
+        ),
+        (
+            "664c54f9-d97d-410b-a479-23dd8a08a628",
+            "Better Tab Indicators",
+            "Alternative sleek styling for active, pinned, private, and split tab indicators.",
+            "TheRealMG",
+            "1.0.0",
+            ".tab-item.active::before { content: ''; position: absolute; left: 3px; top: 6px; bottom: 6px; width: 3px; border-radius: 99px; background: var(--zen-accent); box-shadow: 0 0 8px var(--zen-accent); }",
+        ),
+        (
+            "2317fd93-c3ed-4f37-b55a-304c1816819e",
+            "Audio Indicator Enhanced",
+            "Enhanced audio indicator with animated equalizer bars and click-to-mute.",
+            "Kaedriz",
+            "1.3.1",
+            ".audio-eq { display: inline-flex !important; align-items: flex-end; gap: 2px; height: 12px; } .audio-eq span { width: 2px; background: var(--zen-accent); border-radius: 2px; animation: eqBounce 0.7s infinite ease-in-out alternate; } .audio-eq span:nth-child(2){ animation-delay: 0.2s; } .audio-eq span:nth-child(3){ animation-delay: 0.4s; }",
+        ),
+        (
+            "ae7868dc-1fa1-469e-8b89-a5edf7ab1f24",
+            "Load Bar",
+            "Sleek animated top loading bar and mute status indicator.",
+            "Tanay-Kar",
+            "1.0.0",
+            "#load-bar.active { opacity: 1 !important; background: linear-gradient(90deg, transparent, var(--zen-accent), #fff); animation: loadSlide 1.1s infinite linear; }",
+        ),
+        (
+            "c8d9e6e6-e702-4e15-8972-3596e57cf398",
+            "Statra Back Forward",
+            "Hides Back and Forward buttons automatically when unavailable.",
+            "KiKaraage",
+            "1.0.0",
+            ".nav-hist-btn.disabled { display: none !important; }",
+        ),
+        (
+            "ad97bb70-0066-4e42-9b5f-173a5e42c6fc",
+            "SuperPins",
+            "Enhances Essentials / pinned tabs with larger elevated tiles and subtle glow.",
+            "CosmoCreeper",
+            "1.7.0",
+            ".essentials { gap: 8px !important; } .ess-btn { height: 42px !important; border-radius: 12px !important; background: rgba(255,255,255,0.08) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,0.12); } .ess-btn:hover { border-color: var(--zen-accent) !important; box-shadow: 0 4px 14px color-mix(in srgb, var(--zen-accent) 35%, transparent); }",
+        ),
+        (
+            "8039de3b-72e1-41ea-83b3-5077cf0f98d1",
+            "Trackpad Animation",
+            "Adds smooth backward and forward gesture chevron animations.",
+            "Fury7425",
+            "1.2.1",
+            "#gesture-pill.show { opacity: 1 !important; transform: translateX(0) scale(1) !important; }",
+        ),
+        (
+            "f4866f39-cfd6-4498-ab92-54213b8279dc",
+            "Animations Plus",
+            "Smooth spring transitions across tabs, buttons, and drawers.",
+            "Anoms12",
+            "1.0.0",
+            ".tab-item, .icon-btn, .ess-btn, .ws-pill { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, background-color 0.22s ease !important; } .drawer.open { animation: drawerPop 0.2s cubic-bezier(0.22, 1, 0.36, 1); }",
+        ),
+        (
+            "03a8e7ef-cf00-4f41-bf24-a90deeafc9db",
+            "Statra Colored Picker",
+            "Adds the rainbow HSL color pad to the Workspace theme picker.",
+            "Nimit1705",
+            "2.0.1",
+            "#rainbow-pad { display: block !important; background: linear-gradient(90deg, #ff3b30, #ff9500, #ffcc00, #34c759, #00c7be, #007aff, #af52de, #ff2d55); height: 22px; border-radius: 99px; cursor: crosshair; }",
+        ),
+        (
+            "a5f6a231-e3c8-4ce8-8a8e-3e93efd6adec",
+            "Cleaned URL bar",
+            "Cleans up the URL bar into a minimal centered pill until focused.",
+            "Dinno-DEV",
+            "1.0.4",
+            "#url-input:not(:focus) { text-align: center; background: rgba(255,255,255,0.04) !important; border-color: transparent !important; }",
+        ),
+        (
+            "e74cb40a-f3b8-445a-9826-1b1b6e41b846",
+            "Custom uiFont",
+            "Applies your chosen custom interface font across the browser UI.",
+            "lindongbin",
+            "1.0.1",
+            "body, button, input { font-family: var(--zen-font) !important; }",
+        ),
+        (
+            "87196c08-8ca1-4848-b13b-7ea41ee830e7",
+            "Tab Preview Enhanced",
+            "Enhanced hover tab preview card respecting workspace accent and padding.",
+            "Kaedriz",
+            "1.1.0",
+            "#tab-preview.visible { opacity: 1 !important; transform: translateY(0) !important; border: 1px solid color-mix(in srgb, var(--zen-accent) 50%, transparent); }",
+        ),
+        (
+            "642854b5-88b4-4c40-b256-e035532109df",
+            "Transparent Statra",
+            "Translucent frosted sidebar & window aesthetics with smooth animations.",
+            "sameerasw",
+            "1.17.16",
+            "html, body { background: color-mix(in srgb, var(--zen-accent) 12%, rgba(15,15,24,0.78)) !important; }",
+        ),
     ]
 }
 
-fn seed_statra_mods(mods_dir: &Path) {
+fn seed_user_zen_mods(mods_dir: &Path) {
     let presets = builtin_mod_presets();
-    let ver_file = mods_dir.join("presets_version.txt");
-    let current_ver = fs::read_to_string(&ver_file).unwrap_or_default();
-    let needs_upgrade = current_ver.trim() != MODS_SCHEMA_VERSION;
 
-    for preset in presets.iter() {
-        let dir = mods_dir.join(preset.id);
+    for (id, name, desc, author, version, css) in presets.iter() {
+        let dir = mods_dir.join(id);
         if !dir.exists() {
             let _ = fs::create_dir_all(&dir);
             let manifest = ModManifest {
-                id: preset.id.to_string(),
-                name: preset.name.to_string(),
-                description: preset.description.to_string(),
-                author: preset.author.to_string(),
-                version: preset.version.to_string(),
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+                description: (*desc).to_string(),
+                author: (*author).to_string(),
+                version: (*version).to_string(),
                 enabled: true,
-                prefs: preset.prefs.clone(),
             };
             if let Ok(json) = serde_json::to_string_pretty(&manifest) {
                 let _ = fs::write(dir.join("mod.json"), json);
             }
-            let _ = fs::write(dir.join("chrome.css"), preset.css);
-        } else if needs_upgrade {
-            // Preserve the user's enabled toggle while upgrading broken v1 CSS & adding v2 prefs
-            let prev_enabled = fs::read_to_string(dir.join("mod.json"))
-                .ok()
-                .and_then(|raw| serde_json::from_str::<ModManifest>(&raw).ok())
-                .map(|m| m.enabled)
-                .unwrap_or(true);
-            let manifest = ModManifest {
-                id: preset.id.to_string(),
-                name: preset.name.to_string(),
-                description: preset.description.to_string(),
-                author: preset.author.to_string(),
-                version: preset.version.to_string(),
-                enabled: prev_enabled,
-                prefs: preset.prefs.clone(),
-            };
-            if let Ok(json) = serde_json::to_string_pretty(&manifest) {
-                let _ = fs::write(dir.join("mod.json"), json);
-            }
-            let _ = fs::write(dir.join("chrome.css"), preset.css);
+            let _ = fs::write(dir.join("chrome.css"), css);
         }
     }
-
-    if needs_upgrade {
-        let _ = fs::write(&ver_file, MODS_SCHEMA_VERSION);
-    }
 }
+
 
 fn b64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

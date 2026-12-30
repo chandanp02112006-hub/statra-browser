@@ -327,9 +327,9 @@ pub fn default_extensions() -> Vec<ExtensionItem> {
     Vec::new()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub fn default_search_ui_mode() -> String { "ask".into() }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWorkspace {
     pub id: String,
     pub name: String,
@@ -871,42 +871,17 @@ impl Storage {
             data.tts.engine_installed = true;
         }
 
-        let dl_path = root.join("downloads.json");
-        let mut downloads: Vec<DownloadItem> = fs::read_to_string(&dl_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Vec<DownloadItem>>(&s).ok())
-            .unwrap_or_default();
-        for d in downloads.iter_mut() {
-            if d.status.contains("Downloading") || d.status.contains("Retrying") {
-                d.status = "Interrupted".into();
-            }
-        }
-        if downloads.len() > 100 {
-            downloads.truncate(100);
-        }
-
         Self {
             root,
             incognito: false,
             data,
-            downloads,
+            downloads: Vec::new(),
         }
     }
 
     pub fn cleanup_incognito(&self) {
         if self.incognito {
             let _ = fs::remove_dir_all(&self.root);
-        }
-    }
-
-    pub fn save_downloads(&self) {
-        if self.incognito {
-            return;
-        }
-        let dl_path = self.root.join("downloads.json");
-        let slice_len = self.downloads.len().min(100);
-        if let Ok(json) = serde_json::to_string_pretty(&self.downloads[..slice_len]) {
-            let _ = fs::write(dl_path, json);
         }
     }
 
@@ -918,7 +893,6 @@ impl Storage {
         if let Ok(json) = serde_json::to_string_pretty(&self.data) {
             let _ = fs::write(data_path, json);
         }
-        self.save_downloads();
     }
 
     pub fn flag_enabled(&self, id: &str) -> bool {

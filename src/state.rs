@@ -448,51 +448,18 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return "statra://flags".to_string();
     }
-    if trimmed.eq_ignore_ascii_case("statra://pdf") || trimmed.starts_with("statra://pdf#") {
-        return trimmed.to_string();
-    }
-    let unquoted = trimmed.trim_matches('"').trim_matches('\'');
-    if unquoted.to_ascii_lowercase().ends_with(".pdf")
-        && (unquoted.starts_with('/') || (unquoted.len() > 3 && unquoted.as_bytes()[1] == b':'))
-    {
-        let norm_path = unquoted.replace('\\', "/");
-        let file_url = if norm_path.starts_with('/') {
-            format!("file://{norm_path}")
-        } else {
-            format!("file:///{norm_path}")
-        };
-        return format!("statra://pdf#{file_url}");
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("mailto:")
-        || lower.starts_with("tel:")
-        || lower.starts_with("sms:")
-        || lower.starts_with("magnet:")
-        || lower.starts_with("geo:")
-        || lower.starts_with("data:")
-        || lower.starts_with("blob:")
-        || lower.starts_with("view-source:")
-        || lower.starts_with("ftp://")
-        || lower == "about:blank"
-    {
-        return trimmed.to_string();
-    }
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("file://")
-    {
-        let path_part = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed);
-        if path_part.to_ascii_lowercase().ends_with(".pdf") {
-            return format!("statra://pdf#{trimmed}");
-        }
-        return trimmed.to_string();
-    }
-    if trimmed.starts_with("chrome-extension://")
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("chrome-extension://")
         || trimmed.starts_with("edge-extension://")
         || trimmed.starts_with("moz-extension://")
+        || trimmed.starts_with("file://")
         || trimmed.starts_with("about:")
     {
         return trimmed.to_string();
+    }
+    if let Some(file_url) = local_path_to_file_url(trimmed) {
+        return file_url;
     }
     if !trimmed.contains(' ') {
         let low = trimmed.to_ascii_lowercase();
@@ -538,4 +505,54 @@ pub fn encode_query_component(input: &str) -> String {
         }
     }
     out
+}
+
+pub fn local_path_to_file_url(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_matches('"').trim_matches('\'');
+    if cleaned.is_empty() {
+        return None;
+    }
+    let bytes = cleaned.as_bytes();
+    let is_win_drive = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/');
+    let is_win_unc = cleaned.starts_with("\\\\");
+    let is_unix_abs = cleaned.starts_with('/') && std::path::Path::new(cleaned).exists();
+    if !(is_win_drive || is_win_unc || is_unix_abs) {
+        return None;
+    }
+    let resolved = if std::path::Path::new(cleaned).exists() {
+        std::fs::canonicalize(cleaned)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| cleaned.to_string())
+    } else {
+        cleaned.to_string()
+    };
+    let stripped = resolved
+        .strip_prefix("\\\\?\\UNC\\")
+        .map(|s| format!("//{s}"))
+        .or_else(|| resolved.strip_prefix("\\\\?\\").map(|s| s.to_string()))
+        .unwrap_or(resolved);
+    let slashed = stripped.replace('\\', "/");
+    let mut encoded = String::with_capacity(slashed.len() + 16);
+    for ch in slashed.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            ' ' => encoded.push_str("%20"),
+            '#' => encoded.push_str("%23"),
+            '?' => encoded.push_str("%3F"),
+            '[' => encoded.push_str("%5B"),
+            ']' => encoded.push_str("%5D"),
+            _ => encoded.push(ch),
+        }
+    }
+    if encoded.starts_with("//") {
+        Some(format!("file:{encoded}"))
+    } else if encoded.starts_with('/') {
+        Some(format!("file://{encoded}"))
+    } else {
+        Some(format!("file:///{encoded}"))
+    }
 }

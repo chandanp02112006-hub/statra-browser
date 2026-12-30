@@ -325,7 +325,7 @@ impl TtsController {
         {
             let ps_script = format!(
                 "Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Open([Uri]'{}'); $p.Play(); Start-Sleep -Milliseconds 350; while($p.NaturalDuration.HasTimeSpan -and $p.Position -lt $p.NaturalDuration.TimeSpan) {{ Start-Sleep -Milliseconds 100 }}; $p.Close()",
-                out_str.replace(''', "''")
+                out_str.replace("'", "''")
             );
             if let Ok(child) = quiet_cmd("powershell")
                 .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
@@ -364,6 +364,7 @@ impl TtsController {
         }
 
         #[cfg(not(target_os = "windows"))]
+        {
         let players: &[(&str, &[&str])] = &[
             ("ffplay", &["-nodisp", "-autoexit", "-loglevel", "quiet"]),
             ("mpv", &["--no-video", "--really-quiet"]),
@@ -371,7 +372,6 @@ impl TtsController {
             ("mpg123", &["-q"]),
         ];
 
-        #[cfg(not(target_os = "windows"))]
         for (pbin, args) in players {
             if matches!(Command::new("which").arg(pbin).output(), Ok(o) if o.status.success()) {
                 if let Ok(child) = Command::new(pbin).args(*args).arg(&out_str).spawn() {
@@ -409,6 +409,7 @@ impl TtsController {
 
         let _ = std::fs::remove_file(&out_mp3);
         Ok(false)
+        }
     }
 }
 

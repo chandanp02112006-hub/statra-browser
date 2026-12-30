@@ -9,23 +9,16 @@ pub fn configure_engine_memory_flags() {
         if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
             std::env::set_var(
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                "--process-per-site \
-                 --renderer-process-limit=3 \
-                 --js-flags=\"--max-old-space-size=160 --optimize-for-size\" \
-                 --enable-smooth-scrolling \
-                 --v8-cache-options=none \
-                 --disable-gpu-shader-disk-cache \
+                "--enable-smooth-scrolling \
                  --disable-component-update \
                  --disable-domain-reliability \
                  --disable-background-networking \
                  --disable-default-apps \
                  --disable-client-side-phishing-detection \
                  --disable-sync \
-                 --disk-cache-size=15728640 \
-                 --media-cache-size=8388608 \
                  --no-pings \
-                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
-                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
+                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
+                 --enable-features=PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
             );
         }
     }

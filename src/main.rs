@@ -883,7 +883,7 @@ fn main() -> wry::Result<()> {
         let cache_proxy = proxy.clone();
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_secs(600));
+                std::thread::sleep(Duration::from_secs(900));
                 if cache_proxy.send_event(AppEvent::IdleCacheCleanupTick).is_err() {
                     break;
                 }
@@ -4381,26 +4381,25 @@ fn main() -> wry::Result<()> {
                             .map(|d| d.as_secs())
                             .unwrap_or(0);
                         let active_id = state.active_tab;
+                        let split_id = state.split_tab;
                         let trim_js = "(function(){try{if(window.caches&&caches.keys){caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k).catch(function(){});});}).catch(function(){});}}catch(e){}})();";
                         for t in state.tabs.iter() {
-                            if Some(t.id) == active_id || t.unloaded || t.playing_audio {
+                            if Some(t.id) == active_id || Some(t.id) == split_id || t.unloaded || t.pinned || t.playing_audio {
                                 continue;
                             }
-                            if now_sec.saturating_sub(t.last_active_ts) >= 600 {
+                            if now_sec.saturating_sub(t.last_active_ts) >= 900 {
                                 if let Some(wv) = tab_views.get(&t.id) {
                                     let _ = wv.evaluate_script(trim_js);
                                 }
                             }
                         }
-                        edge_ram::trim_browser_tree_ram(true);
                         needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::SoftRamTrimAfterLoad => {
-                        if last_soft_trim.elapsed() >= Duration::from_secs(12) {
-                            last_soft_trim = Instant::now();
-                            edge_ram::trim_browser_tree_ram(true);
-                        }
+                        // Do not force working-set eviction or EcoQoS throttling while browsing;
+                        // idle cache cleanup runs gently every 15 minutes on inactive tabs only.
+                        let _ = last_soft_trim;
                         needs_full_ui = false;
                         needs_layout = false;
                     }

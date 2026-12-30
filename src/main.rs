@@ -449,8 +449,8 @@ fn serve_extension_dir(dir: &Path) -> Option<u16> {
                                 }
                             }
                         }
-                        let m_safe = manifest_raw.replace("</", "<\/");
-                        let l_safe = locale_raw.replace("</", "<\/");
+                        let m_safe = manifest_raw.replace("</", "<\\/");
+                        let l_safe = locale_raw.replace("</", "<\\/");
                         let shim = format!(
                             r#"<script>(function(){{
 if(window.__STATRA_EXT_SHIM_DONE)return;window.__STATRA_EXT_SHIM_DONE=true;

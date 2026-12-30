@@ -2394,18 +2394,89 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::Navigate { url } => {
                         let clean = normalize_url(&url, &storage.data.search_engine);
+                        let clean_lower = clean.to_ascii_lowercase();
                         let pkey = profile_key_for(&state, &state.active_workspace);
-                        if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
+                        if clean_lower.starts_with("mailto:")
+                            || clean_lower.starts_with("tel:")
+                            || clean_lower.starts_with("sms:")
+                            || clean_lower.starts_with("magnet:")
+                            || clean_lower.starts_with("geo:")
+                        {
+                            #[cfg(target_os = "windows")]
+                            {
+                                let _ = std::process::Command::new("cmd").args(["/C", "start", "", &clean]).spawn();
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open").arg(&clean).spawn();
+                            }
+                            #[cfg(all(unix, not(target_os = "macos")))]
+                            {
+                                let _ = std::process::Command::new("xdg-open").arg(&clean).spawn();
+                            }
+                            needs_layout = false;
+                        } else if clean_lower.starts_with("data:")
+                            || clean_lower.starts_with("blob:")
+                            || clean_lower.starts_with("view-source:")
+                            || clean_lower.starts_with("ftp://")
+                            || clean_lower == "about:blank"
+                        {
+                            let cfg = SiteShieldConfig::default();
+                            if let Some(id) = state.active_tab {
+                                let was_internal = state
+                                    .tabs
+                                    .iter()
+                                    .find(|t| t.id == id)
+                                    .map(|t| (t.url.starts_with("statra://") || t.url.starts_with("zen://")) || t.unloaded)
+                                    .unwrap_or(false);
+                                if was_internal || !tab_views.contains_key(&id) {
+                                    tab_views.remove(&id);
+                                    if let Ok(wv) = spawn_tab_view(
+                                        id, &clean, false, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(id, wv);
+                                    }
+                                } else if let Some(wv) = tab_views.get(&id) {
+                                    let _ = wv.load_url(&clean);
+                                }
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.url = clean.clone();
+                                    t.title = clean.chars().take(48).collect();
+                                    t.loading = false;
+                                    t.unloaded = false;
+                                }
+                                save_session = true;
+                            }
+                        } else if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
                             let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
-                            let tab = state.alloc_tab(clean.clone(), title.into(), false);
                             let cfg = SiteShieldConfig::default();
-                            if let Ok(wv) = spawn_tab_view(
-                                tab.id, &clean, false, &pkey, &profiles_dir,
-                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
-                            ) {
-                                tab_views.insert(tab.id, wv);
+                            if let Some(id) = state.active_tab {
+                                tab_views.remove(&id);
+                                if let Ok(wv) = spawn_tab_view(
+                                    id, &clean, false, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(id, wv);
+                                }
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.url = clean.clone();
+                                    t.title = title.into();
+                                    t.loading = false;
+                                    t.unloaded = false;
+                                }
+                                save_session = true;
+                            } else {
+                                let tab = state.alloc_tab(clean.clone(), title.into(), false);
+                                if let Ok(wv) = spawn_tab_view(
+                                    tab.id, &clean, false, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(tab.id, wv);
+                                }
+                                save_session = true;
                             }
                         } else {
                             let host = extract_host(&clean);
@@ -3462,6 +3533,7 @@ fn main() -> wry::Result<()> {
                         state.downloading_active = true;
                         let dl_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                        storage.save_downloads();
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
                                 let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
@@ -3497,6 +3569,7 @@ fn main() -> wry::Result<()> {
                             });
                         } else {
                             state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
                             if let Some(aid) = state.active_tab {
                                 if let Some(wv) = tab_views.get(&aid) {
                                     let dl_path = storage.downloads.iter().find(|d| d.url == url).map(|d| d.path.clone()).unwrap_or_default();
@@ -3564,6 +3637,7 @@ fn main() -> wry::Result<()> {
                             d.status = if success { "Completed".into() } else { "Failed".into() };
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
                         if success {
                             if let Some(aid) = state.active_tab {
                                 if let Some(wv) = tab_views.get(&aid) {

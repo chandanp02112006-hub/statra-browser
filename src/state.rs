@@ -463,9 +463,23 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
         };
         return format!("statra://pdf#{file_url}");
     }
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("file://")
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+        || lower.starts_with("sms:")
+        || lower.starts_with("magnet:")
+        || lower.starts_with("geo:")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("view-source:")
+        || lower.starts_with("ftp://")
+        || lower == "about:blank"
+    {
+        return trimmed.to_string();
+    }
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
     {
         let path_part = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed);
         if path_part.to_ascii_lowercase().ends_with(".pdf") {

@@ -999,10 +999,11 @@ fn main() -> wry::Result<()> {
             return Ok(wv);
         }
 
+        let (cleaned_url, _) = shields_ref.strip_tracking_params(url, shield_cfg);
         let upgraded = if net_cfg.force_https || shield_cfg.upgrade_https {
-            shields_ref.maybe_upgrade_https(url, shield_cfg)
+            shields_ref.maybe_upgrade_https(&cleaned_url, shield_cfg)
         } else {
-            url.to_string()
+            cleaned_url
         };
 
         let is_native_ext_page = upgraded.starts_with("chrome-extension://") || upgraded.starts_with("edge-extension://");
@@ -1860,10 +1861,13 @@ fn main() -> wry::Result<()> {
                                 tab_views.insert(tab.id, wv);
                             }
                         } else {
-                            let host = extract_host(&clean);
-                            let cfg = storage.shield_for(&host);
-                            let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                            let host0 = extract_host(&clean);
+                            let cfg = storage.shield_for(&host0);
+                            let (stripped_url, n_stripped) = shields.strip_tracking_params(&clean, &cfg);
+                            let final_url = shields.maybe_upgrade_https(&stripped_url, &cfg);
+                            let host = extract_host(&final_url);
                             let tab = state.alloc_tab(final_url.clone(), host.clone(), private);
+                            for _ in 0..n_stripped { shields.record_block(tab.id); }
                             if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
                                 t.loading = true;
                             }
@@ -2100,7 +2104,9 @@ fn main() -> wry::Result<()> {
                                     shields.record_block(id);
                                 }
                             } else {
-                                let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                                let (stripped_url, n_stripped) = shields.strip_tracking_params(&clean, &cfg);
+                                let final_url = shields.maybe_upgrade_https(&stripped_url, &cfg);
+                                let host = extract_host(&final_url);
                                 if let Some(id) = state.active_tab {
                                     let was_internal = state
                                         .tabs
@@ -2109,6 +2115,7 @@ fn main() -> wry::Result<()> {
                                         .map(|t| (t.url.starts_with("statra://") || t.url.starts_with("zen://")) || t.unloaded)
                                         .unwrap_or(false);
                                     shields.reset_tab(id);
+                                    for _ in 0..n_stripped { shields.record_block(id); }
                                     if was_internal || !tab_views.contains_key(&id) {
                                         tab_views.remove(&id);
                                         if let Ok(wv) = spawn_tab_view(
@@ -3884,7 +3891,8 @@ fn main() -> wry::Result<()> {
                                 let clean = normalize_url(&ess.url, &storage.data.search_engine);
                                 let host = extract_host(&clean);
                                 let cfg = storage.shield_for(&host);
-                                let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                                let (stripped_url, _) = shields.strip_tracking_params(&clean, &cfg);
+                                let final_url = shields.maybe_upgrade_https(&stripped_url, &cfg);
                                 let pkey = profile_key_for(&state, &active_ws);
                                 let tab = state.alloc_tab(final_url.clone(), ess.title.clone(), false);
                                 if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab.id) {
@@ -3913,7 +3921,8 @@ fn main() -> wry::Result<()> {
                         let clean = normalize_url(&url, &storage.data.search_engine);
                         let host = extract_host(&clean);
                         let cfg = storage.shield_for(&host);
-                        let final_url = shields.maybe_upgrade_https(&clean, &cfg);
+                        let (stripped_url, _) = shields.strip_tracking_params(&clean, &cfg);
+                        let final_url = shields.maybe_upgrade_https(&stripped_url, &cfg);
                         let pkey = profile_key_for(&state, &state.active_workspace);
                         glance_view = None;
                         glance_url = Some(final_url.clone());

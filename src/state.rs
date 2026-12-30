@@ -461,11 +461,37 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
             return format!("https://{trimmed}");
         }
     }
-    let query = trimmed.replace(' ', "+");
+    let query = encode_query_component(trimmed);
     match engine {
-        "ddg" => format!("https://duckduckgo.com/?q={query}"),
-        "google" => format!("https://www.google.com/search?q={query}"),
+        // Without AI (Clean Web Results — Zero AI Overviews)
+        "google_noai" => format!("https://www.google.com/search?q={query}&udm=14"),
+        "ddg_noai" => format!("https://noai.duckduckgo.com/?q={query}"),
+        "brave_noai" => format!("https://search.brave.com/search?q={query}&summary=0"),
+        "bing_noai" => format!("https://www.bing.com/search?q={query}+-ai"),
         "startpage" => format!("https://www.startpage.com/do/search?q={query}"),
-        _ => format!("https://search.brave.com/search?q={query}"),
+        // With AI (AI Overviews / AI Answers)
+        "google" => format!("https://www.google.com/search?q={query}"),
+        "ddg" | "duckduckgo" => format!("https://duckduckgo.com/?q={query}"),
+        "bing" => format!("https://www.bing.com/search?q={query}"),
+        "perplexity" => format!("https://www.perplexity.ai/search?q={query}"),
+        // Default: Brave Search (With AI)
+        _ => format!("https://search.brave.com/search?q={query}&summary=1"),
     }
+}
+
+pub fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 16);
+    for &b in input.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{:02X}", b);
+            }
+        }
+    }
+    out
 }

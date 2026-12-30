@@ -23,8 +23,9 @@ pub fn configure_engine_memory_flags() {
                  --disable-sync \
                  --disk-cache-size=15728640 \
                  --media-cache-size=8388608 \
-                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions \
-                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer",
+                 --no-pings \
+                 --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
+                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
             );
         }
     }

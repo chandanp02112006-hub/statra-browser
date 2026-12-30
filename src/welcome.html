@@ -445,10 +445,20 @@
               <div class="row-s">Used in Spotlight and the address bar</div>
             </div>
             <select id="w-sel-search">
-              <option value="brave">Brave Search (Private)</option>
-              <option value="duckduckgo">DuckDuckGo</option>
-              <option value="google">Google</option>
-              <option value="startpage">Startpage</option>
+              <optgroup label="Without AI (Clean Web)">
+                <option value="google_noai">Google — Without AI</option>
+                <option value="ddg_noai">DuckDuckGo — Without AI</option>
+                <option value="brave_noai">Brave Search — Without AI</option>
+                <option value="bing_noai">Bing — Without AI</option>
+                <option value="startpage">Startpage — Without AI</option>
+              </optgroup>
+              <optgroup label="With AI">
+                <option value="google">Google — With AI</option>
+                <option value="ddg">DuckDuckGo — With AI</option>
+                <option value="brave">Brave Search — With AI</option>
+                <option value="bing">Bing — With AI</option>
+                <option value="perplexity">Perplexity — AI Search</option>
+              </optgroup>
             </select>
           </div>
         </div>
@@ -578,7 +588,7 @@
     const prism = snap && snap.image_theme === 'prism';
     document.getElementById('sum-theme').textContent = (tObj ? tObj.name : 'Midnight Statra') + (prism ? ' + Prism Glow' : '');
     const eng = (snap && snap.search_engine) || 'brave';
-    const engMap = { brave: 'Brave Search', duckduckgo: 'DuckDuckGo', google: 'Google', startpage: 'Startpage' };
+    const engMap = { google_noai: 'Google (No AI)', ddg_noai: 'DuckDuckGo (No AI)', brave_noai: 'Brave (No AI)', bing_noai: 'Bing (No AI)', startpage: 'Startpage (No AI)', google: 'Google (With AI)', ddg: 'DuckDuckGo (With AI)', duckduckgo: 'DuckDuckGo (With AI)', brave: 'Brave (With AI)', bing: 'Bing (With AI)', perplexity: 'Perplexity (AI)' };
     document.getElementById('sum-search').textContent = engMap[eng] || eng;
     document.getElementById('sum-import').textContent = importDoneMsg || 'Skipped (available anytime in Settings)';
   }
@@ -814,7 +824,7 @@
     document.getElementById('w-chk-bm').checked = !!(data.vivaldi && data.vivaldi.show_bookmarks);
     document.getElementById('w-chk-prism').checked = data.image_theme === 'prism';
     document.getElementById('w-sel-font').value = data.ui_font || 'system';
-    document.getElementById('w-sel-search').value = data.search_engine || 'brave';
+    document.getElementById('w-sel-search').value = (data.search_engine === 'duckduckgo' ? 'ddg' : (data.search_engine || 'brave'));
     renderThemes();
     updateSummary();
   };

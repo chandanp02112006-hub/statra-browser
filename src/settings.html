@@ -963,16 +963,26 @@
     <section id="sec-search" class="sec">
       <div class="page-head"><h1>Search</h1></div>
       <div class="card">
-        <div class="row" data-search="default search engine brave duckduckgo google startpage">
+        <div class="row" data-search="default search engine ai no ai google udm14 duckduckgo noai brave bing startpage perplexity anti tracking">
           <div class="row-l">
-            <div class="row-title">Default Search Engine</div>
-            <div class="row-sub">Used by Spotlight Search, the URL bar, and right-click direct Search</div>
+            <div class="row-title">Default Search Engine (With AI or Without AI)</div>
+            <div class="row-sub">Choose AI-assisted search or clean Web-only search without AI Overviews. Statra Anti-Tracking strips search telemetry, bounce links, and tracking parameters in <strong>both</strong> modes.</div>
           </div>
           <select id="sel-engine">
-            <option value="brave">Brave Search (Private)</option>
-            <option value="ddg">DuckDuckGo</option>
-            <option value="google">Google</option>
-            <option value="startpage">Startpage</option>
+            <optgroup label="Without AI (Clean Web — Zero AI Overviews)">
+              <option value="google_noai">Google — Without AI (Web Only)</option>
+              <option value="ddg_noai">DuckDuckGo — Without AI</option>
+              <option value="brave_noai">Brave Search — Without AI</option>
+              <option value="bing_noai">Bing — Without AI</option>
+              <option value="startpage">Startpage — Without AI (Private Google)</option>
+            </optgroup>
+            <optgroup label="With AI (AI Overviews &amp; Answers)">
+              <option value="google">Google — With AI</option>
+              <option value="ddg">DuckDuckGo — With AI</option>
+              <option value="brave">Brave Search — With AI</option>
+              <option value="bing">Bing — With AI</option>
+              <option value="perplexity">Perplexity — AI Search</option>
+            </optgroup>
           </select>
         </div>
       </div>
@@ -1155,6 +1165,37 @@
         <div class="row" data-search="clear browsing history">
           <div class="row-l"><div class="row-title">Browsing History</div><div class="row-sub" id="hist-count">0 entries</div></div>
           <button class="btn danger" id="btn-clear-hist">Clear History</button>
+        </div>
+      </div>
+      <h2>Always-On Anti-Tracking Engine</h2>
+      <div class="card">
+        <div class="row" data-search="tracker blocker telemetry analytics session replay social pixel">
+          <div class="row-l">
+            <div class="row-title">115+ Tracker, Telemetry &amp; Session-Replay Rules</div>
+            <div class="row-sub">Blocks ad networks, Google/Bing/DDG search telemetry, Hotjar/Clarity/FullStory session replay, social pixels, data brokers, and fingerprinting scripts across fetch, XHR, sendBeacon, 1x1 pixels, and scripts.</div>
+          </div>
+          <span class="pill" style="color:#4ade80;border-color:rgba(74,222,128,.35)">Active</span>
+        </div>
+        <div class="row" data-search="clearurls tracking parameter strip utm fbclid gclid bounce unwrap">
+          <div class="row-l">
+            <div class="row-title">ClearURLs Parameter Stripping &amp; Bounce Unwrapping</div>
+            <div class="row-sub">Automatically unwraps Google /url?q=, Facebook l.php, and Reddit bounce trackers and strips 55+ tracking params (utm_*, fbclid, gclid, msclkid, si, ved, ei, cvid) while preserving logins &amp; OAuth.</div>
+          </div>
+          <span class="pill" style="color:#4ade80;border-color:rgba(74,222,128,.35)">Active</span>
+        </div>
+        <div class="row" data-search="privacy sandbox topics fledge attribution gpc dnt global privacy control">
+          <div class="row-l">
+            <div class="row-title">Privacy Sandbox Off + Global Privacy Control (GPC)</div>
+            <div class="row-sub">Disables Topics API, FLEDGE, Ad Auctions, Attribution Reporting, and &lt;a ping&gt; beacons at both the Chromium engine and JS layer, and sends legally binding GPC &amp; DNT opt-out signals.</div>
+          </div>
+          <span class="pill" style="color:#4ade80;border-color:rgba(74,222,128,.35)">Active</span>
+        </div>
+        <div class="row" data-search="safe allowlist captcha login cdn payment youtube">
+          <div class="row-l">
+            <div class="row-title">Zero-Breakage Safe Allowlist</div>
+            <div class="row-sub">Protects OAuth logins, Cloudflare/reCAPTCHA/hCaptcha, Stripe/Razorpay/PayPal checkouts, fonts, CDNs, and YouTube video playback from false-positive blocking.</div>
+          </div>
+          <span class="pill" style="color:#38bdf8;border-color:rgba(56,189,248,.35)">Protected</span>
         </div>
       </div>
     </section>
@@ -1526,7 +1567,26 @@ function savePrefs() { send({ cmd: 'update_prefs', prefs: collectPrefs() }); }
   document.getElementById(id).addEventListener('change', savePrefs);
 });
 document.getElementById('inp-dl-dir').addEventListener('change', savePrefs);
-document.getElementById('btn-default-browser').onclick = () => alert('Statra is registered as your Linux browser session.');
+document.getElementById('btn-default-browser').onclick = function() {
+  const ua = navigator.userAgent || '';
+  const hint = ua.includes('Windows')
+    ? 'Open Windows Settings → Apps → Default apps → Statra Browser to set as default.'
+    : ua.includes('Mac')
+      ? 'Open System Settings → Desktop & Dock → Default web browser → Statra Browser.'
+      : 'Open System Settings → Default Applications → Web Browser → Statra Browser.';
+  this.textContent = 'Check OS Default Apps';
+  this.title = hint;
+  let note = document.getElementById('default-browser-note');
+  if (!note) {
+    note = document.createElement('div');
+    note.id = 'default-browser-note';
+    note.className = 'row-sub';
+    note.style.marginTop = '6px';
+    note.style.color = '#38bdf8';
+    this.closest('.row').querySelector('.row-l').appendChild(note);
+  }
+  note.textContent = hint;
+};
 
 document.getElementById('chk-restore').onchange = (e) => send({ cmd: 'set_restore_session', enabled: e.target.checked });
 
@@ -2140,7 +2200,37 @@ window.__ZEN_IMPORT_STATUS = function (res) {
   }
 };
 
+
+window.openModCssModal = function(modId) {
+  const m = (window.__LAST_SNAP && window.__LAST_SNAP.mods || []).find(x => x.id === modId);
+  if (!m) return;
+  let ov = document.getElementById('statra-css-modal');
+  if (ov) ov.remove();
+  ov = document.createElement('div');
+  ov.id = 'statra-css-modal';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,6,12,.72);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:20px;';
+  ov.innerHTML = `<div style="width:min(560px,92vw);background:#141620;border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:20px;box-shadow:0 24px 64px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:12px;">
+    <div style="font-size:15px;font-weight:700;color:#fff;">Edit Mod CSS — ${m.name}</div>
+    <textarea id="statra-css-ta" rows="10" style="width:100%;box-sizing:border-box;background:#0b0c12;color:#e5e7eb;border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:12px;font-family:monospace;font-size:12.5px;resize:vertical;"></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn" id="statra-css-cancel">Cancel</button>
+      <button type="button" class="btn primary" id="statra-css-save">Save CSS</button>
+    </div>
+  </div>`;
+  document.body.appendChild(ov);
+  const ta = document.getElementById('statra-css-ta');
+  ta.value = m.css || '';
+  ta.focus();
+  document.getElementById('statra-css-cancel').onclick = () => ov.remove();
+  ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+  document.getElementById('statra-css-save').onclick = () => {
+    send({ cmd: 'edit_mod_css', id: modId, css: ta.value });
+    ov.remove();
+  };
+};
+
 window.__ZEN_SETTINGS_RENDER = function (snap) {
+  window.__LAST_SNAP = snap;
   SNAP = snap;
   document.getElementById('about-ver').textContent = 'v' + (snap.version || '0.73');
   document.getElementById('about-dir').textContent = snap.config_dir || '';
@@ -2295,7 +2385,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('chk-alttab').checked = !!snap.alt_tab_switcher_enabled;
   document.getElementById('chk-cycle-spaces').checked = !!snap.cycle_other_spaces;
   document.getElementById('chk-cycle-unloaded').checked = !!snap.cycle_unloaded_tabs;
-  document.getElementById('sel-engine').value = snap.search_engine || 'brave';
+  document.getElementById('sel-engine').value = (snap.search_engine === 'duckduckgo' ? 'ddg' : (snap.search_engine || 'brave'));
 
   if (window.__statraSyncMcWheel) window.__statraSyncMcWheel(snap);
 
@@ -2506,7 +2596,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
         <div class="row-sub">${m.description || ''}</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
-        <button class="btn sm" onclick="const c=prompt('Edit CSS for ${m.name.replace(/'/g,"\\'")}',''); if(c!==null) send({cmd:'edit_mod_css',id:'${m.id}',css:c});">Edit CSS</button>
+        <button class="btn sm" onclick="openModCssModal('${m.id}')">Edit CSS</button>
         <button class="btn sm" onclick="send({cmd:'reset_mod',id:'${m.id}'})">Reset</button>
         <label class="switch"><input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_mod',id:'${m.id}'})" /><span class="slider"></span></label>
       </div>
@@ -3085,7 +3175,16 @@ function enhanceOneSelect(sel) {
     const r = btn.getBoundingClientRect();
     menu.style.minWidth = Math.max(r.width, 200) + 'px';
     menu.style.left = Math.min(Math.max(8, r.left), window.innerWidth - Math.max(r.width, 210) - 8) + 'px';
+    let lastGrp = null;
     Array.from(sel.options).forEach((o, idx) => {
+      const grp = o.parentElement && o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : null;
+      if (grp && grp !== lastGrp) {
+        lastGrp = grp;
+        const hdr = document.createElement('div');
+        hdr.style.cssText = 'padding:6px 10px 4px;font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:rgba(167,139,250,.85);border-top:' + (idx > 0 ? '1px solid rgba(255,255,255,.08);margin-top:4px;' : 'none;');
+        hdr.textContent = grp;
+        menu.appendChild(hdr);
+      }
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'st-sel-opt' + (idx === sel.selectedIndex ? ' selected' : '');

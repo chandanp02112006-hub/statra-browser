@@ -327,9 +327,9 @@ pub fn default_extensions() -> Vec<ExtensionItem> {
     Vec::new()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub fn default_search_ui_mode() -> String { "ask".into() }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedWorkspace {
     pub id: String,
     pub name: String,

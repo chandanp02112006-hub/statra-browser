@@ -448,12 +448,34 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return "statra://flags".to_string();
     }
+    if trimmed.eq_ignore_ascii_case("statra://pdf") || trimmed.starts_with("statra://pdf#") {
+        return trimmed.to_string();
+    }
+    let unquoted = trimmed.trim_matches('"').trim_matches('\'');
+    if unquoted.to_ascii_lowercase().ends_with(".pdf")
+        && (unquoted.starts_with('/') || (unquoted.len() > 3 && unquoted.as_bytes()[1] == b':'))
+    {
+        let norm_path = unquoted.replace('\\', "/");
+        let file_url = if norm_path.starts_with('/') {
+            format!("file://{norm_path}")
+        } else {
+            format!("file:///{norm_path}")
+        };
+        return format!("statra://pdf#{file_url}");
+    }
     if trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
-        || trimmed.starts_with("chrome-extension://")
+        || trimmed.starts_with("file://")
+    {
+        let path_part = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed);
+        if path_part.to_ascii_lowercase().ends_with(".pdf") {
+            return format!("statra://pdf#{trimmed}");
+        }
+        return trimmed.to_string();
+    }
+    if trimmed.starts_with("chrome-extension://")
         || trimmed.starts_with("edge-extension://")
         || trimmed.starts_with("moz-extension://")
-        || trimmed.starts_with("file://")
         || trimmed.starts_with("about:")
     {
         return trimmed.to_string();

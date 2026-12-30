@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Statra PDF</title>
+<style>
+  :root {
+    --bg: #101217;
+    --surface: rgba(20, 22, 30, 0.86);
+    --border: rgba(255, 255, 255, 0.12);
+    --text: #eef0f6;
+    --muted: #9aa3b8;
+    --accent: #8b5cf6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+
+  #viewer-scroll {
+    width: 100%; height: 100%;
+    overflow-y: auto; overflow-x: auto;
+    padding: 20px 16px 84px;
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    scroll-behavior: smooth;
+  }
+
+  .pdf-page-wrap {
+    position: relative;
+    background: #fff;
+    box-shadow: 0 14px 44px rgba(0, 0, 0, 0.55);
+    border-radius: 4px;
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: filter 0.2s ease;
+  }
+  body.dark-paper .pdf-page-wrap {
+    filter: invert(0.9) hue-rotate(180deg) contrast(0.95);
+  }
+  .pdf-page-wrap canvas { display: block; }
+
+  #native-embed {
+    display: none;
+    width: 100%; height: 100%;
+    border: none;
+  }
+  body.dark-paper #native-embed {
+    filter: invert(0.9) hue-rotate(180deg);
+  }
+
+  /* Empty / Drop state */
+  #empty-state {
+    position: fixed; inset: 0;
+    display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    color: var(--muted); text-align: center; padding: 24px;
+  }
+  #empty-state.show { display: flex; }
+  .drop-ring {
+    width: min(420px, 88vw); padding: 36px 24px;
+    border: 1.5px dashed rgba(255,255,255,0.18); border-radius: 18px;
+    background: rgba(255,255,255,0.03);
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  .drop-ring.over { border-color: var(--accent); background: rgba(139,92,246,0.1); }
+  .open-btn {
+    padding: 9px 18px; border-radius: 10px; border: 1px solid rgba(139,92,246,0.5);
+    background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .open-btn:hover { filter: brightness(1.1); }
+
+  #loading-badge {
+    position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    padding: 6px 14px; border-radius: 99px; font-size: 12px; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border);
+    backdrop-filter: blur(18px); display: none; z-index: 30;
+  }
+  #loading-badge.show { display: block; }
+
+  /* Minimal Floating Pill — stays completely out of the way */
+  #pdf-pill {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 4px;
+    padding: 5px 8px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+    z-index: 40;
+    opacity: 0.96;
+    transition: opacity 0.25s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #pdf-pill.idle { opacity: 0.16; }
+  #pdf-pill:hover, #pdf-pill:focus-within { opacity: 1 !important; }
+  #pdf-pill.hidden { opacity: 0 !important; pointer-events: none; transform: translate(-50%, 16px); }
+
+  .pbtn {
+    background: transparent; border: none; color: var(--text);
+    height: 28px; min-width: 28px; padding: 0 7px; border-radius: 999px;
+    font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+  .pbtn:hover { background: rgba(255,255,255,0.11); }
+  .pbtn.active { background: rgba(139,92,246,0.28); color: #ddd6fe; }
+
+  .psep { width: 1px; height: 16px; background: rgba(255,255,255,0.12); margin: 0 3px; }
+
+  #page-in {
+    width: 38px; height: 24px; text-align: center;
+    background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 7px; color: var(--text); font-size: 12px; outline: none;
+  }
+  #page-in:focus { border-color: var(--accent); }
+  .ptotal { font-size: 12px; color: var(--muted); padding-right: 4px; user-select: none; }
+  #zoom-lbl { font-size: 12px; color: var(--muted); min-width: 42px; text-align: center; cursor: pointer; user-select: none; }
+  #zoom-lbl:hover { color: var(--text); }
+
+  /* Minimal Find Bar (only visible on Ctrl+F) */
+  #find-pill {
+    position: fixed; top: 14px; right: 18px;
+    display: none; align-items: center; gap: 6px;
+    padding: 5px 8px; border-radius: 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    backdrop-filter: blur(22px); box-shadow: 0 10px 28px rgba(0,0,0,0.5);
+    z-index: 45;
+  }
+  #find-pill.open { display: flex; }
+  #find-q {
+    width: 170px; background: transparent; border: none; outline: none;
+    color: var(--text); font-size: 12.5px; padding: 2px 4px;
+  }
+  #find-cnt { font-size: 11px; color: var(--muted); min-width: 36px; text-align: center; }
+</style>
+</head>
+<body>
+  <div id="loading-badge">Loading PDF…</div>
+
+  <div id="empty-state">
+    <div class="drop-ring" id="drop-ring">
+      <div style="font-size:28px">📄</div>
+      <div style="font-size:15px;font-weight:600;color:#eef0f6">Statra PDF Reader</div>
+      <div style="font-size:12.5px">Drop any PDF file here or pick one from your device.</div>
+      <input type="file" id="file-picker" accept="application/pdf,.pdf" style="display:none" />
+      <button class="open-btn" id="btn-pick-empty" type="button">Open PDF File</button>
+    </div>
+  </div>
+
+  <div id="viewer-scroll"></div>
+  <embed id="native-embed" type="application/pdf" />
+
+  <div id="find-pill">
+    <input id="find-q" type="text" placeholder="Find in PDF…" />
+    <span id="find-cnt"></span>
+    <button class="pbtn" id="btn-find-prev" title="Previous">↑</button>
+    <button class="pbtn" id="btn-find-next" title="Next">↓</button>
+    <button class="pbtn" id="btn-find-close" title="Close (Esc)">✕</button>
+  </div>
+
+  <div id="pdf-pill" title="Press H to hide/show controls">
+    <button class="pbtn" id="btn-prev" title="Previous Page">‹</button>
+    <input id="page-in" type="text" value="1" aria-label="Page number" />
+    <span class="ptotal" id="page-total">/ 1</span>
+    <button class="pbtn" id="btn-next" title="Next Page">›</button>
+    <span class="psep"></span>
+    <button class="pbtn" id="btn-zout" title="Zoom Out (−)">−</button>
+    <span id="zoom-lbl" title="Click to Fit Width">Fit</span>
+    <button class="pbtn" id="btn-zin" title="Zoom In (+)">+</button>
+    <span class="psep"></span>
+    <button class="pbtn" id="btn-rot" title="Rotate 90°">↻</button>
+    <button class="pbtn" id="btn-dark" title="Toggle Dark Paper Mode">☾</button>
+    <button class="pbtn" id="btn-find" title="Find (Ctrl+F)">⌕</button>
+    <span class="psep"></span>
+    <button class="pbtn" id="btn-open" title="Open Local PDF">📂</button>
+    <button class="pbtn" id="btn-dl" title="Download PDF">⬇</button>
+    <button class="pbtn" id="btn-print" title="Print (Ctrl+P)">⎙</button>
+  </div>
+
+<script>
+(function () {
+  const scrollEl = document.getElementById('viewer-scroll');
+  const embedEl = document.getElementById('native-embed');
+  const emptyEl = document.getElementById('empty-state');
+  const loadEl = document.getElementById('loading-badge');
+  const pillEl = document.getElementById('pdf-pill');
+  const pageIn = document.getElementById('page-in');
+  const pageTotal = document.getElementById('page-total');
+  const zoomLbl = document.getElementById('zoom-lbl');
+  const filePicker = document.getElementById('file-picker');
+  const findPill = document.getElementById('find-pill');
+  const findQ = document.getElementById('find-q');
+  const findCnt = document.getElementById('find-cnt');
+
+  let pdfDoc = null;
+  let pageCount = 0;
+  let curPage = 1;
+  let scaleMode = 'fit'; // 'fit' | number
+  let scaleVal = 1.25;
+  let rotation = 0;
+  let currentUrl = '';
+  let currentBlobUrl = '';
+  let currentTitle = 'Document.pdf';
+  let pageWraps = [];
+  let pageTexts = [];
+  let findMatches = [];
+  let findIdx = -1;
+  let idleTimer = null;
+  let pdfjsLoaded = false;
+
+  function resetIdle() {
+    pillEl.classList.remove('idle');
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (!findPill.classList.contains('open')) pillEl.classList.add('idle');
+    }, 2400);
+  }
+  window.addEventListener('mousemove', resetIdle, { passive: true });
+  window.addEventListener('keydown', resetIdle, { passive: true });
+
+  function setLoading(msg) {
+    if (msg) { loadEl.textContent = msg; loadEl.classList.add('show'); }
+    else { loadEl.classList.remove('show'); }
+  }
+
+  function loadPdfJs() {
+    if (pdfjsLoaded && window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise((resolve) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+      s.onload = () => {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+          pdfjsLoaded = true;
+          resolve(window.pdfjsLib);
+        } else {
+          resolve(null);
+        }
+      };
+      s.onerror = () => resolve(null);
+      document.head.appendChild(s);
+    });
+  }
+
+  function b64ToUint8(b64) {
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  function showNativeFallback(srcUrl) {
+    setLoading('');
+    emptyEl.classList.remove('show');
+    scrollEl.style.display = 'none';
+    embedEl.style.display = 'block';
+    embedEl.src = srcUrl + (srcUrl.includes('#') ? '' : '#toolbar=0&navpanes=0&view=FitH');
+  }
+
+  async function renderAllPages() {
+    if (!pdfDoc) return;
+    scrollEl.innerHTML = '';
+    pageWraps = [];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const availW = Math.max(320, scrollEl.clientWidth - 40);
+
+    for (let n = 1; n <= pageCount; n++) {
+      const page = await pdfDoc.getPage(n);
+      const baseVp = page.getViewport({ scale: 1, rotation });
+      const effScale = (scaleMode === 'fit') ? Math.min(2.2, availW / baseVp.width) : scaleVal;
+      if (n === 1) {
+        scaleVal = effScale;
+        zoomLbl.textContent = scaleMode === 'fit' ? 'Fit' : Math.round(effScale * 100) + '%';
+      }
+      const vp = page.getViewport({ scale: effScale, rotation });
+      const wrap = document.createElement('div');
+      wrap.className = 'pdf-page-wrap';
+      wrap.dataset.page = String(n);
+      wrap.style.width = Math.round(vp.width) + 'px';
+      wrap.style.height = Math.round(vp.height) + 'px';
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(vp.width * dpr);
+      canvas.height = Math.round(vp.height * dpr);
+      canvas.style.width = Math.round(vp.width) + 'px';
+      canvas.style.height = Math.round(vp.height) + 'px';
+      wrap.appendChild(canvas);
+      scrollEl.appendChild(wrap);
+      pageWraps.push(wrap);
+
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    }
+    setLoading('');
+    resetIdle();
+  }
+
+  function jumpToPage(n) {
+    const clamped = Math.max(1, Math.min(pageCount || 1, n));
+    curPage = clamped;
+    pageIn.value = String(clamped);
+    const el = pageWraps[clamped - 1];
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  scrollEl.addEventListener('scroll', () => {
+    if (!pageWraps.length) return;
+    const mid = scrollEl.scrollTop + scrollEl.clientHeight * 0.35;
+    for (let i = 0; i < pageWraps.length; i++) {
+      const w = pageWraps[i];
+      if (w.offsetTop + w.offsetHeight >= mid) {
+        curPage = i + 1;
+        if (document.activeElement !== pageIn) pageIn.value = String(curPage);
+        break;
+      }
+    }
+  }, { passive: true });
+
+  async function openPdfSource(opts) {
+    opts = opts || {};
+    currentUrl = opts.url || '';
+    currentTitle = opts.title || 'Document.pdf';
+    document.title = currentTitle + ' — Statra PDF';
+    emptyEl.classList.remove('show');
+    embedEl.style.display = 'none';
+    scrollEl.style.display = 'flex';
+    setLoading('Opening PDF…');
+
+    if (currentBlobUrl) { try { URL.revokeObjectURL(currentBlobUrl); } catch (_) {} currentBlobUrl = ''; }
+
+    let bytes = null;
+    if (opts.bytes instanceof Uint8Array) {
+      bytes = opts.bytes;
+    } else if (opts.data_base64) {
+      bytes = b64ToUint8(opts.data_base64);
+    }
+
+    if (bytes) {
+      currentBlobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    }
+
+    const lib = await loadPdfJs();
+    if (!lib) {
+      showNativeFallback(currentBlobUrl || currentUrl);
+      return;
+    }
+
+    try {
+      const srcArg = bytes ? { data: bytes } : { url: currentUrl };
+      pdfDoc = await lib.getDocument(srcArg).promise;
+      pageCount = pdfDoc.numPages;
+      curPage = 1;
+      pageIn.value = '1';
+      pageTotal.textContent = '/ ' + pageCount;
+      pageTexts = [];
+      await renderAllPages();
+    } catch (_) {
+      showNativeFallback(currentBlobUrl || currentUrl);
+    }
+  }
+
+  window.__STATRA_LOAD_PDF = function (payload) {
+    if (!payload || (!payload.url && !payload.data_base64)) {
+      emptyEl.classList.add('show');
+      setLoading('');
+      return;
+    }
+    openPdfSource(payload);
+  };
+
+  async function ensureTexts() {
+    if (!pdfDoc || pageTexts.length === pageCount) return;
+    pageTexts = [];
+    for (let n = 1; n <= pageCount; n++) {
+      const p = await pdfDoc.getPage(n);
+      const tc = await p.getTextContent();
+      pageTexts.push(tc.items.map(it => it.str).join(' ').toLowerCase());
+    }
+  }
+
+  async function runFind(step) {
+    const q = (findQ.value || '').trim().toLowerCase();
+    if (!q || !pdfDoc) { findCnt.textContent = ''; return; }
+    await ensureTexts();
+    findMatches = [];
+    for (let i = 0; i < pageTexts.length; i++) {
+      if (pageTexts[i].includes(q)) findMatches.push(i + 1);
+    }
+    if (!findMatches.length) { findCnt.textContent = '0 / 0'; return; }
+    findIdx = (findIdx + (step || 1) + findMatches.length) % findMatches.length;
+    findCnt.textContent = (findIdx + 1) + ' / ' + findMatches.length;
+    jumpToPage(findMatches[findIdx]);
+  }
+
+  document.getElementById('btn-prev').onclick = () => jumpToPage(curPage - 1);
+  document.getElementById('btn-next').onclick = () => jumpToPage(curPage + 1);
+  pageIn.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { jumpToPage(parseInt(pageIn.value, 10) || 1); pageIn.blur(); }
+  });
+  document.getElementById('btn-zout').onclick = () => { scaleMode = 'num'; scaleVal = Math.max(0.5, scaleVal - 0.2); renderAllPages(); };
+  document.getElementById('btn-zin').onclick = () => { scaleMode = 'num'; scaleVal = Math.min(3.0, scaleVal + 0.2); renderAllPages(); };
+  zoomLbl.onclick = () => { scaleMode = 'fit'; renderAllPages(); };
+  document.getElementById('btn-rot').onclick = () => { rotation = (rotation + 90) % 360; renderAllPages(); };
+  document.getElementById('btn-dark').onclick = (e) => {
+    const on = document.body.classList.toggle('dark-paper');
+    e.currentTarget.classList.toggle('active', on);
+  };
+  document.getElementById('btn-find').onclick = () => {
+    findPill.classList.toggle('open');
+    if (findPill.classList.contains('open')) { findQ.focus(); findQ.select(); }
+  };
+  document.getElementById('btn-find-prev').onclick = () => runFind(-1);
+  document.getElementById('btn-find-next').onclick = () => runFind(1);
+  document.getElementById('btn-find-close').onclick = () => findPill.classList.remove('open');
+  findQ.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') runFind(e.shiftKey ? -1 : 1);
+    if (e.key === 'Escape') findPill.classList.remove('open');
+  });
+
+  document.getElementById('btn-open').onclick = () => filePicker.click();
+  document.getElementById('btn-pick-empty').onclick = () => filePicker.click();
+  filePicker.addEventListener('change', async () => {
+    const f = filePicker.files && filePicker.files[0];
+    if (!f) return;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    openPdfSource({ bytes: buf, title: f.name });
+  });
+
+  document.getElementById('btn-dl').onclick = () => {
+    const href = currentBlobUrl || currentUrl;
+    if (!href) return;
+    const a = document.createElement('a');
+    a.href = href; a.download = currentTitle || 'document.pdf';
+    a.click();
+  };
+  document.getElementById('btn-print').onclick = () => window.print();
+
+  // Drag and drop any PDF file right into the viewer
+  const dropRing = document.getElementById('drop-ring');
+  window.addEventListener('dragover', (e) => { e.preventDefault(); if (dropRing) dropRing.classList.add('over'); });
+  window.addEventListener('dragleave', () => { if (dropRing) dropRing.classList.remove('over'); });
+  window.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    if (dropRing) dropRing.classList.remove('over');
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f && f.name.toLowerCase().endsWith('.pdf')) {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      openPdfSource({ bytes: buf, title: f.name });
+    }
+  });
+
+  // Minimal keyboard shortcuts
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement && (document.activeElement.tagName === 'INPUT')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      findPill.classList.add('open');
+      findQ.focus(); findQ.select();
+    } else if (e.key === 'h' || e.key === 'H') {
+      pillEl.classList.toggle('hidden');
+    } else if (e.key === '+' || e.key === '=') {
+      scaleMode = 'num'; scaleVal = Math.min(3.0, scaleVal + 0.15); renderAllPages();
+    } else if (e.key === '-') {
+      scaleMode = 'num'; scaleVal = Math.max(0.5, scaleVal - 0.15); renderAllPages();
+    } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+      jumpToPage(curPage + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      jumpToPage(curPage - 1);
+    }
+  });
+
+  // Notify Rust that the PDF viewer is ready to receive its file/URL
+  if (window.ipc) {
+    window.ipc.postMessage(JSON.stringify({ cmd: 'pdf_viewer_ready' }));
+  } else {
+    emptyEl.classList.add('show');
+  }
+})();
+</script>
+</body>
+</html>

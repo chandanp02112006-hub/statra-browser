@@ -1077,6 +1077,17 @@
         if (byLang) return byLang;
       }
     }
+    if (target) {
+      const wantFemale = /ava|emma|aria|jenny|sonia|neerja|natasha|swara|sapna|nanami|katja|denise|elvira/i.test(target);
+      const wantMale = /andrew|guy|ryan|prabhat/i.test(target);
+      if (wantFemale) {
+        const fem = voices.find((v) => /zira|hazel|susan|samantha|ava|aria|jenny|female/i.test(v.name));
+        if (fem) return fem;
+      } else if (wantMale) {
+        const mal = voices.find((v) => /david|mark|george|ryan|guy|andrew|male/i.test(v.name));
+        if (mal) return mal;
+      }
+    }
     return voices.find((v) => v.default) || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
   }
 
@@ -1214,25 +1225,13 @@
     }
 
     try { speechSynthesis.cancel(); } catch (_) {}
+    if (ra.audioEl) {
+      try { ra.audioEl.pause(); ra.audioEl.src = ''; } catch (_) {}
+      ra.audioEl = null;
+    }
     ra.paused = false;
 
-    const u = new SpeechSynthesisUtterance(sentObj.text);
-    const v = pickVoice();
-    if (v) u.voice = v;
-    u.rate = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
-    u.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
-    ra.utterance = u;
-
-    u.onboundary = (e) => {
-      if (!ra.active || ra.gen !== myGen) return;
-      if (e.name === 'word' || typeof e.charIndex === 'number') {
-        ra.boundarySeen = true;
-        if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
-        highlightWordAtOffset(block, sentObj.offset + (e.charIndex || 0));
-      }
-    };
-
-    u.onend = () => {
+    const advanceNext = () => {
       if (!ra.active || ra.paused || ra.gen !== myGen) return;
       if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
       ra.sentIdx += 1;
@@ -1243,31 +1242,89 @@
       speakCurrentSentence();
     };
 
-    u.onerror = (e) => {
+    const speakWebSpeechFallback = () => {
       if (!ra.active || ra.gen !== myGen) return;
-      if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
-      ra.sentIdx += 1;
-      if (ra.sentIdx >= block.sentences.length) {
-        ra.blockIdx += 1;
-        ra.sentIdx = 0;
+      const u = new SpeechSynthesisUtterance(sentObj.text);
+      const v = pickVoice();
+      if (v) u.voice = v;
+      u.rate = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
+      u.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
+      ra.utterance = u;
+      u.onboundary = (e) => {
+        if (!ra.active || ra.gen !== myGen) return;
+        if (e.name === 'word' || typeof e.charIndex === 'number') {
+          ra.boundarySeen = true;
+          if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+          highlightWordAtOffset(block, sentObj.offset + (e.charIndex || 0));
+        }
+      };
+      u.onend = advanceNext;
+      u.onerror = (e) => {
+        if (!ra.active || ra.gen !== myGen) return;
+        if (e && (e.error === 'interrupted' || e.error === 'canceled')) return;
+        setTimeout(() => { if (ra.active && ra.gen === myGen) advanceNext(); }, 150);
+      };
+      try {
+        speechSynthesis.speak(u);
+        scheduleWordFallback(block, sentObj, myGen);
+      } catch (_) {
+        stopReadAloud();
       }
-      setTimeout(() => { if (ra.active && ra.gen === myGen) speakCurrentSentence(); }, 150);
     };
 
     renderRaBar();
-    try {
-      speechSynthesis.speak(u);
-      scheduleWordFallback(block, sentObj, myGen);
-    } catch (_) {
-      stopReadAloud();
-    }
+
+    // First try genuine downloaded Statra Neural voice via Rust edge-tts -> HTML5 Audio
+    const rateNum = Math.max(0.5, Math.min(3.0, Number(ra.prefs.rate) || 1.0));
+    const pct = Math.round((rateNum - 1.0) * 100);
+    const rateStr = (pct >= 0 ? '+' : '') + pct + '%';
+    const voiceReq = (ra.prefs.voiceName && ra.prefs.voiceName !== '__ava_multilingual__')
+      ? ra.prefs.voiceName
+      : 'en-US-AvaMultilingualNeural';
+
+    ra.pendingNeural = {
+      reqId: myGen,
+      onReady: (dataUrl) => {
+        if (!ra.active || ra.gen !== myGen) return;
+        if (!dataUrl) {
+          speakWebSpeechFallback();
+          return;
+        }
+        try {
+          const aud = new Audio(dataUrl);
+          aud.volume = Math.max(0, Math.min(1, Number(ra.prefs.volume) ?? 1.0));
+          ra.audioEl = aud;
+          aud.onended = advanceNext;
+          aud.onerror = () => speakWebSpeechFallback();
+          aud.play().then(() => {
+            scheduleWordFallback(block, sentObj, myGen);
+          }).catch(() => speakWebSpeechFallback());
+        } catch (_) {
+          speakWebSpeechFallback();
+        }
+      },
+    };
+    ipc({ cmd: 'synthesize_ra_chunk', req_id: myGen, text: sentObj.text, voice: voiceReq, rate: rateStr });
   }
+
+  window.__STATRA_RA_AUDIO_READY = function (reqId, dataUrl) {
+    if (ra.pendingNeural && ra.pendingNeural.reqId === reqId) {
+      const fn = ra.pendingNeural.onReady;
+      ra.pendingNeural = null;
+      fn(dataUrl);
+    }
+  };
 
   function stopReadAloud() {
     ra.active = false;
     ra.paused = false;
     ra.gen += 1;
+    ra.pendingNeural = null;
     stopRaTimers();
+    if (ra.audioEl) {
+      try { ra.audioEl.pause(); ra.audioEl.src = ''; } catch (_) {}
+      ra.audioEl = null;
+    }
     try { speechSynthesis.cancel(); } catch (_) {}
     try { sessionStorage.removeItem(RA_AUTONEXT_KEY); } catch (_) {}
     ipc({ cmd: 'ra_autonext_arm', config: '' });
@@ -1287,12 +1344,20 @@
     if (ra.paused) {
       ra.paused = false;
       try {
-        if (speechSynthesis.paused) speechSynthesis.resume();
-        else speakCurrentSentence();
+        if (ra.audioEl && ra.audioEl.paused && ra.audioEl.src) {
+          ra.audioEl.play().catch(() => speakCurrentSentence());
+        } else if (speechSynthesis.paused) {
+          speechSynthesis.resume();
+        } else {
+          speakCurrentSentence();
+        }
       } catch (_) { speakCurrentSentence(); }
     } else {
       ra.paused = true;
       if (ra.wordTimer) { clearTimeout(ra.wordTimer); ra.wordTimer = null; }
+      if (ra.audioEl) {
+        try { ra.audioEl.pause(); } catch (_) {}
+      }
       try { speechSynthesis.pause(); } catch (_) {}
     }
     renderRaBar();
@@ -2289,6 +2354,7 @@
     addRow('🧩 Extensions & Themes', 'Ctrl+Shift+A', () => ipc({ cmd: 'open_settings', section: 'ai_ext' }));
     addSep();
     addRow('🔍 Find in Page...', 'Ctrl+F', () => openFindBar());
+    addRow('📄 Open PDF Reader', '', () => ipc({ cmd: 'new_tab', url: 'statra://pdf', private: false }));
     addRow('🔊 Read Page Aloud', 'Ctrl+Shift+U', () => { if (window.__STATRA_READ_ALOUD_TOGGLE) window.__STATRA_READ_ALOUD_TOGGLE(); else ipc({ cmd: 'read_active_page' }); });
 
     const zRow = document.createElement('div');

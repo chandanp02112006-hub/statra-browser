@@ -2242,24 +2242,31 @@ window.__ZEN_IMPORT_STATUS = function (res) {
 };
 
 
+let __statraPreviewAudio = null;
 window.previewStatraVoice = function(voiceId, label) {
   try {
+    if (__statraPreviewAudio) { __statraPreviewAudio.pause(); __statraPreviewAudio.src = ''; }
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  } catch (_) {}
+  send({ cmd: 'preview_tts_voice', voice_id: voiceId, label: label || voiceId });
+};
+window.__STATRA_PLAY_PREVIEW_AUDIO = function(payload) {
+  try {
+    if (__statraPreviewAudio) { __statraPreviewAudio.pause(); __statraPreviewAudio.src = ''; }
+    if (payload && payload.data_url) {
+      __statraPreviewAudio = new Audio(payload.data_url);
+      __statraPreviewAudio.play().catch(() => {});
+      return;
+    }
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
     const voices = window.speechSynthesis.getVoices() || [];
-    const m = /^([a-z]{2}-[A-Z]{2})-([A-Za-z0-9]+?)(?:Neural)?$/i.exec(voiceId || '');
-    let chosen = null;
-    if (m) {
-      const loc = m[1].toLowerCase();
-      const core = m[2].toLowerCase();
-      const base = core.replace(/multilingual$/i, '');
-      chosen = voices.find(v => v.name.toLowerCase().includes(core) && /online|natural/i.test(v.name))
-        || voices.find(v => v.name.toLowerCase().includes(core))
-        || (base ? voices.find(v => v.name.toLowerCase().includes(base) && (v.lang || '').toLowerCase().startsWith(loc)) : null)
-        || voices.find(v => (v.lang || '').toLowerCase() === loc && /online|natural/i.test(v.name))
-        || voices.find(v => (v.lang || '').toLowerCase().startsWith(loc.split('-')[0]));
-    }
-    const u = new SpeechSynthesisUtterance('Hello, this is ' + (label || voiceId) + ' in Statra Browser.');
+    const vid = (payload && payload.voice_id) || '';
+    const isFemale = /ava|emma|aria|jenny|sonia|neerja|natasha|swara|sapna|nanami|katja|denise|elvira/i.test(vid);
+    const chosen = (isFemale
+      ? voices.find(v => /zira|hazel|susan|samantha|ava|aria|jenny|female/i.test(v.name))
+      : voices.find(v => /david|mark|george|ryan|guy|andrew|male/i.test(v.name))) || voices[0];
+    const u = new SpeechSynthesisUtterance('Hello, this is ' + ((payload && payload.label) || vid) + ' in Statra Browser.');
     if (chosen) { u.voice = chosen; u.lang = chosen.lang; }
     window.speechSynthesis.speak(u);
   } catch (_) {}

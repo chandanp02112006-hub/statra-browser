@@ -198,6 +198,101 @@ pub fn download_single_voice(config_root: &Path, voice_id: &str) -> Result<Strin
     }
 }
 
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i];
+        let b1 = if i + 1 < input.len() { input[i + 1] } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] } else { 0 };
+        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+/// Synthesizes a single sentence/chunk with the genuine downloaded `edge-tts` neural voice
+/// and returns a `data:audio/mpeg;base64,...` URL for direct HTML5 `<audio>` playback.
+pub fn synthesize_neural_base64(
+    config_root: &Path,
+    voice_id: &str,
+    text: &str,
+    rate: &str,
+) -> Result<String, String> {
+    let bin = find_edge_tts_bin(config_root).ok_or_else(|| "edge-tts not installed".to_string())?;
+    let voice = if voice_id.trim().is_empty() {
+        "en-US-AvaMultilingualNeural"
+    } else {
+        voice_id.trim()
+    };
+    let rate_str = if rate.trim().is_empty() { "+0%" } else { rate.trim() };
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("statra-tts-{}-{seq}.mp3", std::process::id()));
+    let tmp_str = tmp.to_string_lossy().to_string();
+
+    let ok = quiet_cmd(&bin)
+        .args(["--voice", voice, "--rate", rate_str, "--text", text, "--write-media", &tmp_str])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("Neural TTS synthesis failed".into());
+    }
+    let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    if bytes.is_empty() {
+        return Err("Empty TTS audio".into());
+    }
+    Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)))
+}
+
+/// Returns a cached (or freshly generated) genuine neural voice preview as a `data:audio/mpeg;base64,...` URL.
+pub fn preview_voice_base64(config_root: &Path, voice_id: &str, label: &str) -> Result<String, String> {
+    let voices_dir = config_root.join("voices");
+    let _ = std::fs::create_dir_all(&voices_dir);
+    let cache = voices_dir.join(format!("{voice_id}.preview.mp3"));
+    if let Ok(bytes) = std::fs::read(&cache) {
+        if bytes.len() > 256 {
+            return Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)));
+        }
+    }
+    let short_name = label.split('(').next().unwrap_or(voice_id).trim();
+    let sample_text = format!("Hello, I am {short_name}, ready to read aloud in Statra Browser.");
+    let bin = find_edge_tts_bin(config_root).ok_or_else(|| "edge-tts not installed".to_string())?;
+    let cache_str = cache.to_string_lossy().to_string();
+    let ok = quiet_cmd(&bin)
+        .args(["--voice", voice_id, "--text", &sample_text, "--write-media", &cache_str])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        let _ = std::fs::remove_file(&cache);
+        return Err("Preview synthesis failed".into());
+    }
+    let bytes = std::fs::read(&cache).map_err(|e| e.to_string())?;
+    if bytes.is_empty() {
+        return Err("Empty preview audio".into());
+    }
+    Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)))
+}
+
 pub fn remove_single_voice(config_root: &Path, voice_id: &str) {
     let voices_dir = config_root.join("voices");
     let _ = std::fs::remove_file(voices_dir.join(format!("{voice_id}.sample.mp3")));

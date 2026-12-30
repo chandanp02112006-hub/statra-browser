@@ -101,6 +101,7 @@ const CHROME_HTML: &str = include_str!("chrome.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
 const NEWTAB_HTML: &str = include_str!("newtab.html");
 const WELCOME_HTML: &str = include_str!("welcome.html");
+const PDF_VIEWER_HTML: &str = include_str!("pdf_viewer.html");
 const PAGE_INJECT_JS: &str = include_str!("page_inject.js");
 
 fn ease_in_out_cubic(t: f64) -> f64 {
@@ -219,6 +220,12 @@ enum AppEvent {
     VoiceError { msg: String },
     SelectTtsVoice { voice_id: String },
     RemoveTtsVoice { voice_id: String },
+    PreviewTtsVoice { voice_id: String, #[serde(default)] label: String },
+    PreviewTtsAudio { data_url: Option<String>, voice_id: String, label: String },
+    SynthesizeRaChunk { req_id: u64, text: String, #[serde(default)] voice: String, #[serde(default)] rate: String },
+    RaChunkAudio { req_id: u64, data_url: Option<String> },
+    PdfViewerReady,
+    PdfDataReady { tab_id: u64, payload_json: String },
     TtsPrev,
     TtsPause,
     TtsNext,
@@ -972,11 +979,13 @@ fn main() -> wry::Result<()> {
      -> wry::Result<WebView> {
         let ipc_proxy = spawn_proxy.clone();
 
-        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://welcome") {
+        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://welcome") || url.starts_with("statra://pdf") {
             let html = if url.starts_with("statra://settings") {
                 SETTINGS_HTML
             } else if url.starts_with("statra://welcome") {
                 WELCOME_HTML
+            } else if url.starts_with("statra://pdf") {
+                PDF_VIEWER_HTML
             } else {
                 NEWTAB_HTML
             };
@@ -1898,7 +1907,7 @@ fn main() -> wry::Result<()> {
                         if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
-                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let tab = state.alloc_tab(clean.clone(), title.into(), private);
                             let cfg = SiteShieldConfig::default();
                             if let Ok(wv) = spawn_tab_view(
@@ -2134,7 +2143,7 @@ fn main() -> wry::Result<()> {
                         if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
-                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let tab = state.alloc_tab(clean.clone(), title.into(), false);
                             let cfg = SiteShieldConfig::default();
                             if let Ok(wv) = spawn_tab_view(
@@ -3676,6 +3685,133 @@ fn main() -> wry::Result<()> {
                         storage.data.tts.installed_voices.retain(|v| v != &voice_id);
                         storage.save();
                         state.voice_status = format!("Removed voice {voice_id}.");
+                        needs_layout = false;
+                    }
+                    AppEvent::PreviewTtsVoice { voice_id, label } => {
+                        let root = storage.root.clone();
+                        let tx = proxy.clone();
+                        let vid = voice_id.clone();
+                        let lbl = label.clone();
+                        std::thread::spawn(move || {
+                            let data_url = tts_ai_sync::preview_voice_base64(&root, &vid, &lbl).ok();
+                            let _ = tx.send_event(AppEvent::PreviewTtsAudio { data_url, voice_id: vid, label: lbl });
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PreviewTtsAudio { data_url, voice_id, label } => {
+                        let payload = serde_json::json!({
+                            "data_url": data_url,
+                            "voice_id": voice_id,
+                            "label": label,
+                        });
+                        if let Ok(pj) = serde_json::to_string(&payload) {
+                            let script = format!("if(window.__STATRA_PLAY_PREVIEW_AUDIO) window.__STATRA_PLAY_PREVIEW_AUDIO({pj});");
+                            for t in &state.tabs {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                                    if let Some(wv) = tab_views.get(&t.id) {
+                                        let _ = wv.evaluate_script(&script);
+                                    }
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SynthesizeRaChunk { req_id, text, voice, rate } => {
+                        let root = storage.root.clone();
+                        let tx = proxy.clone();
+                        let chosen_voice = if voice.trim().is_empty() {
+                            storage.data.tts.edge_voice.clone()
+                        } else {
+                            voice
+                        };
+                        let chosen_rate = if rate.trim().is_empty() {
+                            storage.data.tts.rate.clone()
+                        } else {
+                            rate
+                        };
+                        std::thread::spawn(move || {
+                            let data_url = tts_ai_sync::synthesize_neural_base64(&root, &chosen_voice, &text, &chosen_rate).ok();
+                            let _ = tx.send_event(AppEvent::RaChunkAudio { req_id, data_url });
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RaChunkAudio { req_id, data_url } => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let djson = serde_json::to_string(&data_url).unwrap_or_else(|_| "null".into());
+                                let _ = wv.evaluate_script(&format!(
+                                    "if(window.__STATRA_RA_AUDIO_READY) window.__STATRA_RA_AUDIO_READY({req_id}, {djson});"
+                                ));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PdfViewerReady => {
+                        if let Some(tid) = state.active_tab {
+                            let tab_url = state.tabs.iter().find(|t| t.id == tid).map(|t| t.url.clone()).unwrap_or_default();
+                            let raw_src = tab_url.split('#').nth(1).unwrap_or("").trim().to_string();
+                            let title = raw_src
+                                .split('?').next().unwrap_or("")
+                                .rsplit('/').next()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Document.pdf")
+                                .replace("%20", " ");
+                            if raw_src.is_empty() {
+                                if let Some(wv) = tab_views.get(&tid) {
+                                    let _ = wv.evaluate_script("if(window.__STATRA_LOAD_PDF) window.__STATRA_LOAD_PDF({});");
+                                }
+                            } else {
+                                let tx = proxy.clone();
+                                std::thread::spawn(move || {
+                                    let mut data_b64: Option<String> = None;
+                                    if raw_src.starts_with("file://") {
+                                        let mut path_str = raw_src.trim_start_matches("file://").to_string();
+                                        if cfg!(windows) && path_str.starts_with('/') && path_str.len() > 3 && path_str.as_bytes()[2] == b':' {
+                                            path_str.remove(0);
+                                        }
+                                        path_str = path_str.replace("%20", " ");
+                                        if let Ok(bytes) = std::fs::read(&path_str) {
+                                            if !bytes.is_empty() && bytes.len() <= 80 * 1024 * 1024 {
+                                                data_b64 = Some(tts_ai_sync::encode_base64(&bytes));
+                                            }
+                                        }
+                                    } else if raw_src.starts_with("http://") || raw_src.starts_with("https://") {
+                                        let mut cmd = std::process::Command::new("curl");
+                                        #[cfg(target_os = "windows")]
+                                        {
+                                            use std::os::windows::process::CommandExt;
+                                            cmd.creation_flags(0x08000000);
+                                        }
+                                        if let Ok(out) = cmd.args(["-sSL", "--max-filesize", "67108864", &raw_src]).output() {
+                                            if out.status.success() && out.stdout.starts_with(b"%PDF") {
+                                                data_b64 = Some(tts_ai_sync::encode_base64(&out.stdout));
+                                            }
+                                        }
+                                    }
+                                    let payload = serde_json::json!({
+                                        "url": raw_src,
+                                        "title": title,
+                                        "data_base64": data_b64,
+                                    });
+                                    let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+                                    let _ = tx.send_event(AppEvent::PdfDataReady { tab_id: tid, payload_json });
+                                });
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PdfDataReady { tab_id, payload_json } => {
+                        if let Some(wv) = tab_views.get(&tab_id) {
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__STATRA_LOAD_PDF) window.__STATRA_LOAD_PDF({payload_json});"
+                            ));
+                        }
+                        needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::TtsPause => {

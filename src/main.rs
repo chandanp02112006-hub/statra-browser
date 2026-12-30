@@ -3205,16 +3205,11 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::DownloadStarted { filename, url, path } => {
                         state.downloading_active = true;
-                        let fname_toast = filename.clone();
+                        let dl_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                if let (Ok(tj), Ok(mj)) = (
-                                    serde_json::to_string("Download Started"),
-                                    serde_json::to_string(&format!("Saving {fname_toast} to Downloads…")),
-                                ) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
-                                }
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
                             }
                         }
                     }
@@ -3257,6 +3252,9 @@ fn main() -> wry::Result<()> {
                                     });
                                     let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                 }
+                            }
+                            if success {
+                                let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('download');");
                             }
                             if let Some(ext_p) = auto_ext_path {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
@@ -3312,18 +3310,23 @@ fn main() -> wry::Result<()> {
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
                         if success {
-                            let _ = proxy.send_event(AppEvent::ShowToast {
-                                title: "Download Complete".into(),
-                                msg: format!("{filename} saved to Downloads"),
-                            });
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let info = serde_json::json!({ "state": if auto_install { "installed" } else { "done" }, "filename": filename, "path": path });
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                }
+                            }
+                            let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('download');");
                             if auto_install {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path });
                             }
                         } else {
-                            let _ = proxy.send_event(AppEvent::ShowToast {
-                                title: "Download Failed".into(),
-                                msg: format!("Could not download {filename}. Site may require login cookies or blocked direct access."),
-                            });
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let info = serde_json::json!({ "state": "failed", "filename": filename, "path": "" });
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                }
+                            }
                         }
                         needs_layout = false;
                     }
@@ -3533,14 +3536,11 @@ fn main() -> wry::Result<()> {
                                 }
                                 if let Some(aid) = state.active_tab {
                                     if let Some(wv) = tab_views.get(&aid) {
-                                        if let (Ok(t_js), Ok(m_js)) = (
-                                            serde_json::to_string("Extension Installed"),
-                                            serde_json::to_string(&format!("{name} v{version} ({source}) — reload pages to apply")),
-                                        ) {
-                                            let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({t_js},{m_js});"));
-                                        }
+                                        let info = serde_json::json!({ "state": "installed", "filename": name });
+                                        let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                     }
                                 }
+                                let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('extension');");
                             }
                             Err(err) => {
                                 if let Some(aid) = state.active_tab {
@@ -4415,26 +4415,24 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
-                                    let ext_pkey = if !state.incognito && storage.data.prefs.share_extension_account_across_spaces {
-                                        "shared".to_string()
-                                    } else {
-                                        profile_key_for(&state, &state.active_workspace)
-                                    };
-                                    #[cfg(target_os = "windows")]
-                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir, &ext_pkey)
-                                        .map(|nid| format!("chrome-extension://{nid}/{pop_clean}"));
-                                    #[cfg(not(target_os = "windows"))]
-                                    let native_ext_url: Option<String> = None;
-
-                                    let ext_url = if let Some(u) = native_ext_url {
-                                        u
-                                    } else if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
-                                        format!("http://localhost:{port}/{pop_clean}?__statra_ext={}", ex.id)
+                                    let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
+                                        format!("http://127.0.0.1:{port}/{pop_clean}?__statra_ext={}", ex.id)
                                     } else {
                                         let raw_p = full.to_string_lossy().replace("\\", "/");
                                         if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") }
                                     };
-                                    let _ = proxy.send_event(AppEvent::NewTab { url: ext_url, private: false });
+                                    if let Some(aid) = state.active_tab {
+                                        if let Some(wv) = tab_views.get(&aid) {
+                                            let payload = serde_json::json!({
+                                                "id": ex.id,
+                                                "title": ex.name,
+                                                "url": ext_url,
+                                            });
+                                            let _ = wv.evaluate_script(&format!(
+                                                "window.__STATRA_OPEN_EXT_POPUP && window.__STATRA_OPEN_EXT_POPUP({payload});"
+                                            ));
+                                        }
+                                    }
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }

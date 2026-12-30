@@ -231,11 +231,66 @@
   }
   #url-row { position: relative; overflow: hidden; }
 
-  /* Download Active Animation */
-  #btn-dl.downloading {
-    color: var(--zen-accent);
-    background: color-mix(in srgb, var(--zen-accent) 22%, transparent);
-    animation: dlBounce 0.9s ease-in-out infinite;
+  /* Zen-Grade Download & Install Toolbar Animations */
+  #btn-dl, #hz-btn-dl, #btn-ext-panel { position: relative; overflow: visible; }
+  @keyframes zenDlSpin { to { transform: rotate(360deg); } }
+  @keyframes zenDlArrow { 0%, 100% { transform: translateY(-1.5px); } 50% { transform: translateY(2px); } }
+  @keyframes zenDlRipple {
+    0% { transform: scale(0.75); opacity: 0.9; }
+    100% { transform: scale(2.15); opacity: 0; }
+  }
+  @keyframes zenDlPop {
+    0% { transform: scale(0.82); }
+    45% { transform: scale(1.22); }
+    75% { transform: scale(0.95); }
+    100% { transform: scale(1); }
+  }
+  @keyframes zenCheckStroke {
+    from { stroke-dashoffset: 32; }
+    to { stroke-dashoffset: 0; }
+  }
+  #btn-dl.downloading, #hz-btn-dl.downloading,
+  #btn-dl.dl-active, #hz-btn-dl.dl-active {
+    color: var(--zen-accent) !important;
+    background: color-mix(in srgb, var(--zen-accent) 20%, transparent) !important;
+  }
+  #btn-dl.downloading svg, #hz-btn-dl.downloading svg,
+  #btn-dl.dl-active svg, #hz-btn-dl.dl-active svg {
+    animation: zenDlArrow 0.85s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  }
+  #btn-dl.downloading::after, #hz-btn-dl.downloading::after,
+  #btn-dl.dl-active::after, #hz-btn-dl.dl-active::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    border-top-color: var(--zen-accent);
+    border-right-color: color-mix(in srgb, var(--zen-accent) 55%, #fff);
+    animation: zenDlSpin 0.85s linear infinite;
+    pointer-events: none;
+  }
+  #btn-dl.dl-complete-burst, #hz-btn-dl.dl-complete-burst,
+  #btn-ext-panel.dl-complete-burst {
+    color: #34d399 !important;
+    background: rgba(52, 211, 153, 0.22) !important;
+    box-shadow: 0 0 14px rgba(52, 211, 153, 0.45) !important;
+    animation: zenDlPop 0.52s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+  #btn-dl.dl-complete-burst::before, #hz-btn-dl.dl-complete-burst::before,
+  #btn-ext-panel.dl-complete-burst::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: 999px;
+    border: 2px solid #34d399;
+    animation: zenDlRipple 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    pointer-events: none;
+  }
+  .zen-dl-check path {
+    stroke-dasharray: 32;
+    stroke-dashoffset: 32;
+    animation: zenCheckStroke 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.06s forwards;
   }
   .dl-progress { height: 3px; width: 100%; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin-top: 4px; }
   .dl-progress-bar { height: 100%; width: 45%; background: var(--zen-accent); border-radius: 99px; animation: barSlide 1.1s ease-in-out infinite; }
@@ -1491,6 +1546,26 @@
 
   window.__ZEN_APPLY_CSS = function(cssText) {
     document.getElementById("zen-mods-style").textContent = cssText;
+  };
+
+  window.__STATRA_DL_COMPLETE_ANIM = function(kind) {
+    const ids = kind === "extension" ? ["btn-ext-panel", "hz-btn-dl", "btn-dl"] : ["btn-dl", "hz-btn-dl"];
+    ids.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (!el.dataset.origHtml) el.dataset.origHtml = el.innerHTML;
+      el.classList.remove("downloading", "dl-active", "dl-complete-burst");
+      void el.offsetWidth;
+      el.classList.add("dl-complete-burst");
+      if (id === "btn-dl" || id === "hz-btn-dl") {
+        el.innerHTML = '<svg class="ui-ic zen-dl-check" viewBox="0 0 24 24"><path d="M5 13l4.5 4.5L19 7.5"/></svg>';
+      }
+      if (el._dlRestoreTimer) clearTimeout(el._dlRestoreTimer);
+      el._dlRestoreTimer = setTimeout(() => {
+        el.classList.remove("dl-complete-burst");
+        if (el.dataset.origHtml) el.innerHTML = el.dataset.origHtml;
+      }, 2200);
+    });
   };
 
   function buildTabRow(t, state) {

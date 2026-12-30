@@ -353,7 +353,30 @@ impl ModManager {
             let _ = fs::remove_dir_all(&dest_dir);
             format!("Invalid manifest.json: {e}")
         })?;
-        let name = if cm.name.trim().is_empty() || cm.name.starts_with("__MSG_") {
+        let name = if let Some(msg_key) = cm.name.trim().strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) {
+            let mut resolved = None;
+            for loc in ["en", "en_US", "en_GB"] {
+                let loc_path = dest_dir.join("_locales").join(loc).join("messages.json");
+                if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
+                        if let Some(obj) = val.as_object() {
+                            for (k, v) in obj {
+                                if k.eq_ignore_ascii_case(msg_key) {
+                                    if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+                                        if !m.trim().is_empty() {
+                                            resolved = Some(m.trim().to_string());
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if resolved.is_some() { break; }
+            }
+            resolved.unwrap_or_else(|| slug.replace('-', " "))
+        } else if cm.name.trim().is_empty() {
             slug.replace('-', " ")
         } else {
             cm.name.trim().to_string()

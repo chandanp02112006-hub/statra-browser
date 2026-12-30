@@ -26,8 +26,9 @@ use std::sync::{Arc, Mutex};
 use tts_ai_sync::{TtsController, TtsProgress};
 use tao::{
     dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize},
-    event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event::{ElementState, Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    keyboard::KeyCode,
     window::WindowBuilder,
 };
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
@@ -37,7 +38,7 @@ use tao::platform::unix::WindowExtUnix;
 #[cfg(target_os = "linux")]
 use wry::WebViewBuilderExtUnix;
 
-const SIDEBAR_WIDTH: f64 = 268.0;
+const SIDEBAR_WIDTH: f64 = 232.0;
 const HORIZ_BAR_HEIGHT: f64 = 84.0;
 
 fn theme_border_css(storage: &Storage) -> String {
@@ -218,7 +219,7 @@ enum AppEvent {
     RemoveEssential { id: String },
     RenameFolder { id: String, name: String },
     DeleteFolder { id: String },
-    TabPreview { #[serde(default)] tab_id: u64, #[serde(default)] preview: String, #[serde(default)] preview_img: String, #[serde(default)] title: String },
+    TabPreview { #[serde(default)] tab_id: u64, #[serde(default)] preview: String, #[serde(default)] preview_img: String, #[serde(default)] title: String, #[serde(default)] native: bool },
     SetTabLayout { layout: String },
     SetImageTheme { theme: String, #[serde(default)] custom_data: String },
     UpdateToolbar { toolbar: ToolbarConfig },
@@ -504,6 +505,97 @@ fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) ->
     false
 }
 
+
+#[cfg(target_os = "windows")]
+fn b64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn capture_native_tab_preview(tab_id: u64, wv: &WebView, proxy: &EventLoopProxy<AppEvent>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG;
+    use webview2_com::CapturePreviewCompletedHandler;
+    use windows::Win32::System::Com::STREAM_SEEK_SET;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    use wry::WebViewExtWindows;
+
+    let ctrl = wv.controller();
+    let core = match unsafe { ctrl.CoreWebView2() } {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let stream = match unsafe { SHCreateMemStream(None) } {
+        Some(s) => s,
+        None => return,
+    };
+    let out_stream = stream.clone();
+    let px = proxy.clone();
+    let handler = CapturePreviewCompletedHandler::create(Box::new(move |res| {
+        if res.is_ok() {
+            let mut buf: Vec<u8> = Vec::with_capacity(65536);
+            unsafe {
+                if out_stream.Seek(0, STREAM_SEEK_SET, None).is_ok() {
+                    let mut chunk = [0u8; 16384];
+                    loop {
+                        let mut read_n: u32 = 0;
+                        let hr = out_stream.Read(
+                            chunk.as_mut_ptr() as *mut core::ffi::c_void,
+                            chunk.len() as u32,
+                            Some(&mut read_n),
+                        );
+                        if hr.is_err() || read_n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..read_n as usize]);
+                        if buf.len() > 1_600_000 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if !buf.is_empty() {
+                let data_url = format!("data:image/jpeg;base64,{}", b64_encode(&buf));
+                let _ = px.send_event(AppEvent::TabPreview {
+                    tab_id,
+                    preview: data_url,
+                    preview_img: String::new(),
+                    title: String::new(),
+                    native: true,
+                });
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = core.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG, &stream, &handler);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn capture_native_tab_preview(_tab_id: u64, _wv: &WebView, _proxy: &EventLoopProxy<AppEvent>) {}
+
 fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
     if std::env::args().any(|a| a == "--background-update") {
@@ -720,6 +812,9 @@ fn main() -> wry::Result<()> {
     let mut mod_mgr = ModManager::init();
     let mut shields = ShieldsEngine::new(&storage.root);
     let mut state = BrowserState::from_storage(&storage);
+    if (storage.data.vivaldi.sidebar_width - 268.0).abs() < 0.5 {
+        storage.data.vivaldi.sidebar_width = SIDEBAR_WIDTH;
+    }
     state.compact_mode = storage.data.vivaldi.default_compact_mode;
     let mut tab_views: HashMap<u64, WebView> = HashMap::new();
     let mut web_contexts: HashMap<String, WebContext> = HashMap::new();
@@ -758,6 +853,8 @@ fn main() -> wry::Result<()> {
     }
 
     let mut switcher_active = false;
+    let mut win_ctrl_down = false;
+    let mut win_alt_down = false;
     let mut window_fullscreen = false;
     let mut page_fullscreen = false;
     let mut switcher_index: usize = 1;
@@ -1319,11 +1416,17 @@ fn main() -> wry::Result<()> {
         }
     }
 
+    if let Some(aid) = state.active_tab {
+        if let Some(wv) = tab_views.get(&aid) {
+            let _ = wv.focus();
+        }
+    }
+
     let init_pos = storage.data.vivaldi.tab_position.as_str();
     let init_expanded = if init_pos == "top" || init_pos == "bottom" {
         horiz_bar_height(&storage.data.vivaldi)
     } else {
-        storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0)
+        storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0)
     };
     let init_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { init_expanded };
     let mut current_sb_w: f64 = init_w;
@@ -1353,8 +1456,43 @@ fn main() -> wry::Result<()> {
                 sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
-                if !focused {
+                if focused {
+                    if let Some(aid) = state.active_tab {
+                        if let Some(wv) = tab_views.get(&aid) {
+                            let _ = wv.focus();
+                        }
+                    }
+                } else {
+                    win_ctrl_down = false;
+                    win_alt_down = false;
                     edge_ram::trim_browser_tree_ram(true);
+                }
+            }
+            Event::WindowEvent { event: WindowEvent::KeyboardInput { event: key_ev, .. }, .. } => {
+                let pressed = key_ev.state == ElementState::Pressed;
+                match key_ev.physical_key {
+                    KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::SuperLeft | KeyCode::SuperRight => {
+                        win_ctrl_down = pressed;
+                        if !pressed && switcher_active && !win_alt_down {
+                            let _ = proxy.send_event(AppEvent::CommitSwitcher);
+                        }
+                    }
+                    KeyCode::AltLeft | KeyCode::AltRight => {
+                        win_alt_down = pressed;
+                        if !pressed && switcher_active && !win_ctrl_down {
+                            let _ = proxy.send_event(AppEvent::CommitSwitcher);
+                        }
+                    }
+                    KeyCode::Tab if pressed && (win_ctrl_down || win_alt_down) => {
+                        let _ = proxy.send_event(AppEvent::CycleSwitcher);
+                    }
+                    KeyCode::KeyL if pressed && win_ctrl_down && !win_alt_down => {
+                        let _ = proxy.send_event(AppEvent::OpenSpotlight { new_tab: false });
+                    }
+                    KeyCode::KeyT if pressed && win_ctrl_down && !win_alt_down => {
+                        let _ = proxy.send_event(AppEvent::OpenSpotlight { new_tab: true });
+                    }
+                    _ => {}
                 }
             }
             Event::MainEventsCleared => {
@@ -1367,7 +1505,7 @@ fn main() -> wry::Result<()> {
                     let expanded_sz = if pos == "top" || pos == "bottom" {
                         horiz_bar_height(&storage.data.vivaldi)
                     } else {
-                        storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0)
+                        storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0)
                     };
                     current_sb_w = anim_from_w + (anim_to_w - anim_from_w) * eased;
                     let open_ratio = ((current_sb_w - COMPACT_HANDLE_WIDTH)
@@ -1536,10 +1674,18 @@ fn main() -> wry::Result<()> {
                                     }
                                 }
                             }
+                            let cur_url = if new_tab {
+                                String::new()
+                            } else {
+                                state.tabs.iter().find(|t| t.id == id)
+                                    .map(|t| t.url.clone())
+                                    .filter(|u| !u.starts_with("statra://newtab") && !u.starts_with("zen://newtab") && u != "about:blank")
+                                    .unwrap_or_default()
+                            };
                             if let Some(wv) = tab_views.get(&id) {
                                 let _ = wv.focus();
-                                if let Ok(json) = serde_json::to_string(&items) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab});"));
+                                if let (Ok(json), Ok(url_json)) = (serde_json::to_string(&items), serde_json::to_string(&cur_url)) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab},{url_json});"));
                                 }
                             }
                         }
@@ -1572,6 +1718,8 @@ fn main() -> wry::Result<()> {
                                 }
                                 if let Some(active_id) = state.active_tab {
                                     if let Some(wv) = tab_views.get(&active_id) {
+                                        capture_native_tab_preview(active_id, wv, &proxy);
+                                        let _ = wv.focus();
                                         if let Ok(json) = serde_json::to_string(&mru) {
                                             let _ = wv.evaluate_script(&format!(
                                                 "window.__ZEN_SHOW_SWITCHER({json},{switcher_index});"
@@ -1690,6 +1838,13 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::SwitchTab { id } => {
                         switcher_active = false;
+                        if let Some(prev_id) = state.active_tab {
+                            if prev_id != id {
+                                if let Some(prev_wv) = tab_views.get(&prev_id) {
+                                    capture_native_tab_preview(prev_id, prev_wv, &proxy);
+                                }
+                            }
+                        }
                         if page_fullscreen {
                             page_fullscreen = false;
                             if !window_fullscreen {
@@ -1729,6 +1884,7 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                             if let Some(wv) = tab_views.get(&id) {
+                                let _ = wv.focus();
                                 let _ = wv.evaluate_script("window.__STATRA_TAB_ENTER && window.__STATRA_TAB_ENTER();");
                             }
                         }
@@ -2140,7 +2296,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::CompactPeek { peek } => {
                         if state.compact_peek != peek {
                             state.compact_peek = peek;
-                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
                             let desired_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                             anim_from_w = current_sb_w;
                             anim_to_w = desired_w;
@@ -2154,7 +2310,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::ToggleCompact => {
                         state.compact_mode = !state.compact_mode;
                         state.compact_peek = false;
-                        let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                        let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
                         let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         if state.compact_mode {
                             sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
@@ -2173,7 +2329,7 @@ fn main() -> wry::Result<()> {
                         if state.compact_mode != active || state.compact_peek {
                             state.compact_mode = active;
                             state.compact_peek = false;
-                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
                             let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                             if state.compact_mode {
                                 sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
@@ -2787,6 +2943,11 @@ fn main() -> wry::Result<()> {
                         } else {
                             String::new()
                         };
+                        if state.active_tab == Some(tab_id) {
+                            if let Some(wv) = tab_views.get(&tab_id) {
+                                capture_native_tab_preview(tab_id, wv, &proxy);
+                            }
+                        }
                         {
                             let trim_p = proxy.clone();
                             std::thread::spawn(move || {
@@ -3484,11 +3645,13 @@ fn main() -> wry::Result<()> {
                         save_session = true;
                         needs_layout = false;
                     }
-                    AppEvent::TabPreview { tab_id, preview, preview_img, title } => {
+                    AppEvent::TabPreview { tab_id, preview, preview_img, title, native } => {
                         let id = if tab_id == 0 { state.active_tab.unwrap_or(0) } else { tab_id };
                         if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
                             if !preview.is_empty() {
-                                t.preview = preview;
+                                if native || t.preview.is_empty() {
+                                    t.preview = preview;
+                                }
                             }
                             if !preview_img.is_empty() {
                                 t.preview_img = preview_img;
@@ -3496,6 +3659,21 @@ fn main() -> wry::Result<()> {
                             let clean_t = title.trim();
                             if !clean_t.is_empty() && !t.url.starts_with("statra://") && !t.url.starts_with("zen://") {
                                 t.title = clean_t.chars().take(120).collect();
+                            }
+                        }
+                        if native && switcher_active {
+                            let mru = state.mru_filtered_tabs(
+                                storage.data.cycle_other_spaces,
+                                storage.data.cycle_unloaded_tabs,
+                            );
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    if let Ok(json) = serde_json::to_string(&mru) {
+                                        let _ = wv.evaluate_script(&format!(
+                                            "window.__ZEN_SHOW_SWITCHER({json},{switcher_index});"
+                                        ));
+                                    }
+                                }
                             }
                         }
                         needs_full_ui = false;
@@ -3516,7 +3694,7 @@ fn main() -> wry::Result<()> {
                         }
                         storage.save();
                         anim_start = None;
-                        let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(220.0, 360.0) };
+                        let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
@@ -3529,7 +3707,7 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::UpdateVivaldi { mut vivaldi } => {
                         let prev = storage.data.vivaldi.clone();
-                        vivaldi.sidebar_width = vivaldi.sidebar_width.clamp(220.0, 360.0);
+                        vivaldi.sidebar_width = vivaldi.sidebar_width.clamp(196.0, 360.0);
                         vivaldi.corner_radius = vivaldi.corner_radius.min(18);
                         vivaldi.ui_scale = vivaldi.ui_scale.clamp(85, 125);
                         if vivaldi.tab_hibernate_mins > 0 && vivaldi.tab_hibernate_mins < 60 { vivaldi.tab_hibernate_mins = 60; }
@@ -4365,7 +4543,7 @@ fn sync_floating_sidebar_only(
         let bar_y = if pos == "bottom" { (size.height - bar_h).max(0.0) } else { 0.0 };
         set_tab_webview_visibility(sidebar, true, Some(make_rect(0.0, bar_y, size.width.max(100.0), bar_h, scale)));
     } else {
-        let max_sb = vivaldi.sidebar_width.clamp(220.0, 360.0);
+        let max_sb = vivaldi.sidebar_width.clamp(196.0, 360.0);
         let w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
         let bar_x = if pos == "right" { (size.width - w).max(0.0) } else { 0.0 };
         set_tab_webview_visibility(sidebar, true, Some(make_rect(bar_x, 0.0, w, size.height, scale)));
@@ -4502,7 +4680,7 @@ fn sync_layout_width(
         return;
     }
 
-    let max_sb = vivaldi.sidebar_width.clamp(220.0, 360.0);
+    let max_sb = vivaldi.sidebar_width.clamp(196.0, 360.0);
     let sb_w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
     let (bar_x, content_x, content_w) = if float_zen {
         let bx = if pos == "right" { (size.width - sb_w).max(0.0) } else { 0.0 };

@@ -469,7 +469,7 @@ fn default_address_bar_pos() -> String { "top".into() }
 fn default_ui_density() -> String { "normal".into() }
 fn default_new_tab_pos() -> String { "end".into() }
 fn default_close_tab_act() -> String { "mru".into() }
-fn default_sidebar_w() -> f64 { 268.0 }
+fn default_sidebar_w() -> f64 { 232.0 }
 fn default_corner_radius() -> u32 { 10 }
 fn default_ui_scale() -> u32 { 100 }
 fn default_hibernate_mins() -> u64 { 60 }

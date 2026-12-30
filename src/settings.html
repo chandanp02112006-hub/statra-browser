@@ -739,7 +739,7 @@
             <div class="row-title">Sidebar Width</div>
             <div class="row-sub" id="sub-viv-sbw">Adjust vertical sidebar width (<span id="lbl-viv-sbw">268</span> px)</div>
           </div>
-          <input type="range" id="viv-sbw" min="220" max="360" step="4" style="width:180px" />
+          <input type="range" id="viv-sbw" min="196" max="360" step="4" style="width:180px" />
         </div>
         <div class="row" id="row-addr-pos" data-search="vivaldi address bar position top bottom">
           <div class="row-l">
@@ -2252,8 +2252,8 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     const bmShown = v.show_bookmarks !== false && v.bookmarks_mode !== 'hidden';
     document.getElementById('viv-show-bm').checked = bmShown;
     document.getElementById('viv-bm-mode').value = v.bookmarks_mode || 'bar';
-    document.getElementById('viv-sbw').value = Math.round(v.sidebar_width || 268);
-    document.getElementById('lbl-viv-sbw').textContent = Math.round(v.sidebar_width || 268);
+    document.getElementById('viv-sbw').value = Math.round(v.sidebar_width || 232);
+    document.getElementById('lbl-viv-sbw').textContent = Math.round(v.sidebar_width || 232);
     document.getElementById('viv-addr-pos').value = v.address_bar_pos || 'top';
     document.getElementById('viv-rad').value = v.corner_radius ?? 10;
     document.getElementById('lbl-viv-rad').textContent = v.corner_radius ?? 10;

@@ -201,7 +201,7 @@
   };
 
   // 1. Floating Spotlight Search (Trusted-Types-safe DOM builder)
-  window.__ZEN_OPEN_SPOTLIGHT = function (items, openInNewTab) {
+  window.__ZEN_OPEN_SPOTLIGHT = function (items, openInNewTab, currentUrl) {
     const sh = ensureShadow();
     clearOverlay('backdrop');
     clearOverlay('ext-wrap');
@@ -219,7 +219,12 @@
     ic.textContent = '🔍';
     const input = document.createElement('input');
     input.className = 'spot-in';
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
     input.placeholder = 'Search, enter URL, statra://settings, or statra://flags...';
+    const initUrl = (!openInNewTab && currentUrl) ? String(currentUrl) : '';
+    input.value = initUrl;
     top.appendChild(ic);
     top.appendChild(input);
     const list = document.createElement('div');
@@ -229,10 +234,12 @@
     bg.appendChild(spot);
 
     let sel = 0;
+    let userTyped = false;
+    let userNavigated = false;
     let filtered = items || [];
 
     function renderList() {
-      const q = input.value.trim().toLowerCase();
+      const q = userTyped ? input.value.trim().toLowerCase() : '';
       filtered = (items || []).filter(
         (it) => !q || (it.title || '').toLowerCase().includes(q) || (it.url || '').toLowerCase().includes(q)
       );
@@ -243,6 +250,7 @@
         row.className = 'spot-item' + (idx === sel ? ' sel' : '');
         const img = document.createElement('img');
         img.className = 'spot-fav';
+        img.referrerPolicy = 'no-referrer';
         img.src = favUrl(it.url);
         img.onerror = () => { img.style.visibility = 'hidden'; };
         const tSpan = document.createElement('span');
@@ -272,23 +280,66 @@
       else if (it && it.url) ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: it.url });
     }
 
-    input.oninput = () => { sel = 0; renderList(); };
-    input.onkeydown = (e) => {
-      if (e.key === 'Escape') { bg.remove(); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, Math.max(0, filtered.length - 1)); renderList(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); renderList(); }
-      else if (e.key === 'Enter') {
+    input.addEventListener('input', (e) => {
+      e.stopPropagation();
+      userTyped = true;
+      userNavigated = false;
+      sel = 0;
+      renderList();
+    });
+    const stopBubble = (e) => { e.stopPropagation(); };
+    input.addEventListener('keypress', stopBubble);
+    input.addEventListener('keyup', stopBubble);
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      // When Spotlight search bar is open, let its input handle typing, Ctrl+C/V/A, arrows, and Enter cleanly
+    if (shadow && shadow.querySelector('.backdrop .spot-in')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        clearOverlay('backdrop');
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        bg.remove();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        userNavigated = true;
+        sel = Math.min(sel + 1, Math.max(0, filtered.length - 1));
+        renderList();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        userNavigated = true;
+        sel = Math.max(sel - 1, 0);
+        renderList();
+      } else if (e.key === 'Enter') {
         e.preventDefault();
         const val = input.value.trim();
-        bg.remove();
-        if (val) ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: val });
-        else if (filtered[sel]) pick(sel);
+        if (userNavigated && filtered[sel]) {
+          pick(sel);
+        } else if (val) {
+          bg.remove();
+          ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: val });
+        } else if (filtered[sel]) {
+          pick(sel);
+        } else {
+          bg.remove();
+        }
       }
-    };
+    });
     bg.onclick = (e) => { if (e.target === bg) bg.remove(); };
     sh.appendChild(bg);
     renderList();
-    setTimeout(() => input.focus(), 10);
+    const focusAndSelect = () => {
+      try {
+        input.focus();
+        if (input.value) input.select();
+      } catch (_) {}
+    };
+    focusAndSelect();
+    setTimeout(focusAndSelect, 25);
   };
 
   // 2. Horizontal Alt+Tab / Ctrl+Tab Preview Strip (Trusted-Types-safe DOM builder)
@@ -381,38 +432,37 @@
         badge: intMeta ? intMeta.badge : (t.unloaded ? (host + ' · Unloaded') : host)
       };
 
-      function showCanvasOrFallback() {
+      function showHeroOrFallback() {
         while (thumb.firstChild) thumb.removeChild(thumb.firstChild);
-        if (t.preview && !intMeta) {
-          const cv = document.createElement('img');
-          cv.className = 'sw-img';
-          cv.src = t.preview;
-          cv.onerror = () => buildFallback(thumb, fbOpts);
-          thumb.appendChild(cv);
+        if (t.preview_img && !intMeta) {
+          const bg = document.createElement('img');
+          bg.className = 'sw-img-bg';
+          bg.referrerPolicy = 'no-referrer';
+          bg.src = t.preview_img;
+          bg.onerror = () => { bg.style.display = 'none'; };
+
+          const fg = document.createElement('img');
+          fg.className = 'sw-img-fg';
+          fg.referrerPolicy = 'no-referrer';
+          fg.src = t.preview_img;
+          fg.onerror = () => buildFallback(thumb, fbOpts);
+
+          thumb.appendChild(bg);
+          thumb.appendChild(fg);
         } else {
           buildFallback(thumb, fbOpts);
         }
       }
 
-      if (intMeta) {
-        buildFallback(thumb, fbOpts);
-      } else if (t.preview_img) {
-        const bg = document.createElement('img');
-        bg.className = 'sw-img-bg';
-        bg.referrerPolicy = 'no-referrer';
-        bg.src = t.preview_img;
-        bg.onerror = () => { bg.style.display = 'none'; };
-
-        const fg = document.createElement('img');
-        fg.className = 'sw-img-fg';
-        fg.referrerPolicy = 'no-referrer';
-        fg.src = t.preview_img;
-        fg.onerror = () => showCanvasOrFallback();
-
-        thumb.appendChild(bg);
-        thumb.appendChild(fg);
+      // Windows-style live page preview FIRST whenever a real captured screenshot exists
+      if (t.preview && String(t.preview).startsWith('data:image/')) {
+        const live = document.createElement('img');
+        live.className = 'sw-img';
+        live.src = t.preview;
+        live.onerror = () => showHeroOrFallback();
+        thumb.appendChild(live);
       } else {
-        showCanvasOrFallback();
+        showHeroOrFallback();
       }
 
       const foot = document.createElement('div');

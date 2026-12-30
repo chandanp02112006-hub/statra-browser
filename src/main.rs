@@ -612,9 +612,9 @@ fn detect_display_hz(window: &tao::window::Window) -> u32 {
         .clamp(30, 240)
 }
 
-fn effective_frame_dt(window: &tao::window::Window, target_fps: u32) -> (u32, Duration) {
+fn effective_frame_dt(cached_display_hz: u32, target_fps: u32) -> (u32, Duration) {
     let fps = if target_fps == 0 {
-        detect_display_hz(window)
+        cached_display_hz.clamp(30, 240)
     } else {
         target_fps.clamp(30, 240)
     };
@@ -1459,13 +1459,15 @@ fn main() -> wry::Result<()> {
     let mut anim_from_w: f64 = init_w;
     let mut anim_to_w: f64 = init_w;
     let mut anim_start: Option<Instant> = None;
+    let mut cached_display_hz: u32 = detect_display_hz(&window);
+    let mut last_anim_w: f64 = init_w;
 
     sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
     sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css, &mut last_sidebar_json, &detected_browsers);
 
     event_loop.run(move |event, _, control_flow| {
         if anim_start.is_some() {
-            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+            let (_, fdt) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
             *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
         } else {
             *control_flow = ControlFlow::Wait;
@@ -1478,8 +1480,11 @@ fn main() -> wry::Result<()> {
                 storage.cleanup_incognito();
                 *control_flow = ControlFlow::Exit;
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_), .. }
-            | Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+            }
+            Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                cached_display_hz = detect_display_hz(&window);
                 sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
@@ -1524,10 +1529,10 @@ fn main() -> wry::Result<()> {
             }
             Event::MainEventsCleared => {
                 if let Some(start) = anim_start {
-                    let duration_ms = storage.data.sidebar_anim_ms.clamp(120.0, 650.0);
+                    let duration_ms = storage.data.sidebar_anim_ms.clamp(110.0, 420.0);
                     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
                     let t = (elapsed_ms / duration_ms).clamp(0.0, 1.0);
-                    let eased = ease_in_out_cubic(t);
+                    let eased = 1.0 - (1.0 - t).powi(3);
                     let pos = storage.data.vivaldi.tab_position.as_str();
                     let expanded_sz = if pos == "top" || pos == "bottom" {
                         horiz_bar_height(&storage.data.vivaldi)
@@ -1536,18 +1541,21 @@ fn main() -> wry::Result<()> {
                     };
                     current_sb_w = anim_from_w + (anim_to_w - anim_from_w) * eased;
                     let open_ratio = ((current_sb_w - COMPACT_HANDLE_WIDTH)
-                        / (expanded_sz - COMPACT_HANDLE_WIDTH))
+                        / (expanded_sz - COMPACT_HANDLE_WIDTH).max(1.0))
                         .clamp(0.0, 1.0);
 
-                    let float_zen_anim = state.compact_mode && (storage.data.vivaldi.zen_float_bar || storage.data.vivaldi.zen_translucent_bar);
-                    if float_zen_anim && !(window_fullscreen || page_fullscreen) {
-                        sync_floating_sidebar_only(&window, &sidebar, sidebar_hwnd, current_sb_w, &storage.data.vivaldi);
-                    } else {
-                        sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    if (current_sb_w - last_anim_w).abs() >= 0.75 || t >= 1.0 {
+                        last_anim_w = current_sb_w;
+                        let float_zen_anim = state.compact_mode && (storage.data.vivaldi.zen_float_bar || storage.data.vivaldi.zen_translucent_bar);
+                        if float_zen_anim && !(window_fullscreen || page_fullscreen) {
+                            sync_floating_sidebar_only(&window, &sidebar, sidebar_hwnd, current_sb_w, &storage.data.vivaldi);
+                        } else {
+                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                        }
+                        let _ = sidebar.evaluate_script(&format!(
+                            "window.__ZEN_ANIM_FRAME({open_ratio:.4});"
+                        ));
                     }
-                    let _ = sidebar.evaluate_script(&format!(
-                        "window.__ZEN_ANIM_FRAME({open_ratio:.4});"
-                    ));
 
                     if t >= 1.0 {
                         current_sb_w = anim_to_w;
@@ -1560,7 +1568,7 @@ fn main() -> wry::Result<()> {
                         *control_flow = ControlFlow::Wait;
                     } else {
                         *control_flow = ControlFlow::WaitUntil(
-                            Instant::now() + effective_frame_dt(&window, storage.data.prefs.target_fps).1,
+                            Instant::now() + effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps).1,
                         );
                     }
                 }
@@ -1659,9 +1667,9 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         if !state.incognito {
-                            for h in storage.data.history.iter().take(4) {
-                                if seen.insert(h.url.clone()) {
-                                    items.push(serde_json::json!({ "title": h.title, "url": h.url }));
+                            for b in &storage.data.bookmarks {
+                                if seen.insert(b.url.clone()) {
+                                    items.push(serde_json::json!({ "title": b.title, "url": b.url }));
                                 }
                             }
                             for e in &state.essentials {
@@ -1669,21 +1677,29 @@ fn main() -> wry::Result<()> {
                                     items.push(serde_json::json!({ "title": e.title, "url": e.url }));
                                 }
                             }
-                            // Fill up to 6 with popular recommendations if user has few history/pinned items
+                            for h in storage.data.history.iter().take(25) {
+                                if seen.insert(h.url.clone()) {
+                                    items.push(serde_json::json!({ "title": h.title, "url": h.url }));
+                                }
+                            }
                             let recs = [
                                 ("GitHub", "https://github.com"),
                                 ("YouTube", "https://www.youtube.com"),
+                                ("Google Gemini", "https://gemini.google.com"),
+                                ("Google", "https://www.google.com"),
+                                ("Gmail", "https://mail.google.com"),
+                                ("ChatGPT", "https://chatgpt.com"),
+                                ("Reddit", "https://www.reddit.com"),
                                 ("Wikipedia", "https://en.wikipedia.org"),
-                                ("Brave Search", "https://search.brave.com"),
+                                ("X", "https://x.com"),
                             ];
                             for (rt, ru) in recs {
-                                if items.len() >= 6 { break; }
                                 if seen.insert(ru.to_string()) {
                                     items.push(serde_json::json!({ "title": rt, "url": ru }));
                                 }
                             }
                         }
-                        items.truncate(7);
+                        items.truncate(45);
                         if let Some(id) = state.active_tab {
                             if !tab_views.contains_key(&id) {
                                 if let Some((url, private, ws_id)) = state.tabs.iter().find(|t| t.id == id).map(|t| (t.url.clone(), t.private, t.workspace_id.clone())) {
@@ -2329,7 +2345,7 @@ fn main() -> wry::Result<()> {
                             anim_to_w = desired_w;
                             anim_start = Some(Instant::now());
                             let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                            let (_, fdt) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
             *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                         }
                         needs_full_ui = false;
@@ -2347,7 +2363,7 @@ fn main() -> wry::Result<()> {
                         anim_to_w = desired_w;
                         anim_start = Some(Instant::now());
                         let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                        let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                        let (_, fdt) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
             *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                         last_sidebar_json.clear();
                         save_session = true;
@@ -2367,7 +2383,7 @@ fn main() -> wry::Result<()> {
                             anim_to_w = desired_w;
                             anim_start = Some(Instant::now());
                             let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                            let (_, fdt) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
             *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                             last_sidebar_json.clear();
                             save_session = true;
@@ -3000,7 +3016,7 @@ fn main() -> wry::Result<()> {
                             if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
                                 let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
                             }
-                                let (efps, _) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                                let (efps, _) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
                                 let show_hover_wc = !(storage.data.vivaldi.tab_position == "top" && !state.compact_mode);
                                 let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SCROLL_FPS && window.__ZEN_SET_SCROLL_FPS({efps},{});window.__STATRA_SET_HOVER_WC && window.__STATRA_SET_HOVER_WC({show_hover_wc});", storage.data.prefs.smooth_scroll));
                             }
@@ -3408,7 +3424,7 @@ fn main() -> wry::Result<()> {
                         storage.save();
                         let sm = storage.data.prefs.smooth_scroll;
                         for wv in tab_views.values() {
-                            let (efps, _) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                            let (efps, _) = effective_frame_dt(cached_display_hz, storage.data.prefs.target_fps);
                             let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SCROLL_FPS && window.__ZEN_SET_SCROLL_FPS({efps},{sm});"));
                         }
                         needs_layout = false;

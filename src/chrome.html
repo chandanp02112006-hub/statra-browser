@@ -1217,13 +1217,23 @@
     const isH = document.body.classList.contains("layout-horizontal");
     const el = document.getElementById(isH ? "horiz-bar" : "sidebar");
     if (!el) return;
+    if (r >= 0.995) {
+      el.style.transform = "";
+      el.style.opacity = "";
+      return;
+    }
     const pos = (LAST_STATE && LAST_STATE.vivaldi && LAST_STATE.vivaldi.tab_position) || (isH ? "top" : "left");
-    const dir = (pos === "right" || pos === "bottom") ? 18 : -18;
+    const dir = (pos === "right" || pos === "bottom") ? 14 : -14;
     const shift = (1 - r) * dir;
     el.style.transform = (isH ? "translateY(" : "translateX(") + shift.toFixed(1) + "px)";
+    el.style.opacity = (0.35 + 0.65 * r).toFixed(3);
   };
 
   window.__ZEN_SET_COMPACT = function(compact, peek, fullyCollapsed) {
+    const _sbEl = document.getElementById("sidebar");
+    const _hzEl = document.getElementById("horiz-bar");
+    if (_sbEl) { _sbEl.style.transform = ""; _sbEl.style.opacity = ""; }
+    if (_hzEl) { _hzEl.style.transform = ""; _hzEl.style.opacity = ""; }
     if (LAST_STATE) {
       LAST_STATE.compact_mode = Boolean(compact);
       LAST_STATE.compact_peek = Boolean(peek);

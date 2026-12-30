@@ -236,39 +236,97 @@
     let sel = 0;
     let userTyped = false;
     let userNavigated = false;
-    let filtered = items || [];
+    let filtered = [];
+
+    function looksLikeDomainOrUrl(raw) {
+      const s = String(raw || '').trim();
+      if (!s || /\s/.test(s)) return false;
+      const low = s.toLowerCase();
+      if (/^(https?:\/\/|statra:\/\/|zen:\/\/|file:\/\/|about:|chrome-extension:\/\/|edge-extension:\/\/)/.test(low)) return true;
+      if (/^(localhost(:\d+)?(\/.*)?|127\.0\.0\.1(:\d+)?(\/.*)?)$/.test(low)) return true;
+      return /^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/.*)?$/i.test(s);
+    }
+
+    function toDirectUrl(raw) {
+      const s = String(raw || '').trim();
+      const low = s.toLowerCase();
+      if (/^(https?:\/\/|statra:\/\/|zen:\/\/|file:\/\/|about:|chrome-extension:\/\/|edge-extension:\/\/)/.test(low)) return s;
+      if (/^(localhost|127\.0\.0\.1)/.test(low)) return 'http://' + s;
+      return 'https://' + s;
+    }
+
+    function hostLabel(u) {
+      try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return String(u || '').replace(/^https?:\/\//, ''); }
+    }
 
     function renderList() {
-      const q = userTyped ? input.value.trim().toLowerCase() : '';
-      filtered = (items || []).filter(
+      const rawVal = input.value.trim();
+      const q = userTyped ? rawVal.toLowerCase() : '';
+      const matches = (items || []).filter(
         (it) => !q || (it.title || '').toLowerCase().includes(q) || (it.url || '').toLowerCase().includes(q)
       );
+      if (q) {
+        matches.sort((a, b) => {
+          const ha = hostLabel(a.url).toLowerCase();
+          const hb = hostLabel(b.url).toLowerCase();
+          const sa = ha.startsWith(q) ? 0 : (ha.includes(q) ? 1 : 2);
+          const sb = hb.startsWith(q) ? 0 : (hb.includes(q) ? 1 : 2);
+          return sa - sb;
+        });
+      }
+      filtered = [];
+      if (userTyped && rawVal) {
+        if (looksLikeDomainOrUrl(rawVal)) {
+          const direct = toDirectUrl(rawVal);
+          filtered.push({
+            title: rawVal.replace(/^https?:\/\//i, ''),
+            url: direct,
+            directAction: 'visit',
+            badge: 'Go to Site →',
+          });
+        } else {
+          filtered.push({
+            title: 'Search for "' + rawVal + '"',
+            url: rawVal,
+            directAction: 'search',
+            badge: 'Search →',
+          });
+        }
+      }
+      for (const m of matches) {
+        if (filtered.length >= 7) break;
+        filtered.push(m);
+      }
       if (sel >= filtered.length) sel = 0;
       list.textContent = '';
-      filtered.slice(0, 7).forEach((it, idx) => {
+      filtered.forEach((it, idx) => {
         const row = document.createElement('div');
         row.className = 'spot-item' + (idx === sel ? ' sel' : '');
         const img = document.createElement('img');
         img.className = 'spot-fav';
         img.referrerPolicy = 'no-referrer';
-        img.src = favUrl(it.url);
+        img.src = it.directAction === 'search' ? '' : favUrl(it.url);
+        if (it.directAction === 'search') img.style.visibility = 'hidden';
         img.onerror = () => { img.style.visibility = 'hidden'; };
         const tSpan = document.createElement('span');
         tSpan.className = 'spot-title';
-        tSpan.textContent = it.title || it.url || '';
+        tSpan.textContent = it.title || hostLabel(it.url) || '';
         const uSpan = document.createElement('span');
         uSpan.className = 'spot-url';
-        uSpan.textContent = (it.url || '').replace(/^https?:\/\//, '');
+        uSpan.textContent = it.directAction === 'search' ? '' : (it.url || '').replace(/^https?:\/\//, '');
         row.appendChild(img);
         row.appendChild(tSpan);
         row.appendChild(uSpan);
-        if (it.tab_id) {
-          const b = document.createElement('span');
-          b.className = 'spot-badge';
-          b.textContent = 'Switch to Tab →';
-          row.appendChild(b);
-        }
-        row.onclick = () => pick(idx);
+        const badgeText = it.badge || (it.tab_id ? 'Switch to Tab →' : 'Visit →');
+        const b = document.createElement('span');
+        b.className = 'spot-badge';
+        b.textContent = badgeText;
+        row.appendChild(b);
+        row.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pick(idx);
+        });
         list.appendChild(row);
       });
     }
@@ -276,8 +334,9 @@
     function pick(idx) {
       const it = filtered[idx];
       bg.remove();
-      if (it && it.tab_id) ipc({ cmd: 'switch_tab', id: it.tab_id });
-      else if (it && it.url) ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: it.url });
+      if (!it) return;
+      if (it.tab_id) ipc({ cmd: 'switch_tab', id: it.tab_id });
+      else if (it.url) ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: it.url });
     }
 
     input.addEventListener('input', (e) => {
@@ -292,18 +351,19 @@
     input.addEventListener('keyup', stopBubble);
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      // When Spotlight search bar is open, let its input handle typing, Ctrl+C/V/A, arrows, and Enter cleanly
-    if (shadow && shadow.querySelector('.backdrop .spot-in')) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        e.stopPropagation();
-        clearOverlay('backdrop');
-      }
-      return;
-    }
-    if (e.key === 'Escape') {
-        e.preventDefault();
         bg.remove();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const candidate = filtered[sel] && filtered[sel].directAction ? filtered[1] : filtered[sel];
+        if (candidate && candidate.url) {
+          input.value = candidate.url.replace(/^https?:\/\//, '');
+          userTyped = true;
+          userNavigated = false;
+          sel = 0;
+          renderList();
+        }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         userNavigated = true;
@@ -320,8 +380,9 @@
         if (userNavigated && filtered[sel]) {
           pick(sel);
         } else if (val) {
+          const target = looksLikeDomainOrUrl(val) ? toDirectUrl(val) : val;
           bg.remove();
-          ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: val });
+          ipc({ cmd: openInNewTab ? 'new_tab' : 'navigate', url: target });
         } else if (filtered[sel]) {
           pick(sel);
         } else {

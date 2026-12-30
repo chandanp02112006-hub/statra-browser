@@ -450,8 +450,16 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return trimmed.to_string();
     }
-    if trimmed.contains('.') && !trimmed.contains(' ') {
-        return format!("https://{trimmed}");
+    if !trimmed.contains(' ') {
+        let low = trimmed.to_ascii_lowercase();
+        if low == "localhost" || low.starts_with("localhost:") || low.starts_with("localhost/")
+            || low.starts_with("127.0.0.1") || low.starts_with("[::1]")
+        {
+            return format!("http://{trimmed}");
+        }
+        if trimmed.contains('.') && !trimmed.starts_with('.') && !trimmed.ends_with('.') {
+            return format!("https://{trimmed}");
+        }
     }
     let query = trimmed.replace(' ', "+");
     match engine {

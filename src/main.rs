@@ -92,7 +92,7 @@ fn effective_sidebar_width(v: &VivaldiConfig) -> f64 {
         "spacious" => 1.12,
         _ => 1.0,
     };
-    let zoom = if v.ui_zoom.is_finite() && v.ui_zoom > 0.5 { v.ui_zoom.clamp(0.80, 1.30) } else { 1.0 };
+    let zoom = if v.ui_scale >= 50 { (v.ui_scale as f64 / 100.0).clamp(0.80, 1.30) } else { 1.0 };
     (v.sidebar_width.clamp(196.0, 360.0) * density_mul * zoom).clamp(184.0, 380.0)
 }
 const COMPACT_HANDLE_WIDTH: f64 = 8.0;
@@ -2892,7 +2892,7 @@ fn main() -> wry::Result<()> {
                         if next_data.sync.token.trim().is_empty() {
                             next_data.sync = keep_sync;
                         }
-                        next_data.onboarding_done = true;
+                        next_data.onboarding_completed = true;
                         storage.data = next_data;
                         storage.save();
                         allow_ext_incog_flag.store(storage.data.prefs.allow_extensions_in_incognito, Ordering::Relaxed);

@@ -1584,11 +1584,6 @@
     document.body.classList.toggle("density-single", viv.ui_density === "single");
     document.body.classList.toggle("density-compact", viv.ui_density === "compact");
     document.body.classList.toggle("density-spacious", viv.ui_density === "spacious");
-    const uiZoom = (typeof viv.ui_zoom === "number" && isFinite(viv.ui_zoom) && viv.ui_zoom >= 0.8 && viv.ui_zoom <= 1.35) ? viv.ui_zoom : 1.0;
-    const sbEl = document.getElementById("sidebar");
-    const hzEl = document.getElementById("horiz-bar");
-    if (sbEl) sbEl.style.zoom = String(uiZoom);
-    if (hzEl) hzEl.style.zoom = String(uiZoom);
     document.body.classList.toggle("hide-tab-close", viv.show_tab_close_button === false);
     const isMinimal = Boolean(viv.minimal_mode);
     document.body.classList.toggle("minimal-mode", isMinimal);

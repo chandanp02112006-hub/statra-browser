@@ -1000,6 +1000,17 @@
             </optgroup>
           </select>
         </div>
+        <div class="row" data-search="new tab search interface floating bar full page overlay ask spotlight">
+          <div class="row-l">
+            <div class="row-title">New Tab &amp; Search Interface</div>
+            <div class="row-sub">Choose whether opening a new tab shows the <strong>Full New Tab Page</strong> (clock, centered search bar &amp; quick links) or the compact <strong>Floating Search Bar</strong>, or asks you each time. Applies to all Spaces (you can still customize individual Spaces under Containers &amp; Spaces).</div>
+          </div>
+          <select id="sel-search-ui-mode">
+            <option value="newtab">Full New Tab Page (Clock &amp; Search Bar)</option>
+            <option value="floating">Floating Search Bar (Compact Overlay)</option>
+            <option value="ask">Ask Me Each Time</option>
+          </select>
+        </div>
       </div>
     </section>
 
@@ -1850,6 +1861,7 @@ document.getElementById('chk-cycle-spaces').onchange = () => send({
 });
 document.getElementById('chk-cycle-unloaded').onchange = document.getElementById('chk-cycle-spaces').onchange;
 document.getElementById('sel-engine').onchange = (e) => send({ cmd: 'set_search_engine', engine: e.target.value });
+document.getElementById('sel-search-ui-mode').onchange = (e) => send({ cmd: 'set_space_search_mode', id: '__all__', mode: e.target.value });
 document.getElementById('sel-tts-rate').onchange = (e) => {
   if (!SNAP) return;
   const tts = Object.assign({}, SNAP.tts, { rate: e.target.value });
@@ -2422,6 +2434,9 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('chk-cycle-spaces').checked = !!snap.cycle_other_spaces;
   document.getElementById('chk-cycle-unloaded').checked = !!snap.cycle_unloaded_tabs;
   document.getElementById('sel-engine').value = (snap.search_engine === 'duckduckgo' ? 'ddg' : (snap.search_engine || 'brave'));
+  const activeWsObj = (snap.workspaces || []).find(w => w.id === snap.active_workspace) || (snap.workspaces || [])[0];
+  const selSearchUi = document.getElementById('sel-search-ui-mode');
+  if (selSearchUi) selSearchUi.value = (activeWsObj && activeWsObj.search_ui_mode) || 'ask';
 
   if (window.__statraSyncMcWheel) window.__statraSyncMcWheel(snap);
 

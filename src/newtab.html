@@ -74,7 +74,7 @@
   .search-form { width: 100%; position: relative; }
   .search-ic {
     position: absolute; left: 17px; top: 50%; transform: translateY(-50%);
-    width: 17px; height: 17px; color: var(--muted); pointer-events: none;
+    width: 17px; height: 17px; color: var(--muted); pointer-events: none; z-index: 2;
   }
   .search-in {
     width: 100%; padding: 15px 20px 15px 46px; border-radius: 16px;
@@ -111,6 +111,7 @@
   .theme-dock {
     position: fixed; right: 18px; bottom: 18px; z-index: 5;
     display: flex; align-items: center; gap: 8px;
+    max-width: calc(100vw - 36px);
   }
   .theme-palette {
     display: none; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px;
@@ -129,7 +130,7 @@
   .theme-chip.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, rgba(255,255,255,0.06)); color: #fff; }
   .theme-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
   .theme-toggle {
-    padding: 8px 13px; border-radius: 999px;
+    padding: 8px 13px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
     background: rgba(16,18,26,0.82); border: 1px solid rgba(255,255,255,0.12);
     backdrop-filter: blur(16px); color: #e5e7eb; font-size: 12px; font-weight: 600;
     cursor: pointer; display: inline-flex; align-items: center; gap: 6px;

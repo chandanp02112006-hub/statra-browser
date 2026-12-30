@@ -92,7 +92,7 @@ fn effective_sidebar_width(v: &VivaldiConfig) -> f64 {
         "spacious" => 1.12,
         _ => 1.0,
     };
-    let zoom = if v.ui_zoom.is_finite() && v.ui_zoom > 0.5 { v.ui_zoom.clamp(0.80, 1.30) } else { 1.0 };
+    let zoom = (v.ui_scale.clamp(85, 125) as f64) / 100.0;
     (v.sidebar_width.clamp(196.0, 360.0) * density_mul * zoom).clamp(184.0, 380.0)
 }
 const COMPACT_HANDLE_WIDTH: f64 = 8.0;
@@ -1779,6 +1779,7 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         items.truncate(45);
+                        let mut spawned_view = false;
                         if let Some(id) = state.active_tab {
                             if !tab_views.contains_key(&id) {
                                 if let Some((url, private, ws_id)) = state.tabs.iter().find(|t| t.id == id).map(|t| (t.url.clone(), t.private, t.workspace_id.clone())) {
@@ -1792,7 +1793,7 @@ fn main() -> wry::Result<()> {
                                             t.unloaded = false;
                                         }
                                         tab_views.insert(id, wv);
-                                        needs_layout = true;
+                                        spawned_view = true;
                                     }
                                 }
                             }
@@ -1819,9 +1820,10 @@ fn main() -> wry::Result<()> {
                                     tab.id, "statra://newtab", incognito, &pkey, &profiles_dir,
                                     &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
                                 ) {
+                                    let _ = wv.focus();
                                     tab_views.insert(tab.id, wv);
                                 }
-                                needs_layout = true;
+                                spawned_view = true;
                                 save_session = true;
                             } else if let Some(wv) = tab_views.get(&id) {
                                 let _ = wv.focus();
@@ -1835,8 +1837,10 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                         }
-                        needs_full_ui = false;
-                        needs_layout = false;
+                        if !spawned_view {
+                            needs_full_ui = false;
+                            needs_layout = false;
+                        }
                     }
                     AppEvent::OpenIncognitoWindow => {
                         if let Ok(exe) = std::env::current_exe() {
@@ -2369,13 +2373,19 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::SetSpaceSearchMode { id, mode } => {
-                        let target_id = if id.is_empty() { state.active_workspace.clone() } else { id };
                         let clean_mode = match mode.as_str() {
                             "floating" | "newtab" | "ask" => mode,
                             _ => "ask".to_string(),
                         };
-                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == target_id) {
-                            ws.search_ui_mode = clean_mode.clone();
+                        if id == "__all__" {
+                            for ws in state.workspaces.iter_mut() {
+                                ws.search_ui_mode = clean_mode.clone();
+                            }
+                        } else {
+                            let target_id = if id.is_empty() { state.active_workspace.clone() } else { id };
+                            if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == target_id) {
+                                ws.search_ui_mode = clean_mode.clone();
+                            }
                         }
                         save_session = true;
                         last_sidebar_json.clear();

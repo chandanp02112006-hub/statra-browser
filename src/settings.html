@@ -1223,6 +1223,22 @@
           <div class="row-l"><div class="row-title">Smooth Scrolling</div></div>
           <label class="switch"><input type="checkbox" id="chk-smooth"><span class="slider"></span></label>
         </div>
+        <div class="row" data-search="fps refresh rate display hz animations scrolling performance">
+          <div class="row-l">
+            <div class="row-title">Animation &amp; Scroll Frame Rate (FPS)</div>
+            <div class="row-sub" id="fps-sub">Auto-matches your display refresh rate, or cap/boost animations &amp; scrolling</div>
+          </div>
+          <select id="sel-target-fps">
+            <option value="0">Auto (Match Display Hz)</option>
+            <option value="30">30 FPS (Battery Saver)</option>
+            <option value="60">60 FPS (Standard)</option>
+            <option value="90">90 FPS (Smooth)</option>
+            <option value="120">120 FPS (High Refresh)</option>
+            <option value="144">144 FPS</option>
+            <option value="165">165 FPS</option>
+            <option value="240">240 FPS (Ultra)</option>
+          </select>
+        </div>
         <div class="row" data-search="reduce motion animations accessibility">
           <div class="row-l"><div class="row-title">Reduce Motion</div></div>
           <label class="switch"><input type="checkbox" id="chk-reduced"><span class="slider"></span></label>
@@ -1501,11 +1517,12 @@ function collectPrefs() {
     autofill_enabled: document.getElementById('chk-autofill').checked,
     compact_mode_saved: SNAP ? SNAP.compact_mode : false,
     share_extension_account_across_spaces: document.getElementById('chk-share-ext-spaces').checked,
+    target_fps: Number(document.getElementById('sel-target-fps').value) || 0,
   };
 }
 function savePrefs() { send({ cmd: 'update_prefs', prefs: collectPrefs() }); }
 
-['chk-continue','chk-default-check','chk-warn-quit','sel-lang','chk-spell','chk-smooth','chk-reduced','chk-links-tabs','chk-links-bg','chk-autofill','chk-share-ext-spaces'].forEach(id => {
+['chk-continue','chk-default-check','chk-warn-quit','sel-lang','chk-spell','chk-smooth','chk-reduced','chk-links-tabs','chk-links-bg','chk-autofill','chk-share-ext-spaces','sel-target-fps'].forEach(id => {
   document.getElementById(id).addEventListener('change', savePrefs);
 });
 document.getElementById('inp-dl-dir').addEventListener('change', savePrefs);
@@ -2206,6 +2223,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('chk-spell').checked = !!(snap.prefs && snap.prefs.spellcheck);
   document.getElementById('chk-smooth').checked = !!(snap.prefs && snap.prefs.smooth_scroll);
   document.getElementById('chk-reduced').checked = !!(snap.prefs && snap.prefs.reduced_motion);
+  document.getElementById('sel-target-fps').value = String((snap.prefs && snap.prefs.target_fps) || 0);
   document.getElementById('chk-links-tabs').checked = !!(snap.prefs && snap.prefs.open_links_in_tabs);
   document.getElementById('chk-share-ext-spaces').checked = !snap.prefs || snap.prefs.share_extension_account_across_spaces !== false;
   document.getElementById('chk-links-bg').checked = !!(snap.prefs && snap.prefs.open_links_in_background);

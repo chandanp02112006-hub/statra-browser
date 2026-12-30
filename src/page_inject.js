@@ -2219,148 +2219,30 @@
   document.addEventListener('fullscreenchange', __zenSyncPageFullscreen, true);
   document.addEventListener('webkitfullscreenchange', __zenSyncPageFullscreen, true);
 
-  // High-refresh-rate (60Hz-240Hz) adaptive rAF Smooth Scroll Engine
-  let __zenSmoothEnabled = false;
+  // Zero-Lag Native GPU Compositor Smooth Scroll + Display-Hz / User-Selected FPS Scaling
+  let __zenSmoothEnabled = true;
+  let __statraTargetFps = 60;
+  function __statraApplyScrollAndFps() {
+    let st = document.getElementById('__statra_perf_css');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = '__statra_perf_css';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const lowPower = __statraTargetFps <= 35;
+    st.textContent =
+      'html{scroll-behavior:' + (__zenSmoothEnabled ? 'smooth' : 'auto') + ' !important;}' +
+      (lowPower ? '*,*::before,*::after{animation-duration:0.01ms !important;transition-duration:0.08s !important;}' : '');
+  }
   window.__ZEN_SET_SMOOTH_SCROLL = function (enabled) {
     __zenSmoothEnabled = Boolean(enabled);
+    __statraApplyScrollAndFps();
   };
-  (function initSmoothScroll() {
-    let targetEl = null;
-    let targetY = 0;
-    let targetX = 0;
-    let curY = 0;
-    let curX = 0;
-    let rafId = 0;
-    let lastTs = 0;
-    let lastWheelTs = 0;
-    const SPEED = 14.5; // Exponential decay rate (~240ms buttery ease-out across 60Hz-240Hz)
-
-    function stopAnim() {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      targetEl = null;
-    }
-
-    function isRoot(el) {
-      return !el || el === document.scrollingElement || el === document.documentElement || el === document.body;
-    }
-
-    function canScroll(el, dx, dy) {
-      if (!el || el.nodeType !== 1) return false;
-      const st = getComputedStyle(el);
-      if (Math.abs(dy) >= Math.abs(dx)) {
-        const oy = st.overflowY;
-        if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') return false;
-        const max = el.scrollHeight - el.clientHeight;
-        if (max <= 1) return false;
-        if (dy > 0 && el.scrollTop < max - 1) return true;
-        if (dy < 0 && el.scrollTop > 1) return true;
-        return false;
-      } else {
-        const ox = st.overflowX;
-        if (ox !== 'auto' && ox !== 'scroll' && ox !== 'overlay') return false;
-        const max = el.scrollWidth - el.clientWidth;
-        if (max <= 1) return false;
-        if (dx > 0 && el.scrollLeft < max - 1) return true;
-        if (dx < 0 && el.scrollLeft > 1) return true;
-        return false;
-      }
-    }
-
-    function findScroller(start, dx, dy) {
-      let el = start && start.nodeType === 1 ? start : (start && start.parentElement);
-      while (el && el !== document.documentElement && el !== document.body) {
-        if (canScroll(el, dx, dy)) return el;
-        el = el.parentElement;
-      }
-      return document.scrollingElement || document.documentElement;
-    }
-
-    function applyScroll(el, x, y) {
-      if (isRoot(el)) {
-        window.scrollTo({ left: x, top: y, behavior: 'instant' });
-      } else if (typeof el.scrollTo === 'function') {
-        el.scrollTo({ left: x, top: y, behavior: 'instant' });
-      } else {
-        el.scrollTop = y;
-        el.scrollLeft = x;
-      }
-    }
-
-    function step(ts) {
-      if (!targetEl) { rafId = 0; return; }
-      const dt = lastTs ? Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000)) : 0.016;
-      lastTs = ts;
-      const alpha = 1 - Math.exp(-dt * SPEED);
-      const remY = targetY - curY;
-      const remX = targetX - curX;
-      if (Math.abs(remY) < 0.45 && Math.abs(remX) < 0.45) {
-        curY = targetY;
-        curX = targetX;
-        applyScroll(targetEl, curX, curY);
-        stopAnim();
-        return;
-      }
-      curY += remY * alpha;
-      curX += remX * alpha;
-      applyScroll(targetEl, curX, curY);
-      rafId = requestAnimationFrame(step);
-    }
-
-    let cachedWheelTarget = null, cachedScroller = null, cachedScrollerTs = 0;
-    window.addEventListener('wheel', (e) => {
-      if (!__zenSmoothEnabled || e.defaultPrevented || e.ctrlKey || e.metaKey) return;
-      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      const now = performance.now();
-      const sincePrev = now - lastWheelTs;
-      lastWheelTs = now;
-      // Let precision trackpads (rapid tiny pixel deltas) stay 1:1 native kinetic
-      if (e.deltaMode === 0 && sincePrev < 28 && Math.abs(e.deltaY) < 36 && Math.abs(e.deltaX) < 36) {
-        stopAnim();
-        return;
-      }
-      let dy = e.deltaY;
-      let dx = e.deltaX;
-      if (e.deltaMode === 1) { dy *= 38; dx *= 38; }
-      else if (e.deltaMode === 2) { dy *= window.innerHeight * 0.85; dx *= window.innerWidth * 0.85; }
-      if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }
-      if (Math.abs(dy) < 0.5 && Math.abs(dx) < 0.5) return;
-
-      let scroller = null;
-      if (e.target === cachedWheelTarget && (now - cachedScrollerTs) < 180 && cachedScroller && (cachedScroller === document.scrollingElement || cachedScroller.isConnected)) {
-        scroller = cachedScroller;
-      } else {
-        scroller = findScroller(e.target, dx, dy);
-        cachedWheelTarget = e.target;
-        cachedScroller = scroller;
-        cachedScrollerTs = now;
-      }
-      if (!scroller) return;
-      const root = isRoot(scroller);
-      const maxY = Math.max(0, (root ? (document.documentElement.scrollHeight - window.innerHeight) : (scroller.scrollHeight - scroller.clientHeight)));
-      const maxX = Math.max(0, (root ? (document.documentElement.scrollWidth - window.innerWidth) : (scroller.scrollWidth - scroller.clientWidth)));
-      if (maxY <= 0 && maxX <= 0) return;
-
-      e.preventDefault();
-      if (targetEl !== scroller || !rafId) {
-        targetEl = scroller;
-        curY = root ? window.scrollY : scroller.scrollTop;
-        curX = root ? window.scrollX : scroller.scrollLeft;
-        targetY = curY;
-        targetX = curX;
-        lastTs = 0;
-      }
-      targetY = Math.max(0, Math.min(maxY, targetY + dy * 1.12));
-      targetX = Math.max(0, Math.min(maxX, targetX + dx * 1.12));
-      if (!rafId) rafId = requestAnimationFrame(step);
-    }, { passive: false });
-
-    ['mousedown', 'pointerdown', 'touchstart', 'keydown'].forEach((evName) => {
-      window.addEventListener(evName, stopAnim, { passive: true, capture: true });
-    });
-  })();
+  window.__ZEN_SET_SCROLL_FPS = function (fps, smooth) {
+    if (typeof fps === 'number' && fps >= 30 && fps <= 240) __statraTargetFps = Math.round(fps);
+    if (typeof smooth === 'boolean') __zenSmoothEnabled = smooth;
+    __statraApplyScrollAndFps();
+  };
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
@@ -2854,6 +2736,13 @@
       if (!location.hostname || location.href === 'about:blank') return;
       const heroUrl = findHeroImageUrl();
       const pageTitle = String(document.title || '').trim().slice(0, 120);
+      if (navigator.userAgent && navigator.userAgent.indexOf('Windows') !== -1) {
+        const sig = pageTitle + '|' + (heroUrl || '');
+        if (window.__zenLastPreviewSig === sig) return;
+        window.__zenLastPreviewSig = sig;
+        ipc({ cmd: 'tab_preview', preview: '', preview_img: heroUrl || '', title: pageTitle });
+        return;
+      }
 
       // Always render a guaranteed-untainted live miniature layout snapshot of the page
       const c = document.createElement('canvas');
@@ -3141,18 +3030,6 @@
   function hideTpPill() { clearOverlay('statra-tp-pill'); }
 
   window.addEventListener('wheel', (e) => {
-    // Pinch-to-zoom on touchpad (browsers emit wheel + ctrlKey)
-    if (e.ctrlKey && GEST.pinch_zoom) {
-      if (Math.abs(e.deltaY) >= 4) {
-        e.preventDefault();
-        const now = Date.now();
-        if (now - tpCooldown > 140) {
-          tpCooldown = now;
-          ipc({ cmd: 'zoom', delta: e.deltaY < 0 ? 1 : -1 });
-        }
-      }
-      return;
-    }
     if (!GEST.touchpad_enabled || e.ctrlKey || e.shiftKey) return;
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.4 && Math.abs(e.deltaX) > 4) {
       // Skip if user is scrolling a horizontally scrollable element
@@ -3183,6 +3060,17 @@
       }
       if (tpTimer) clearTimeout(tpTimer);
       tpTimer = setTimeout(() => { tpAccumX = 0; hideTpPill(); }, 260);
+    }
+  }, { passive: true });
+  window.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !GEST.pinch_zoom) return;
+    if (Math.abs(e.deltaY) >= 4) {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - tpCooldown > 140) {
+        tpCooldown = now;
+        ipc({ cmd: 'zoom', delta: e.deltaY < 0 ? 1 : -1 });
+      }
     }
   }, { passive: false });
 
@@ -3356,7 +3244,22 @@
       }
     }
 
+    let hoverWcEnabled = true;
+    window.__STATRA_SET_HOVER_WC = function (enabled) {
+      hoverWcEnabled = Boolean(enabled);
+      if (!hoverWcEnabled) {
+        overPill = false;
+        const existing = document.getElementById('statra-hover-wc');
+        if (existing) existing.remove();
+        host = null;
+        pill = null;
+      } else {
+        mount();
+      }
+    };
+
     function mount() {
+      if (!hoverWcEnabled) return;
       const root = document.documentElement || document.body;
       if (!root) return;
       if (document.getElementById('statra-hover-wc')) return;
@@ -3386,6 +3289,7 @@
     }
 
     window.addEventListener('mousemove', (e) => {
+      if (!hoverWcEnabled) return;
       if (!document.getElementById('statra-hover-wc')) mount();
       const inZone = e.clientY <= 6 && e.clientX >= (window.innerWidth - 110);
       if (inZone || overPill) setShown(true);
@@ -3629,7 +3533,7 @@
       } catch (_) {}
     };
     setTimeout(report, 1800);
-    setInterval(report, 6000);
+    setInterval(report, 15000);
   })();
 
   // Shift+Esc opens Statra Tab Task Manager

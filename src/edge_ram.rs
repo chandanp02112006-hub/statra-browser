@@ -11,7 +11,8 @@ pub fn configure_engine_memory_flags() {
                 "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                 "--process-per-site \
                  --renderer-process-limit=3 \
-                 --js-flags=\"--max-old-space-size=160 --optimize-for-size --gc-interval=80\" \
+                 --js-flags=\"--max-old-space-size=160 --optimize-for-size\" \
+                 --enable-smooth-scrolling \
                  --v8-cache-options=none \
                  --disable-gpu-shader-disk-cache \
                  --disable-component-update \

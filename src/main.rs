@@ -596,6 +596,32 @@ fn capture_native_tab_preview(tab_id: u64, wv: &WebView, proxy: &EventLoopProxy<
 #[cfg(not(target_os = "windows"))]
 fn capture_native_tab_preview(_tab_id: u64, _wv: &WebView, _proxy: &EventLoopProxy<AppEvent>) {}
 
+
+fn detect_display_hz(window: &tao::window::Window) -> u32 {
+    window
+        .current_monitor()
+        .and_then(|m| {
+            let cur_sz = m.size();
+            m.video_modes()
+                .filter(|vm| vm.size() == cur_sz)
+                .map(|vm| vm.refresh_rate() as u32)
+                .max()
+                .or_else(|| m.video_modes().map(|vm| vm.refresh_rate() as u32).max())
+        })
+        .unwrap_or(60)
+        .clamp(30, 240)
+}
+
+fn effective_frame_dt(window: &tao::window::Window, target_fps: u32) -> (u32, Duration) {
+    let fps = if target_fps == 0 {
+        detect_display_hz(window)
+    } else {
+        target_fps.clamp(30, 240)
+    };
+    let us = (1_000_000u64 / fps as u64).max(3500);
+    (fps, Duration::from_micros(us))
+}
+
 fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
     if std::env::args().any(|a| a == "--background-update") {
@@ -1439,7 +1465,8 @@ fn main() -> wry::Result<()> {
 
     event_loop.run(move |event, _, control_flow| {
         if anim_start.is_some() {
-            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
         } else {
             *control_flow = ControlFlow::Wait;
         }
@@ -1533,7 +1560,7 @@ fn main() -> wry::Result<()> {
                         *control_flow = ControlFlow::Wait;
                     } else {
                         *control_flow = ControlFlow::WaitUntil(
-                            Instant::now() + Duration::from_millis(4),
+                            Instant::now() + effective_frame_dt(&window, storage.data.prefs.target_fps).1,
                         );
                     }
                 }
@@ -2302,7 +2329,8 @@ fn main() -> wry::Result<()> {
                             anim_to_w = desired_w;
                             anim_start = Some(Instant::now());
                             let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                         }
                         needs_full_ui = false;
                         needs_layout = false;
@@ -2319,7 +2347,8 @@ fn main() -> wry::Result<()> {
                         anim_to_w = desired_w;
                         anim_start = Some(Instant::now());
                         let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                        let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                         last_sidebar_json.clear();
                         save_session = true;
                         needs_full_ui = true;
@@ -2338,7 +2367,8 @@ fn main() -> wry::Result<()> {
                             anim_to_w = desired_w;
                             anim_start = Some(Instant::now());
                             let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},false);", state.compact_mode, state.compact_peek));
-                            *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(4));
+                            let (_, fdt) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+            *control_flow = ControlFlow::WaitUntil(Instant::now() + fdt);
                             last_sidebar_json.clear();
                             save_session = true;
                         }
@@ -2970,7 +3000,9 @@ fn main() -> wry::Result<()> {
                             if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
                                 let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
                             }
-                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SMOOTH_SCROLL && window.__ZEN_SET_SMOOTH_SCROLL({});", storage.data.prefs.smooth_scroll));
+                                let (efps, _) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                                let show_hover_wc = !(storage.data.vivaldi.tab_position == "top" && !state.compact_mode);
+                                let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SCROLL_FPS && window.__ZEN_SET_SCROLL_FPS({efps},{});window.__STATRA_SET_HOVER_WC && window.__STATRA_SET_HOVER_WC({show_hover_wc});", storage.data.prefs.smooth_scroll));
                             }
                             let ext_css = storage.combined_extensions_css(&host);
                             if let Ok(css_json) = serde_json::to_string(&ext_css) {
@@ -3376,7 +3408,8 @@ fn main() -> wry::Result<()> {
                         storage.save();
                         let sm = storage.data.prefs.smooth_scroll;
                         for wv in tab_views.values() {
-                            let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SMOOTH_SCROLL && window.__ZEN_SET_SMOOTH_SCROLL({sm});"));
+                            let (efps, _) = effective_frame_dt(&window, storage.data.prefs.target_fps);
+                            let _ = wv.evaluate_script(&format!("window.__ZEN_SET_SCROLL_FPS && window.__ZEN_SET_SCROLL_FPS({efps},{sm});"));
                         }
                         needs_layout = false;
                     }
@@ -3659,6 +3692,15 @@ fn main() -> wry::Result<()> {
                             let clean_t = title.trim();
                             if !clean_t.is_empty() && !t.url.starts_with("statra://") && !t.url.starts_with("zen://") {
                                 t.title = clean_t.chars().take(120).collect();
+                            }
+                        }
+                        if native {
+                            let keep_ids: std::collections::HashSet<u64> = state.mru_order.iter().copied().take(8).collect();
+                            for tab in &mut state.tabs {
+                                if tab.id != id && (tab.unloaded || !keep_ids.contains(&tab.id)) && !tab.preview.is_empty() {
+                                    tab.preview.clear();
+                                    tab.preview.shrink_to_fit();
+                                }
                             }
                         }
                         if native && switcher_active {
@@ -4421,6 +4463,12 @@ fn main() -> wry::Result<()> {
                     state.snapshot_to_storage(&mut storage);
                 }
                 if needs_layout {
+                    let show_hover_wc = !(storage.data.vivaldi.tab_position == "top" && !state.compact_mode);
+                    if let Some(aid) = state.active_tab {
+                        if let Some(wv) = tab_views.get(&aid) {
+                            let _ = wv.evaluate_script(&format!("window.__STATRA_SET_HOVER_WC && window.__STATRA_SET_HOVER_WC({show_hover_wc});"));
+                        }
+                    }
                     enforce_memory_budget(&mut state, &mut tab_views, &storage.data.vivaldi);
                     sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                     if let Some(gv) = &glance_view {

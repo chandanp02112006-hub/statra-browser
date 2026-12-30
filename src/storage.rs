@@ -392,6 +392,8 @@ pub struct ZenPrefs {
     pub compact_mode_saved: bool,
     #[serde(default = "default_true")]
     pub share_extension_account_across_spaces: bool,
+    #[serde(default)]
+    pub target_fps: u32,
 }
 
 fn default_dl_dir() -> String {
@@ -418,6 +420,7 @@ impl Default for ZenPrefs {
             autofill_enabled: true,
             compact_mode_saved: false,
             share_extension_account_across_spaces: true,
+            target_fps: 0,
         }
     }
 }

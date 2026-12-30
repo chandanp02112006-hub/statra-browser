@@ -685,7 +685,67 @@ fn mp_toggle(key: &str, label: &str, val: bool) -> ModPref {
     }
 }
 
-const MODS_SCHEMA_VERSION: &str = "2";
+
+pub fn resolve_extension_display_name(dest_dir: &Path, fallback: &str) -> String {
+    let manifest_path = dest_dir.join("manifest.json");
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(r) => r,
+        Err(_) => return fallback.to_string(),
+    };
+    let val: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return fallback.to_string(),
+    };
+    let raw_name = val.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if let Some(msg_key) = raw_name.strip_prefix("__MSG_").and_then(|s| s.strip_suffix("__")) {
+        for loc in ["en", "en_US", "en_GB", "en-US", "en-GB"] {
+            let loc_path = dest_dir.join("_locales").join(loc).join("messages.json");
+            if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
+                if let Ok(lval) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
+                    if let Some(obj) = lval.as_object() {
+                        for (k, v) in obj {
+                            if k.eq_ignore_ascii_case(msg_key) {
+                                if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+                                    if !m.trim().is_empty() {
+                                        return m.trim().to_string();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Fallback: scan any locale folder under _locales
+        if let Ok(entries) = fs::read_dir(dest_dir.join("_locales")) {
+            for ent in entries.flatten() {
+                let loc_path = ent.path().join("messages.json");
+                if let Ok(raw_loc) = fs::read_to_string(&loc_path) {
+                    if let Ok(lval) = serde_json::from_str::<serde_json::Value>(&raw_loc) {
+                        if let Some(obj) = lval.as_object() {
+                            for (k, v) in obj {
+                                if k.eq_ignore_ascii_case(msg_key) {
+                                    if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
+                                        if !m.trim().is_empty() {
+                                            return m.trim().to_string();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return fallback.to_string();
+    }
+    if !raw_name.is_empty() {
+        return raw_name.to_string();
+    }
+    fallback.to_string()
+}
+
+const MODS_SCHEMA_VERSION: &str = "3";
 
 /// Built-in Statra Mods with full Vertical + Horizontal chrome support and live CSS variables.
 fn builtin_mod_presets() -> Vec<BuiltinModPreset> {
@@ -985,11 +1045,9 @@ fn builtin_mod_presets() -> Vec<BuiltinModPreset> {
             description: "Translucent frosted glass chrome tinted gently by your active Space accent color.",
             author: "Statra Mods",
             version: "2.0.0",
-            css: r#"html, body {
-  background: color-mix(in srgb, var(--zen-accent) var(--mod-glass-tint, 14%), rgba(12,14,22,0.82)) !important;
-}
-#sidebar, #horiz-bar {
-  background: color-mix(in srgb, var(--zen-accent) var(--mod-glass-tint, 14%), rgba(14,16,24,0.74)) !important;
+            css: r#"body:not(.has-img-theme):not(.theme-multicolour) #sidebar,
+body:not(.has-img-theme):not(.theme-multicolour) #horiz-bar {
+  background: color-mix(in srgb, var(--zen-accent) var(--mod-glass-tint, 14%), rgba(14,16,24,0.52)) !important;
   backdrop-filter: blur(24px) saturate(165%) !important;
 }"#,
             prefs: vec![mp_range("glass-tint", "Accent Glass Tint", "14", "4", "32", "2", "%")],

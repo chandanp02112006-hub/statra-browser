@@ -428,12 +428,237 @@ fn serve_extension_dir(dir: &Path) -> Option<u16> {
                         "wasm" => "application/wasm",
                         _ => "application/octet-stream",
                     };
+                    let out_bytes: Vec<u8> = if ext == "html" || ext == "htm" {
+                        let html_str = String::from_utf8_lossy(&bytes);
+                        let manifest_raw = std::fs::read_to_string(root_c.join("manifest.json"))
+                            .unwrap_or_else(|_| "{}".into());
+                        let mut locale_raw = "{}".to_string();
+                        for loc in ["en", "en_US", "en_GB", "en-US", "en-GB"] {
+                            if let Ok(lr) = std::fs::read_to_string(root_c.join("_locales").join(loc).join("messages.json")) {
+                                locale_raw = lr;
+                                break;
+                            }
+                        }
+                        if locale_raw == "{}" {
+                            if let Ok(ents) = std::fs::read_dir(root_c.join("_locales")) {
+                                for ent in ents.flatten() {
+                                    if let Ok(lr) = std::fs::read_to_string(ent.path().join("messages.json")) {
+                                        locale_raw = lr;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let m_safe = manifest_raw.replace("</", "<\/");
+                        let l_safe = locale_raw.replace("</", "<\/");
+                        let shim = format!(
+                            r#"<script>(function(){{
+if(window.__STATRA_EXT_SHIM_DONE)return;window.__STATRA_EXT_SHIM_DONE=true;
+var MANIFEST={m_safe};
+var LOCALE={l_safe};
+var QP=new URLSearchParams(location.search||"");
+var EXT_ID=QP.get("__statra_ext")||"statra-ext";
+var TAB_URL=QP.get("__statra_tab_url")||"https://example.com";
+var TAB_TITLE=QP.get("__statra_tab_title")||"Active Tab";
+var STORE_PFX="__statra_ext_v1_"+EXT_ID+"_";
+function mkEvt(){{var ls=[];return{{addListener:function(f){{if(typeof f==="function")ls.push(f);}},removeListener:function(f){{ls=ls.filter(function(x){{return x!==f;}});}},hasListener:function(f){{return ls.indexOf(f)>=0;}},hasListeners:function(){{return ls.length>0;}},_emit:function(){{var a=arguments;ls.slice().forEach(function(f){{try{{f.apply(null,a);}}catch(_){{}}}});}}}};}}
+function mkArea(area){{
+  var pfx=STORE_PFX+area+"_";
+  var onCh=mkEvt();
+  function readAll(){{var o={{}};try{{for(var i=0;i<localStorage.length;i++){{var k=localStorage.key(i);if(k&&k.indexOf(pfx)===0){{try{{o[k.slice(pfx.length)]=JSON.parse(localStorage.getItem(k));}}catch(_){{o[k.slice(pfx.length)]=localStorage.getItem(k);}}}}}}}}catch(_){{}}return o;}}
+  return{{
+    get:function(keys,cb){{
+      var all=readAll(),res={{}};
+      if(keys===null||keys===undefined){{res=all;}}
+      else if(typeof keys==="string"){{if(keys in all)res[keys]=all[keys];}}
+      else if(Array.isArray(keys)){{keys.forEach(function(k){{if(k in all)res[k]=all[k];}});}}
+      else if(typeof keys==="object"){{Object.keys(keys).forEach(function(k){{res[k]=(k in all)?all[k]:keys[k];}});}}
+      if(typeof cb==="function")setTimeout(function(){{try{{cb(res);}}catch(_){{}}}},0);
+      return Promise.resolve(res);
+    }},
+    set:function(items,cb){{
+      var ch={{}};
+      if(items&&typeof items==="object"){{
+        Object.keys(items).forEach(function(k){{
+          var oldV;try{{oldV=JSON.parse(localStorage.getItem(pfx+k));}}catch(_){{}}
+          try{{localStorage.setItem(pfx+k,JSON.stringify(items[k]));}}catch(_){{}}
+          ch[k]={{oldValue:oldV,newValue:items[k]}};
+        }});
+      }}
+      onCh._emit(ch,area);
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    remove:function(keys,cb){{
+      var arr=Array.isArray(keys)?keys:[keys];
+      arr.forEach(function(k){{try{{localStorage.removeItem(pfx+k);}}catch(_){{}}}});
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    clear:function(cb){{
+      try{{var ks=[];for(var i=0;i<localStorage.length;i++){{var k=localStorage.key(i);if(k&&k.indexOf(pfx)===0)ks.push(k);}}ks.forEach(function(k){{localStorage.removeItem(k);}});}}catch(_){{}}
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    getBytesInUse:function(keys,cb){{if(typeof keys==="function")cb=keys;if(typeof cb==="function")cb(0);return Promise.resolve(0);}},
+    onChanged:onCh
+  }};
+}}
+var i18nMap={{}};
+if(LOCALE&&typeof LOCALE==="object"){{Object.keys(LOCALE).forEach(function(k){{i18nMap[k.toLowerCase()]=LOCALE[k];}});}}
+function getMsg(key,subs){{
+  if(!key)return "";
+  var entry=i18nMap[String(key).toLowerCase()];
+  var msg=entry&&entry.message?String(entry.message):"";
+  if(msg&&subs!==undefined){{
+    var arr=Array.isArray(subs)?subs:[subs];
+    arr.forEach(function(s,idx){{msg=msg.split("$"+(idx+1)).join(String(s));}});
+  }}
+  return msg||String(key);
+}}
+var activeTab={{id:1,index:0,windowId:1,active:true,highlighted:true,currentWindow:true,url:TAB_URL,title:TAB_TITLE,status:"complete",incognito:false}};
+function openUrl(u){{
+  if(!u)return;
+  if(!/^https?:\/\//i.test(u)&&!/^statra:\/\//i.test(u)){{u=location.origin+"/"+String(u).replace(/^\/+/,"");}}
+  try{{window.parent.postMessage({{__statra_ext_nav:true,url:u}},"*");}}catch(_){{window.open(u,"_blank");}}
+}}
+var rtOnMsg=mkEvt(),rtOnConn=mkEvt(),stOnCh=mkEvt();
+var api={{
+  runtime:{{
+    id:EXT_ID,
+    lastError:null,
+    getManifest:function(){{return MANIFEST||{{}}; }},
+    getURL:function(p){{return location.origin+"/"+String(p||"").replace(/^\/+/,"");}},
+    sendMessage:function(a,b,c,d){{
+      var cb=typeof d==="function"?d:(typeof c==="function"?c:(typeof b==="function"?b:null));
+      if(cb)setTimeout(function(){{try{{cb({{}});}}catch(_){{}}}},0);
+      return Promise.resolve({{}});
+    }},
+    connect:function(info){{
+      var p={{name:(info&&info.name)||"",postMessage:function(){{}},disconnect:function(){{}},onMessage:mkEvt(),onDisconnect:mkEvt()}};
+      return p;
+    }},
+    onMessage:rtOnMsg,
+    onConnect:rtOnConn,
+    onInstalled:mkEvt(),
+    onStartup:mkEvt(),
+    getPlatformInfo:function(cb){{var info={{os:"win",arch:"x86-64"}};if(typeof cb==="function")cb(info);return Promise.resolve(info);}},
+    openOptionsPage:function(cb){{
+      var opt=(MANIFEST&&MANIFEST.options_page)||(MANIFEST&&MANIFEST.options_ui&&MANIFEST.options_ui.page)||"";
+      if(opt)location.href=location.origin+"/"+opt.replace(/^\/+/,"")+location.search;
+      if(typeof cb==="function")cb();
+      return Promise.resolve();
+    }}
+  }},
+  i18n:{{
+    getMessage:getMsg,
+    getUILanguage:function(){{return "en-US";}},
+    getAcceptLanguages:function(cb){{var a=["en-US","en"];if(typeof cb==="function")cb(a);return Promise.resolve(a);}}
+  }},
+  storage:{{
+    local:mkArea("local"),
+    sync:mkArea("sync"),
+    session:mkArea("session"),
+    managed:mkArea("managed"),
+    onChanged:stOnCh
+  }},
+  tabs:{{
+    query:function(q,cb){{var res=[activeTab];if(typeof cb==="function")setTimeout(function(){{try{{cb(res);}}catch(_){{}}}},0);return Promise.resolve(res);}},
+    get:function(id,cb){{if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    getCurrent:function(cb){{if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    create:function(props,cb){{if(props&&props.url)openUrl(props.url);if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    update:function(id,props,cb){{var p=typeof id==="object"?id:props;if(p&&p.url)openUrl(p.url);if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    sendMessage:function(id,msg,opts,cb){{var f=typeof cb==="function"?cb:(typeof opts==="function"?opts:null);if(f)setTimeout(function(){{try{{f({{}});}}catch(_){{}}}},0);return Promise.resolve({{}});}},
+    reload:function(id,opts,cb){{if(typeof cb==="function")cb();return Promise.resolve();}},
+    onUpdated:mkEvt(),onActivated:mkEvt(),onRemoved:mkEvt(),onCreated:mkEvt()
+  }},
+  windows:{{
+    getCurrent:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w={{id:1,focused:true,type:"normal",tabs:[activeTab]}};if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    getLastFocused:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w={{id:1,focused:true,type:"normal",tabs:[activeTab]}};if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    getAll:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w=[{{id:1,focused:true,type:"normal",tabs:[activeTab]}}];if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    create:function(props,cb){{if(props&&props.url)openUrl(props.url);if(typeof cb==="function")cb({{id:2}});return Promise.resolve({{id:2}});}}
+  }},
+  permissions:{{
+    contains:function(p,cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},
+    request:function(p,cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},
+    getAll:function(cb){{var r={{permissions:[],origins:["<all_urls>"]}};if(typeof cb==="function")cb(r);return Promise.resolve(r);}},
+    onAdded:mkEvt(),onRemoved:mkEvt()
+  }},
+  action:{{setIcon:function(){{return Promise.resolve();}},setBadgeText:function(){{return Promise.resolve();}},setBadgeBackgroundColor:function(){{return Promise.resolve();}},setTitle:function(){{return Promise.resolve();}},onClicked:mkEvt()}},
+  browserAction:{{setIcon:function(){{return Promise.resolve();}},setBadgeText:function(){{return Promise.resolve();}},setBadgeBackgroundColor:function(){{return Promise.resolve();}},setTitle:function(){{return Promise.resolve();}},onClicked:mkEvt()}},
+  extension:{{getURL:function(p){{return location.origin+"/"+String(p||"").replace(/^\/+/,"");}},getBackgroundPage:function(){{return window;}},isAllowedIncognitoAccess:function(cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},inIncognitoContext:false}},
+  alarms:{{create:function(){{}},clear:function(){{return Promise.resolve(true);}},getAll:function(cb){{if(cb)cb([]);return Promise.resolve([]);}},onAlarm:mkEvt()}},
+  contextMenus:{{create:function(){{}},removeAll:function(cb){{if(cb)cb();return Promise.resolve();}},onClicked:mkEvt()}},
+  scripting:{{executeScript:function(){{return Promise.resolve([]);}},insertCSS:function(){{return Promise.resolve();}}}},
+  webNavigation:{{onCommitted:mkEvt(),onCompleted:mkEvt(),onHistoryStateUpdated:mkEvt()}},
+  notifications:{{create:function(){{return Promise.resolve("");}},clear:function(){{return Promise.resolve(true);}}}},
+  commands:{{getAll:function(cb){{if(cb)cb([]);return Promise.resolve([]);}},onCommand:mkEvt()}},
+  management:{{getSelf:function(cb){{var s={{id:EXT_ID,name:(MANIFEST&&MANIFEST.name)||EXT_ID,version:(MANIFEST&&MANIFEST.version)||"1.0",enabled:true,type:"extension"}};if(cb)cb(s);return Promise.resolve(s);}}}}
+}};
+window.chrome=Object.assign(window.chrome||{{}},api);
+window.browser=Object.assign(window.browser||{{}},api);
+window.addEventListener("DOMContentLoaded",function(){{
+  document.addEventListener("click",function(e){{
+    var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;
+    if(a&&a.href&&/^https?:\/\//i.test(a.href)&&a.origin!==location.origin){{e.preventDefault();openUrl(a.href);}}
+  }},true);
+  setTimeout(function(){{
+    var txt=(document.body&&document.body.innerText||"").trim();
+    var hasInputs=document.querySelectorAll("button,input,select,a,canvas,svg").length;
+    if(txt.length===0&&hasInputs<2){{
+      var rawN=(MANIFEST&&MANIFEST.name)||EXT_ID;
+      var mMatch=rawN.match(/^__MSG_(.+)__$/);
+      var dName=mMatch?getMsg(mMatch[1]):rawN;
+      var rawD=(MANIFEST&&MANIFEST.description)||"";
+      var dMatch=rawD.match(/^__MSG_(.+)__$/);
+      var dDesc=dMatch?getMsg(dMatch[1]):rawD;
+      var ver=(MANIFEST&&MANIFEST.version)||"1.0";
+      var opt=(MANIFEST&&MANIFEST.options_page)||(MANIFEST&&MANIFEST.options_ui&&MANIFEST.options_ui.page)||"";
+      var home=(MANIFEST&&MANIFEST.homepage_url)||"";
+      document.body.style.cssText="margin:0;padding:20px;background:#151822;color:#eef0f6;font-family:-apple-system,Segoe UI,sans-serif;";
+      var h='<div style="display:flex;flex-direction:column;gap:12px;">'
+        +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+        +'<div style="font-size:15px;font-weight:700;color:#fff;">'+dName.replace(/</g,"&lt;")+'</div>'
+        +'<span style="font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(52,211,153,0.16);color:#6ee7b7;border:1px solid rgba(52,211,153,0.35);">Active · v'+ver.replace(/</g,"&lt;")+'</span></div>'
+        +(dDesc?'<div style="font-size:12.5px;line-height:1.5;color:#a1a8bc;">'+dDesc.replace(/</g,"&lt;")+'</div>':'')
+        +'<div style="font-size:11.5px;color:#8e95aa;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;">Content scripts are active automatically on matching websites.</div>'
+        +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">'
+        +(opt?'<button id="__st_opt_btn" style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid rgba(139,92,246,0.5);background:rgba(139,92,246,0.22);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;">Open Options</button>':'')
+        +(home?'<button id="__st_home_btn" style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:12.5px;font-weight:600;cursor:pointer;">Extension Website</button>':'')
+        +'</div></div>';
+      document.body.innerHTML=h;
+      var ob=document.getElementById("__st_opt_btn");
+      if(ob)ob.onclick=function(){{location.href=location.origin+"/"+opt.replace(/^\/+/,"")+location.search;}};
+      var hb=document.getElementById("__st_home_btn");
+      if(hb)hb.onclick=function(){{openUrl(home);}};
+    }}
+  }},1100);
+}});
+}})();</script>"#
+                        );
+                        let injected = if let Some(pos) = html_str.to_ascii_lowercase().find("<head>") {
+                            let idx = pos + 6;
+                            format!("{}{}{}", &html_str[..idx], shim, &html_str[idx..])
+                        } else if let Some(pos) = html_str.to_ascii_lowercase().find("<head ") {
+                            if let Some(gt) = html_str[pos..].find('>') {
+                                let idx = pos + gt + 1;
+                                format!("{}{}{}", &html_str[..idx], shim, &html_str[idx..])
+                            } else {
+                                format!("{shim}{html_str}")
+                            }
+                        } else {
+                            format!("{shim}{html_str}")
+                        };
+                        injected.into_bytes()
+                    } else {
+                        bytes
+                    };
                     let hdr = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-                        bytes.len()
+                        out_bytes.len()
                     );
                     let _ = stream.write_all(hdr.as_bytes());
-                    let _ = stream.write_all(&bytes);
+                    let _ = stream.write_all(&out_bytes);
                 } else {
                     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found");
                 }
@@ -710,6 +935,36 @@ fn main() -> wry::Result<()> {
     };
 
     let mut storage = Storage::load(incognito);
+    {
+        let mut ext_names_fixed = false;
+        for ex in storage.data.extensions.iter_mut() {
+            if ex.install_dir.is_empty() {
+                continue;
+            }
+            let raw = ex.name.trim();
+            let looks_like_slug = raw.is_empty()
+                || raw.starts_with("__MSG_")
+                || (raw.len() >= 32
+                    && raw
+                        .split('_')
+                        .next()
+                        .map(|p| p.len() == 32 && p.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+                        .unwrap_or(false));
+            if looks_like_slug {
+                let resolved = mods::resolve_extension_display_name(
+                    std::path::Path::new(&ex.install_dir),
+                    &ex.name,
+                );
+                if !resolved.is_empty() && resolved != ex.name {
+                    ex.name = resolved;
+                    ext_names_fixed = true;
+                }
+            }
+        }
+        if ext_names_fixed && !incognito {
+            storage.save();
+        }
+    }
     if !incognito && !storage.data.default_migrated_v0751 {
         storage.data.tab_layout = "horizontal".into();
         storage.data.vivaldi.tab_position = "top".into();
@@ -4415,8 +4670,29 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
+                                    let (tab_u, tab_t) = state
+                                        .active_tab
+                                        .and_then(|aid| state.tabs.iter().find(|t| t.id == aid))
+                                        .map(|t| (t.url.clone(), t.title.clone()))
+                                        .unwrap_or_default();
+                                    let pct_enc = |s: &str| -> String {
+                                        let mut out = String::with_capacity(s.len());
+                                        for b in s.bytes() {
+                                            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                                                out.push(b as char);
+                                            } else {
+                                                out.push_str(&format!("%{:02X}", b));
+                                            }
+                                        }
+                                        out
+                                    };
                                     let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
-                                        format!("http://127.0.0.1:{port}/{pop_clean}?__statra_ext={}", ex.id)
+                                        format!(
+                                            "http://127.0.0.1:{port}/{pop_clean}?__statra_ext={}&__statra_tab_url={}&__statra_tab_title={}",
+                                            pct_enc(&ex.id),
+                                            pct_enc(&tab_u),
+                                            pct_enc(&tab_t)
+                                        )
                                     } else {
                                         let raw_p = full.to_string_lossy().replace("\\", "/");
                                         if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") }

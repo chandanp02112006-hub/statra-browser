@@ -3164,6 +3164,66 @@ send({ cmd: 'settings_ready' });
     renderPresets();
     drawWheel();
     renderControls(false, false);
+    const aura = document.getElementById('mc-page-aura');
+    if (aura && snap) {
+      const PRESET_GRADS = {
+        aurora: 'linear-gradient(135deg, #10b981 0%, #0ea5e9 45%, #8b5cf6 100%)',
+        alpine: 'linear-gradient(135deg, #334155 0%, #6d28d9 55%, #0f172a 100%)',
+        ocean: 'linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #0c4a6e 100%)',
+        nebula: 'linear-gradient(135deg, #ec4899 0%, #a855f7 50%, #38bdf8 100%)',
+        dunes: 'linear-gradient(135deg, #f97316 0%, #c2410c 55%, #7c2d12 100%)',
+        cyber: 'linear-gradient(135deg, #14b8a6 0%, #38bdf8 50%, #6366f1 100%)',
+        multicolour: 'linear-gradient(135deg, #ec4899 0%, #8b5cf6 25%, #38bdf8 50%, #10b981 75%, #f59e0b 100%)'
+      };
+      const it = snap.image_theme || 'none';
+      if (it === 'custom' && snap.custom_image_theme) {
+        if (window.__STATRA_ST_IMG_URL !== snap.custom_image_theme) {
+          window.__STATRA_ST_IMG_URL = snap.custom_image_theme;
+          const im = new Image();
+          im.crossOrigin = 'anonymous';
+          im.onload = () => {
+            try {
+              const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+              const x = c.getContext('2d'); x.drawImage(im, 0, 0, 24, 24);
+              const d = x.getImageData(0, 0, 24, 24).data;
+              const bk = [];
+              for (let i = 0; i < d.length; i += 4) {
+                if (d[i+3] < 128) continue;
+                const mx = Math.max(d[i], d[i+1], d[i+2]), mn = Math.min(d[i], d[i+1], d[i+2]);
+                const sat = mx ? (mx - mn) / mx : 0;
+                const lum = (0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2]) / 255;
+                if (lum > 0.12 && lum < 0.92) bk.push({ r: d[i], g: d[i+1], b: d[i+2], s: sat * 2 + (1 - Math.abs(lum - 0.5)) });
+              }
+              bk.sort((a, b) => b.s - a.s);
+              const pk = [];
+              for (const k of bk) {
+                if (pk.every(p => Math.abs(p.r - k.r) + Math.abs(p.g - k.g) + Math.abs(p.b - k.b) > 70)) {
+                  pk.push(k); if (pk.length === 3) break;
+                }
+              }
+              while (pk.length < 3) pk.push(pk[0] || { r: 139, g: 92, b: 246 });
+              aura.style.backgroundImage = `linear-gradient(130deg, rgb(${pk[0].r},${pk[0].g},${pk[0].b}), rgb(${pk[1].r},${pk[1].g},${pk[1].b}), rgb(${pk[2].r},${pk[2].g},${pk[2].b}))`;
+              aura.classList.add('active');
+            } catch (_) {}
+          };
+          im.src = snap.custom_image_theme;
+        }
+      } else if (PRESET_GRADS[it]) {
+        aura.style.backgroundImage = PRESET_GRADS[it];
+        aura.classList.add('active');
+      } else if (snap.theme_preset === 'multicolour') {
+        aura.style.backgroundImage = PRESET_GRADS.multicolour;
+        aura.classList.add('active');
+      } else if (snap.custom_gradient_css && snap.custom_gradient_css.trim()) {
+        aura.style.backgroundImage = buildBrightPreviewCss();
+        aura.classList.add('active');
+      } else {
+        const ws = (snap.workspaces || []).find(w => w.id === snap.active_workspace) || (snap.workspaces || [])[0];
+        const acc = (ws && ws.accent) || '#8b5cf6';
+        aura.style.backgroundImage = `linear-gradient(130deg, color-mix(in srgb, ${acc} 75%, #ec4899) 0%, ${acc} 50%, color-mix(in srgb, ${acc} 70%, #38bdf8) 100%)`;
+        aura.classList.add('active');
+      }
+    }
   };
 
   renderPresets();

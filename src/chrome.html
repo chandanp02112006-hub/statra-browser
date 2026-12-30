@@ -674,17 +674,59 @@
   .hz-spaces-drawer { display: none; align-items: center; gap: 3px; padding-left: 4px; border-left: 1px solid rgba(255,255,255,0.12); }
   .hz-spaces-bundle.open .hz-spaces-drawer { display: inline-flex; }
 
+  /* Live Animated Color Aura — Responsive to Browser Color, Gradient & Custom Image */
+  @keyframes statraLiveFlow {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+  }
+  @keyframes statraLiveBreathe {
+    0%, 100% { opacity: 0.34; transform: scale(1); }
+    50% { opacity: 0.56; transform: scale(1.04); }
+  }
+  #statra-live-aura {
+    position: fixed;
+    inset: -14%;
+    pointer-events: none;
+    z-index: 0;
+    background: var(--statra-live-grad, linear-gradient(135deg, color-mix(in srgb, var(--zen-accent) 42%, #0e1018) 0%, #0e111a 45%, color-mix(in srgb, var(--zen-accent) 32%, #111827) 100%));
+    background-size: 260% 260%;
+    filter: blur(28px) saturate(145%);
+    opacity: 0.42;
+    animation: statraLiveFlow 13s ease-in-out infinite, statraLiveBreathe 8.5s ease-in-out infinite;
+    transition: background 0.6s ease, opacity 0.45s ease;
+    will-change: background-position, opacity, transform;
+  }
+  #sidebar, #horiz-bar { position: relative; z-index: 1; }
+  body:not(.has-img-theme):not(.theme-multicolour):not(.zen-translucent-hover) #sidebar,
+  body:not(.has-img-theme):not(.theme-multicolour):not(.zen-translucent-hover) #horiz-bar {
+    background: color-mix(in srgb, var(--zen-accent) 9%, rgba(13, 15, 22, 0.72)) !important;
+  }
+
   /* Image Theme & Multicolour Browser Border/Frame */
   body.has-img-theme #sidebar, body.has-img-theme #horiz-bar {
-    background-image: linear-gradient(rgba(10,11,16,0.44), rgba(10,11,16,0.52)), var(--zen-img-bg) !important;
+    background-image: linear-gradient(rgba(10,11,16,0.38), rgba(10,11,16,0.48)), var(--zen-img-bg) !important;
     background-size: cover !important;
     background-position: center !important;
   }
+  body.has-img-theme.has-grad-img #sidebar, body.has-img-theme.has-grad-img #horiz-bar {
+    background-size: 100% 100%, 240% 240% !important;
+    animation: statraLiveFlow 13s ease-in-out infinite !important;
+  }
+  body.has-img-theme #statra-live-aura {
+    z-index: 2;
+    mix-blend-mode: screen;
+    opacity: 0.28;
+    filter: blur(24px) saturate(160%);
+  }
+  body.has-img-theme #sidebar > *, body.has-img-theme #horiz-bar > * { position: relative; z-index: 3; }
   body.has-img-theme #sidebar { border-right: 2px solid rgba(255,255,255,0.16); }
   body.has-img-theme #horiz-bar { border-bottom: 2px solid rgba(255,255,255,0.16); }
   body.theme-multicolour:not(.has-img-theme) #sidebar,
   body.theme-multicolour:not(.has-img-theme) #horiz-bar {
-    background: linear-gradient(135deg, rgba(236,72,153,0.32) 0%, rgba(139,92,246,0.34) 26%, rgba(56,189,248,0.28) 52%, rgba(16,185,129,0.26) 76%, rgba(245,158,11,0.28) 100%), #0e0f17 !important;
+    background: linear-gradient(135deg, rgba(236,72,153,0.34) 0%, rgba(139,92,246,0.36) 25%, rgba(56,189,248,0.30) 50%, rgba(16,185,129,0.28) 75%, rgba(245,158,11,0.30) 100%), #0e0f17 !important;
+    background-size: 260% 260%, 100% 100% !important;
+    animation: statraLiveFlow 12s ease-in-out infinite !important;
   }
 
   /* Translucent Floating Bar — ONLY active when hovering/peeking in Statra Mode */
@@ -704,6 +746,7 @@
 <style id="zen-mods-style"></style>
 </head>
 <body>
+  <div id="statra-live-aura"></div>
   <div id="load-bar"></div>
   <div id="gesture-pill"></div>
 
@@ -1727,13 +1770,75 @@
     } else if (IMG_MAP[itKey]) {
       imgBg = IMG_MAP[itKey];
     }
+    const isGradPreset = Boolean(itKey !== "custom" && IMG_MAP[itKey]);
     if (imgBg) {
       document.documentElement.style.setProperty("--zen-img-bg", imgBg);
       document.body.classList.add("has-img-theme");
+      document.body.classList.toggle("has-grad-img", isGradPreset);
     } else {
       document.documentElement.style.removeProperty("--zen-img-bg");
       document.body.classList.remove("has-img-theme");
+      document.body.classList.remove("has-grad-img");
     }
+    (function updateLiveAura() {
+      const rootStyle = document.documentElement.style;
+      const activeW = (state.workspaces || []).find(w => w.id === state.active_workspace) || (state.workspaces || [])[0] || { accent: "#8b5cf6" };
+      const acc = activeW.accent || "#8b5cf6";
+      if (itKey === "custom" && state.custom_image_theme) {
+        const srcUrl = state.custom_image_theme;
+        if (window.__STATRA_IMG_PAL_URL !== srcUrl) {
+          window.__STATRA_IMG_PAL_URL = srcUrl;
+          const im = new Image();
+          im.crossOrigin = "anonymous";
+          im.onload = () => {
+            try {
+              const cv = document.createElement("canvas");
+              cv.width = 24; cv.height = 24;
+              const ctx = cv.getContext("2d");
+              ctx.drawImage(im, 0, 0, 24, 24);
+              const d = ctx.getImageData(0, 0, 24, 24).data;
+              const buckets = [];
+              for (let i = 0; i < d.length; i += 4) {
+                const r = d[i], g = d[i+1], b = d[i+2], a = d[i+3];
+                if (a < 128) continue;
+                const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+                const sat = mx === 0 ? 0 : (mx - mn) / mx;
+                const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+                if (lum > 0.12 && lum < 0.92) {
+                  buckets.push({ r, g, b, score: sat * 2.2 + (1 - Math.abs(lum - 0.52)) });
+                }
+              }
+              buckets.sort((x, y) => y.score - x.score);
+              const pick = [];
+              for (const c of buckets) {
+                if (pick.every(p => Math.abs(p.r - c.r) + Math.abs(p.g - c.g) + Math.abs(p.b - c.b) > 75)) {
+                  pick.push(c);
+                  if (pick.length === 3) break;
+                }
+              }
+              while (pick.length < 3) pick.push(pick[0] || { r: 139, g: 92, b: 246 });
+              const c1 = `rgba(${pick[0].r},${pick[0].g},${pick[0].b},0.65)`;
+              const c2 = `rgba(${pick[1].r},${pick[1].g},${pick[1].b},0.55)`;
+              const c3 = `rgba(${pick[2].r},${pick[2].g},${pick[2].b},0.60)`;
+              window.__STATRA_IMG_PAL_GRAD = `linear-gradient(125deg, ${c1} 0%, ${c2} 50%, ${c3} 100%)`;
+              document.documentElement.style.setProperty("--statra-live-grad", window.__STATRA_IMG_PAL_GRAD);
+            } catch (_) {}
+          };
+          im.src = srcUrl;
+        }
+        if (window.__STATRA_IMG_PAL_GRAD) {
+          rootStyle.setProperty("--statra-live-grad", window.__STATRA_IMG_PAL_GRAD);
+        }
+      } else if (isGradPreset) {
+        rootStyle.setProperty("--statra-live-grad", IMG_MAP[itKey]);
+      } else if (state.theme_preset === "multicolour") {
+        rootStyle.setProperty("--statra-live-grad", IMG_MAP.multicolour);
+      } else if (state.custom_gradient_css && state.custom_gradient_css.trim()) {
+        rootStyle.setProperty("--statra-live-grad", state.custom_gradient_css.trim());
+      } else {
+        rootStyle.setProperty("--statra-live-grad", `linear-gradient(130deg, color-mix(in srgb, ${acc} 75%, #ec4899) 0%, ${acc} 48%, color-mix(in srgb, ${acc} 70%, #38bdf8) 100%)`);
+      }
+    })();
     const uiScale = Math.max(0.5, Math.min(2.0, (viv.ui_scale || 100) / 100));
     document.documentElement.style.zoom = uiScale.toFixed(2);
     document.documentElement.style.width = Math.abs(uiScale - 1) > 0.001 ? (100 / uiScale).toFixed(4) + "%" : "100%";

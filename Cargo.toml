@@ -1,6 +1,6 @@
 [package]
 name = "statra-browser"
-version = "0.76.668"
+version = "0.76.669"
 edition = "2021"
 description = "Statra — Pure-Rust desktop browser with Statra Shields, interactive extensions, smooth RAM optimization, and customizable themes"
 

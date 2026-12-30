@@ -2629,7 +2629,19 @@
 
     const frame = document.createElement('iframe');
     frame.src = payload.url;
-    frame.style.cssText = 'flex:1;width:100%;border:none;background:#1b1f2b;';
+    frame.allow = 'clipboard-read; clipboard-write';
+    frame.style.cssText = 'flex:1;width:100%;border:none;background:#151822;';
+
+    if (!window.__STATRA_EXT_MSG_WIRED) {
+      window.__STATRA_EXT_MSG_WIRED = true;
+      window.addEventListener('message', (ev) => {
+        if (ev && ev.data && ev.data.__statra_ext_nav && typeof ev.data.url === 'string') {
+          const bd = sh.querySelector('.statra-ext-pop-backdrop');
+          if (bd) bd.remove();
+          ipc({ cmd: 'new_tab', url: ev.data.url, private: false });
+        }
+      });
+    }
 
     btns.appendChild(mkH('↻', 'Reload popup', () => { frame.src = payload.url; }));
     btns.appendChild(mkH('⚙', 'Manage Extensions', () => { backdrop.remove(); ipc({ cmd: 'open_settings', section: 'ai_ext' }); }));

@@ -218,7 +218,7 @@ enum AppEvent {
     RemoveEssential { id: String },
     RenameFolder { id: String, name: String },
     DeleteFolder { id: String },
-    TabPreview { #[serde(default)] tab_id: u64, #[serde(default)] preview: String, #[serde(default)] preview_img: String },
+    TabPreview { #[serde(default)] tab_id: u64, #[serde(default)] preview: String, #[serde(default)] preview_img: String, #[serde(default)] title: String },
     SetTabLayout { layout: String },
     SetImageTheme { theme: String, #[serde(default)] custom_data: String },
     UpdateToolbar { toolbar: ToolbarConfig },
@@ -1189,7 +1189,7 @@ fn main() -> wry::Result<()> {
                                     });
                                     let fb3_ipc = spawn_proxy.clone();
                                     let fb3_load = spawn_proxy.clone();
-                                    let w = WebViewBuilder::new()
+                                    WebViewBuilder::new()
                                         .with_background_color(DARK_BG)
                                         .with_url(&upgraded)
                                         .with_bounds(Rect {
@@ -3484,7 +3484,7 @@ fn main() -> wry::Result<()> {
                         save_session = true;
                         needs_layout = false;
                     }
-                    AppEvent::TabPreview { tab_id, preview, preview_img } => {
+                    AppEvent::TabPreview { tab_id, preview, preview_img, title } => {
                         let id = if tab_id == 0 { state.active_tab.unwrap_or(0) } else { tab_id };
                         if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
                             if !preview.is_empty() {
@@ -3492,6 +3492,10 @@ fn main() -> wry::Result<()> {
                             }
                             if !preview_img.is_empty() {
                                 t.preview_img = preview_img;
+                            }
+                            let clean_t = title.trim();
+                            if !clean_t.is_empty() && !t.url.starts_with("statra://") && !t.url.starts_with("zen://") {
+                                t.title = clean_t.chars().take(120).collect();
                             }
                         }
                         needs_full_ui = false;

@@ -33,11 +33,17 @@
       .spot-url { color:#8b92a2; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
       .spot-badge { font-size:11px; color:#c4b5fd; background:rgba(139,92,246,0.18); border:1px solid rgba(139,92,246,0.35); border-radius:6px; padding:2px 7px; white-space:nowrap; }
 
-      .sw-bar { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(36,38,44,0.92); backdrop-filter:blur(18px); border:1px solid rgba(255,255,255,0.16); border-radius:20px; padding:18px 20px; display:flex; gap:16px; box-shadow:0 24px 80px rgba(0,0,0,0.72); pointer-events:auto; max-width:92vw; overflow-x:auto; }
-      .sw-card { width:196px; flex-shrink:0; display:flex; flex-direction:column; gap:8px; cursor:pointer; }
-      .sw-thumb { height:122px; border-radius:12px; background:linear-gradient(145deg,#191c24,#101218); border:2px solid rgba(255,255,255,0.12); padding:0; display:flex; flex-direction:column; justify-content:space-between; position:relative; overflow:hidden; transition:transform .12s, border-color .12s; }
-      .sw-img { width:100%; height:100%; object-fit:cover; display:block; }
-      .sw-fallback { padding:10px; height:100%; display:flex; flex-direction:column; justify-content:space-between; }
+      .sw-bar { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); background:rgba(18,20,28,0.94); backdrop-filter:blur(26px) saturate(165%); -webkit-backdrop-filter:blur(26px) saturate(165%); border:1px solid rgba(255,255,255,0.14); border-radius:20px; padding:16px 18px; display:flex; gap:14px; box-shadow:0 28px 84px rgba(0,0,0,0.8), inset 0 1px 0 rgba(255,255,255,0.08); pointer-events:auto; max-width:92vw; overflow-x:auto; }
+      .sw-card { width:224px; flex-shrink:0; display:flex; flex-direction:column; gap:8px; cursor:pointer; }
+      .sw-thumb { height:126px; border-radius:12px; background:linear-gradient(145deg,#191d27,#0f1219); border:2px solid rgba(255,255,255,0.11); padding:0; display:flex; flex-direction:column; justify-content:center; align-items:center; position:relative; overflow:hidden; transition:transform .14s ease, border-color .14s ease, box-shadow .14s ease; }
+      .sw-card:hover .sw-thumb { border-color:rgba(255,255,255,0.28); transform:translateY(-1px); }
+      .sw-img-bg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; filter:blur(16px) brightness(0.76) saturate(1.18); transform:scale(1.14); pointer-events:none; }
+      .sw-img-fg { position:relative; z-index:1; width:100%; height:100%; object-fit:contain; display:block; }
+      .sw-img { position:relative; z-index:1; width:100%; height:100%; object-fit:cover; object-position:top center; display:block; }
+      .sw-fallback { width:100%; height:100%; padding:12px 14px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; text-align:center; background:radial-gradient(circle at 50% 25%, rgba(56,189,248,0.14), rgba(16,18,26,0.96) 72%); box-sizing:border-box; }
+      .sw-fb-ic { width:38px; height:38px; border-radius:11px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); display:flex; align-items:center; justify-content:center; font-size:19px; font-weight:700; color:#e5e7eb; flex-shrink:0; overflow:hidden; }
+      .sw-fb-ic img { width:24px; height:24px; object-fit:contain; border-radius:5px; }
+      .sw-fb-badge { font-size:10px; color:#93c5fd; background:rgba(56,189,248,0.14); border:1px solid rgba(56,189,248,0.28); border-radius:99px; padding:1.5px 8px; max-width:92%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       
       .bm-hover-card { position:fixed; top:10px; right:14px; width:280px; max-height:380px; overflow-y:auto; background:rgba(20,19,24,0.97); backdrop-filter:blur(22px); border:1px solid rgba(255,255,255,0.13); border-radius:16px; padding:10px; box-shadow:0 24px 70px rgba(0,0,0,0.82); pointer-events:auto; color:#f3f4f6; animation:fadeIn .14s ease; }
       .bm-hc-head { display:flex; align-items:center; justify-content:space-between; padding:2px 6px 8px; border-bottom:1px solid rgba(255,255,255,0.08); margin-bottom:6px; font-size:12px; font-weight:600; color:#d1d5db; }
@@ -87,13 +93,16 @@
       .am-zoom { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; }
       .am-zbtn { background:rgba(255,255,255,0.08); border:none; color:#fff; width:26px; height:24px; border-radius:6px; cursor:pointer; font-size:14px; }
       .am-zbtn:hover { background:rgba(255,255,255,0.16); }
-      .sw-card.active .sw-thumb { border-color:#60a5fa; transform:scale(1.03); box-shadow:0 0 0 3px rgba(96,165,250,0.22); }
-      .sw-card.unloaded .sw-thumb { opacity:0.55; filter:grayscale(0.75); }
-      .sw-host { font-size:11px; color:#9ca3af; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .sw-preview-txt { font-size:12px; color:#e5e7eb; line-height:1.35; overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
-      .sw-foot { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-      .sw-label { font-size:12.5px; font-weight:600; color:#f9fafb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .sw-icon { width:20px; height:20px; border-radius:5px; flex-shrink:0; }
+      .sw-card.active .sw-thumb { border-color:#38bdf8; transform:scale(1.025); box-shadow:0 0 0 3px rgba(56,189,248,0.24), 0 10px 26px rgba(0,0,0,0.45); }
+      .sw-card.unloaded .sw-thumb { opacity:0.62; filter:grayscale(0.55); }
+      .sw-host { font-size:10.5px; color:#9ca3af; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+      .sw-preview-txt { font-size:12px; font-weight:600; color:#f3f4f6; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; max-width:100%; }
+      .sw-foot { display:flex; align-items:center; gap:8px; padding:0 2px; min-width:0; }
+      .sw-foot-meta { display:flex; flex-direction:column; min-width:0; flex:1; gap:1px; }
+      .sw-label { font-size:12.2px; font-weight:600; color:#f9fafb; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.25; }
+      .sw-subhost { font-size:10.5px; color:#8b95a7; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2; }
+      .sw-icon { width:18px; height:18px; border-radius:5px; flex-shrink:0; object-fit:contain; }
+      .sw-icon-txt { width:18px; height:18px; border-radius:5px; flex-shrink:0; background:rgba(255,255,255,0.1); display:flex; align-items:center; justify-content:center; font-size:11px; color:#e5e7eb; font-weight:700; }
 
       .ctx { position:fixed; min-width:236px; background:rgba(15,17,24,0.93); backdrop-filter:blur(26px) saturate(165%); -webkit-backdrop-filter:blur(26px) saturate(165%); border:1px solid rgba(255,255,255,0.13); border-radius:14px; padding:6px; box-shadow:0 24px 60px rgba(0,0,0,0.78), inset 0 1px 0 rgba(255,255,255,0.08); pointer-events:auto; color:#e5e7eb; font-size:12.8px; animation:ctxPop .13s cubic-bezier(0.22,1,0.36,1); }
       @keyframes ctxPop { from { opacity:0; transform:translateY(-4px) scale(0.97); } to { opacity:1; transform:translateY(0) scale(1); } }
@@ -290,43 +299,159 @@
     switcherOpen = true;
     const bar = document.createElement('div');
     bar.className = 'sw-bar';
+
+    function internalMeta(u, title) {
+      const low = String(u || '').toLowerCase();
+      if (low.startsWith('statra://settings') || low.startsWith('zen://settings')) return { emoji: '⚙️', title: 'Statra Settings', badge: 'statra://settings' };
+      if (low.startsWith('statra://history') || low.startsWith('zen://history')) return { emoji: '🕒', title: 'History', badge: 'statra://history' };
+      if (low.startsWith('statra://downloads') || low.startsWith('zen://downloads')) return { emoji: '⬇️', title: 'Downloads', badge: 'statra://downloads' };
+      if (low.startsWith('statra://bookmarks') || low.startsWith('zen://bookmarks')) return { emoji: '⭐', title: 'Bookmarks', badge: 'statra://bookmarks' };
+      if (low.startsWith('statra://') || low.startsWith('zen://') || low === 'about:blank' || !low) return { emoji: '✨', title: title || 'New Tab', badge: 'statra://newtab' };
+      return null;
+    }
+
+    function smartTitle(t, host) {
+      const raw = String(t.title || '').trim();
+      const bareHost = String(host || '').replace(/^www\./, '');
+      const rawClean = raw.replace(/^www\./, '');
+      if (raw && rawClean.toLowerCase() !== bareHost.toLowerCase() && raw.toLowerCase() !== 'about:blank') {
+        return raw;
+      }
+      try {
+        const u = new URL(t.url);
+        const segs = u.pathname.split('/').filter(Boolean);
+        if (segs.length >= 2) return decodeURIComponent(segs[0] + '/' + segs[1]);
+        if (segs.length === 1) return decodeURIComponent(segs[0]);
+      } catch (_) {}
+      return raw || bareHost || 'Tab';
+    }
+
+    function buildFallback(thumb, opts) {
+      while (thumb.firstChild) thumb.removeChild(thumb.firstChild);
+      const fb = document.createElement('div');
+      fb.className = 'sw-fallback';
+      const icBox = document.createElement('div');
+      icBox.className = 'sw-fb-ic';
+      if (opts.emoji) {
+        icBox.textContent = opts.emoji;
+      } else if (opts.fav) {
+        const fi = document.createElement('img');
+        fi.referrerPolicy = 'no-referrer';
+        fi.src = opts.fav;
+        fi.onerror = () => {
+          fi.remove();
+          icBox.textContent = (opts.monogram || '🌐').toUpperCase();
+        };
+        icBox.appendChild(fi);
+      } else {
+        icBox.textContent = (opts.monogram || '🌐').toUpperCase();
+      }
+      const pt = document.createElement('div');
+      pt.className = 'sw-preview-txt';
+      pt.textContent = opts.title || 'Tab';
+      const bd = document.createElement('div');
+      bd.className = 'sw-fb-badge';
+      bd.textContent = opts.badge || opts.host || 'statra';
+      fb.appendChild(icBox);
+      fb.appendChild(pt);
+      fb.appendChild(bd);
+      thumb.appendChild(fb);
+    }
+
     (tabs || []).forEach((t, i) => {
-      let h = t.url || '';
-      try { h = new URL(t.url).hostname; } catch (_) {}
+      let host = '';
+      try { host = new URL(t.url).hostname.replace(/^www\./, ''); } catch (_) {}
+      const intMeta = internalMeta(t.url, t.title);
+      const displayTitle = intMeta ? intMeta.title : smartTitle(t, host);
+      const displaySub = intMeta ? intMeta.badge : (host + (t.unloaded ? ' · Unloaded' : ''));
+      const fav = intMeta ? '' : favUrl(t.url);
+      const monogram = (displayTitle || host || 'S').trim().charAt(0) || 'S';
+
       const card = document.createElement('div');
       card.className = 'sw-card' + (i === activeIdx ? ' active' : '') + (t.unloaded ? ' unloaded' : '');
       const thumb = document.createElement('div');
       thumb.className = 'sw-thumb';
-      if (t.preview_img || t.preview) {
-        const im = document.createElement('img');
-        im.className = 'sw-img';
-        im.src = t.preview_img || t.preview;
-        im.onerror = () => { im.style.display = 'none'; };
-        thumb.appendChild(im);
-      } else {
-        const fb = document.createElement('div');
-        fb.className = 'sw-fallback';
-        const hs = document.createElement('div');
-        hs.className = 'sw-host';
-        hs.textContent = h + (t.unloaded ? ' · Unloaded' : '');
-        const pt = document.createElement('div');
-        pt.className = 'sw-preview-txt';
-        pt.textContent = t.title || t.url || 'New Tab';
-        fb.appendChild(hs);
-        fb.appendChild(pt);
-        thumb.appendChild(fb);
+
+      const fbOpts = {
+        emoji: intMeta ? intMeta.emoji : '',
+        fav,
+        monogram,
+        title: displayTitle,
+        host,
+        badge: intMeta ? intMeta.badge : (t.unloaded ? (host + ' · Unloaded') : host)
+      };
+
+      function showCanvasOrFallback() {
+        while (thumb.firstChild) thumb.removeChild(thumb.firstChild);
+        if (t.preview && !intMeta) {
+          const cv = document.createElement('img');
+          cv.className = 'sw-img';
+          cv.src = t.preview;
+          cv.onerror = () => buildFallback(thumb, fbOpts);
+          thumb.appendChild(cv);
+        } else {
+          buildFallback(thumb, fbOpts);
+        }
       }
+
+      if (intMeta) {
+        buildFallback(thumb, fbOpts);
+      } else if (t.preview_img) {
+        const bg = document.createElement('img');
+        bg.className = 'sw-img-bg';
+        bg.referrerPolicy = 'no-referrer';
+        bg.src = t.preview_img;
+        bg.onerror = () => { bg.style.display = 'none'; };
+
+        const fg = document.createElement('img');
+        fg.className = 'sw-img-fg';
+        fg.referrerPolicy = 'no-referrer';
+        fg.src = t.preview_img;
+        fg.onerror = () => showCanvasOrFallback();
+
+        thumb.appendChild(bg);
+        thumb.appendChild(fg);
+      } else {
+        showCanvasOrFallback();
+      }
+
       const foot = document.createElement('div');
       foot.className = 'sw-foot';
+      if (intMeta) {
+        const icoTxt = document.createElement('span');
+        icoTxt.className = 'sw-icon-txt';
+        icoTxt.textContent = intMeta.emoji;
+        foot.appendChild(icoTxt);
+      } else if (fav) {
+        const ico = document.createElement('img');
+        ico.className = 'sw-icon';
+        ico.referrerPolicy = 'no-referrer';
+        ico.src = fav;
+        ico.onerror = () => {
+          const rep = document.createElement('span');
+          rep.className = 'sw-icon-txt';
+          rep.textContent = monogram.toUpperCase();
+          ico.replaceWith(rep);
+        };
+        foot.appendChild(ico);
+      } else {
+        const icoTxt = document.createElement('span');
+        icoTxt.className = 'sw-icon-txt';
+        icoTxt.textContent = monogram.toUpperCase();
+        foot.appendChild(icoTxt);
+      }
+      const meta = document.createElement('div');
+      meta.className = 'sw-foot-meta';
       const lbl = document.createElement('span');
       lbl.className = 'sw-label';
-      lbl.textContent = t.title || 'Tab';
-      const ico = document.createElement('img');
-      ico.className = 'sw-icon';
-      ico.src = favUrl(t.url);
-      ico.onerror = () => { ico.style.display = 'none'; };
-      foot.appendChild(lbl);
-      foot.appendChild(ico);
+      lbl.textContent = displayTitle;
+      const sub = document.createElement('span');
+      sub.className = 'sw-subhost';
+      sub.textContent = displaySub;
+      meta.appendChild(lbl);
+      meta.appendChild(sub);
+      foot.appendChild(meta);
+
       card.appendChild(thumb);
       card.appendChild(foot);
       card.onclick = () => {
@@ -2675,79 +2800,88 @@
 
   function capturePagePreview() {
     try {
+      // Internal statra:// pages load via about:blank and render dedicated native cards in the switcher
+      if (!location.hostname || location.href === 'about:blank') return;
       const heroUrl = findHeroImageUrl();
+      const pageTitle = String(document.title || '').trim().slice(0, 120);
 
       // Always render a guaranteed-untainted live miniature layout snapshot of the page
       const c = document.createElement('canvas');
       c.width = 320;
-      c.height = 190;
+      c.height = 180;
       const ctx = c.getContext('2d');
       const bodyStyle = document.body ? getComputedStyle(document.body) : null;
-      let bg = (bodyStyle && bodyStyle.backgroundColor) || '#14161e';
-      if (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') bg = '#14161e';
-      const fg = (bodyStyle && bodyStyle.color) || '#e5e7eb';
+      let bg = (bodyStyle && bodyStyle.backgroundColor) || '#141720';
+      if (bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') bg = '#141720';
+      let isDarkBg = true;
+      const rgb = bg.match(/\d+/g);
+      if (rgb && rgb.length >= 3) {
+        const lum = (0.299 * Number(rgb[0]) + 0.587 * Number(rgb[1]) + 0.114 * Number(rgb[2]));
+        isDarkBg = lum < 140;
+      }
+      const fg = isDarkBg ? '#f3f4f6' : '#111827';
+      const muted = isDarkBg ? 'rgba(229,231,235,0.72)' : 'rgba(31,41,55,0.75)';
 
       ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, 320, 190);
+      ctx.fillRect(0, 0, 320, 180);
 
       // Draw miniature top navigation bar from real header/nav
       const headerEl = document.querySelector('header, nav, .page-head');
       const hBg = headerEl ? getComputedStyle(headerEl).backgroundColor : '';
-      ctx.fillStyle = (hBg && hBg !== 'rgba(0, 0, 0, 0)' && hBg !== 'transparent') ? hBg : 'rgba(128,128,128,0.18)';
-      ctx.fillRect(0, 0, 320, 26);
+      ctx.fillStyle = (hBg && hBg !== 'rgba(0, 0, 0, 0)' && hBg !== 'transparent') ? hBg : (isDarkBg ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)');
+      ctx.fillRect(0, 0, 320, 24);
 
       // Draw subtle miniature UI cards/blocks matching visible page sections
-      const blocks = Array.from(document.querySelectorAll('main, article, section, .card, ytd-video-renderer, .g')).slice(0, 4);
+      const blocks = Array.from(document.querySelectorAll('main, article, section, .card, ytd-video-renderer, .g')).slice(0, 3);
       blocks.forEach((b, idx) => {
         const r = b.getBoundingClientRect();
         if (r.width > 60 && r.height > 20) {
-          const sx = Math.max(8, Math.min(240, (r.left / Math.max(1, window.innerWidth)) * 320));
-          const sy = Math.max(32, Math.min(150, 32 + idx * 34));
-          const sw = Math.min(304 - sx, Math.max(80, (r.width / Math.max(1, window.innerWidth)) * 300));
-          ctx.fillStyle = 'rgba(128,128,128,0.14)';
+          const sx = Math.max(10, Math.min(230, (r.left / Math.max(1, window.innerWidth)) * 320));
+          const sy = Math.max(32, Math.min(130, 32 + idx * 34));
+          const sw = Math.min(300 - sx, Math.max(90, (r.width / Math.max(1, window.innerWidth)) * 296));
+          ctx.fillStyle = isDarkBg ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
           ctx.fillRect(sx, sy, sw, 26);
         }
       });
 
-      // Render real H1 / title + real visible body text snippet
-      const h1El = document.querySelector('h1, h2, .clock');
-      const titleLine = String((h1El && h1El.textContent) || document.title || location.hostname || 'Tab')
-        .trim().replace(/\s+/g, ' ').slice(0, 36);
+      // Render real H1 / title + real visible body text snippet (innerText avoids hidden script/style noise)
+      const h1El = document.querySelector('h1, h2');
+      const titleLine = String((h1El && h1El.innerText) || pageTitle || location.hostname || 'Tab')
+        .trim().replace(/\s+/g, ' ').slice(0, 34);
       ctx.fillStyle = fg;
       ctx.font = 'bold 14px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(titleLine, 12, 52);
+      ctx.fillText(titleLine, 12, 48);
 
-      const snippet = ((document.body && document.body.textContent) || '')
-        .trim().replace(/\s+/g, ' ').slice(0, 150);
+      const rawText = (document.body && (document.body.innerText || document.body.textContent)) || '';
+      const snippet = rawText.trim().replace(/\s+/g, ' ').slice(0, 160);
+      ctx.fillStyle = muted;
       ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.globalAlpha = 0.78;
-      let line = '', y = 76;
+      let line = '', y = 72;
       for (const w of snippet.split(' ')) {
         if ((line + ' ' + w).length > 42) {
           ctx.fillText(line, 12, y);
           line = w;
           y += 16;
-          if (y > 160) break;
+          if (y > 148) break;
         } else {
           line = line ? line + ' ' + w : w;
         }
       }
-      if (line && y <= 160) ctx.fillText(line, 12, y);
-      ctx.globalAlpha = 1;
+      if (line && y <= 148) ctx.fillText(line, 12, y);
 
       // Bottom host strip
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillRect(0, 166, 320, 24);
-      ctx.fillStyle = '#d1d5db';
+      ctx.fillStyle = isDarkBg ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(0, 156, 320, 24);
+      ctx.fillStyle = isDarkBg ? '#cbd5e1' : '#374151';
       ctx.font = '10.5px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText((location.hostname || location.href || 'zen').slice(0, 38), 12, 181);
+      ctx.fillText(location.hostname.replace(/^www\./, '').slice(0, 38), 12, 171);
 
-      const sig = (document.title || '') + '|' + (heroUrl || '') + '|' + titleLine;
+      const sig = pageTitle + '|' + (heroUrl || '') + '|' + titleLine + '|' + snippet.slice(0, 32);
       if (window.__zenLastPreviewSig === sig) return;
       window.__zenLastPreviewSig = sig;
       if (document.visibilityState !== 'visible') return;
-      const dataUrl = c.toDataURL('image/jpeg', 0.42);
-      ipc({ cmd: 'tab_preview', preview: dataUrl || '', preview_img: heroUrl || '' });
+      const dataUrl = c.toDataURL('image/jpeg', 0.52);
+      ipc({ cmd: 'tab_preview', preview: dataUrl || '', preview_img: heroUrl || '', title: pageTitle });
     } catch (_) {}
   }
 

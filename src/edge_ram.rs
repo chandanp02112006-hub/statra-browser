@@ -342,3 +342,34 @@ pub fn get_browser_ram_stats() -> (f64, usize) {
         (0.0, 1)
     }
 }
+
+#[cfg(target_os = "windows")]
+pub fn is_window_foreground(hwnd: isize) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> isize;
+    }
+    if hwnd == 0 {
+        return false;
+    }
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_window_foreground(_hwnd: isize) -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_vk_down(vk: i32) -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetAsyncKeyState(v_key: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_vk_down(_vk: i32) -> bool {
+    false
+}

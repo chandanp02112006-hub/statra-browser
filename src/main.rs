@@ -198,7 +198,7 @@ enum AppEvent {
     TabAudio { #[serde(default)] tab_id: u64, playing: bool },
     PageStarted { tab_id: u64, #[serde(default)] url: String },
     PageLoaded { tab_id: u64 },
-    DownloadStarted { filename: String, url: String, path: String },
+    DownloadStarted { #[serde(default)] tab_id: u64, filename: String, url: String, path: String },
     DownloadCompleted { url: String, success: bool },
     OpenExtPanel,
     ToggleExtension { id: String },
@@ -703,7 +703,61 @@ fn main() -> wry::Result<()> {
     #[cfg(target_os = "windows")]
     {
         use tao::platform::windows::WindowExtWindows;
-        edge_ram::set_dark_window_brush(window.hwnd() as isize);
+        let main_hwnd_raw = window.hwnd() as isize;
+        edge_ram::set_dark_window_brush(main_hwnd_raw);
+        let hk_proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let mut prev_w = false;
+            let mut prev_t = false;
+            let mut prev_l = false;
+            let mut prev_tab = false;
+            let mut prev_ctrl = false;
+            loop {
+                std::thread::sleep(Duration::from_millis(25));
+                if !edge_ram::is_window_foreground(main_hwnd_raw) {
+                    prev_w = false;
+                    prev_t = false;
+                    prev_l = false;
+                    prev_tab = false;
+                    prev_ctrl = false;
+                    continue;
+                }
+                let ctrl = edge_ram::is_vk_down(0x11);
+                let alt = edge_ram::is_vk_down(0x12);
+                let shift = edge_ram::is_vk_down(0x10);
+                let w = edge_ram::is_vk_down(0x57);
+                let t = edge_ram::is_vk_down(0x54);
+                let l = edge_ram::is_vk_down(0x4C);
+                let tab = edge_ram::is_vk_down(0x09);
+
+                if prev_ctrl && !ctrl {
+                    let _ = hk_proxy.send_event(AppEvent::CommitSwitcher);
+                }
+                if ctrl && !alt {
+                    if w && !prev_w && !shift {
+                        let _ = hk_proxy.send_event(AppEvent::CloseActiveTab);
+                    }
+                    if t && !prev_t {
+                        if shift {
+                            let _ = hk_proxy.send_event(AppEvent::ReopenClosedTab);
+                        } else {
+                            let _ = hk_proxy.send_event(AppEvent::OpenSpotlight { new_tab: true });
+                        }
+                    }
+                    if l && !prev_l && !shift {
+                        let _ = hk_proxy.send_event(AppEvent::OpenSpotlight { new_tab: false });
+                    }
+                    if tab && !prev_tab {
+                        let _ = hk_proxy.send_event(AppEvent::CycleSwitcher);
+                    }
+                }
+                prev_w = w;
+                prev_t = t;
+                prev_l = l;
+                prev_tab = tab;
+                prev_ctrl = ctrl;
+            }
+        });
     }
 
     #[cfg(target_os = "linux")]
@@ -924,6 +978,11 @@ fn main() -> wry::Result<()> {
 
     let mut switcher_active = false;
     let mut win_ctrl_down = false;
+    let mut pending_dl_close: HashMap<String, u64> = HashMap::new();
+    let mut last_close_tab_at = Instant::now() - Duration::from_secs(5);
+    let mut last_reopen_tab_at = Instant::now() - Duration::from_secs(5);
+    let mut last_spotlight_at = Instant::now() - Duration::from_secs(5);
+    let mut last_cycle_at = Instant::now() - Duration::from_secs(5);
     let mut win_alt_down = false;
     let mut window_fullscreen = false;
     let mut page_fullscreen = false;
@@ -1207,6 +1266,7 @@ fn main() -> wry::Result<()> {
                 }
                 *dest = target.clone();
                 let _ = dl_start_proxy.send_event(AppEvent::DownloadStarted {
+                    tab_id,
                     filename: clean,
                     url,
                     path: target.to_string_lossy().to_string(),
@@ -1603,6 +1663,12 @@ fn main() -> wry::Result<()> {
                     KeyCode::KeyT if pressed && win_ctrl_down && !win_alt_down => {
                         let _ = proxy.send_event(AppEvent::OpenSpotlight { new_tab: true });
                     }
+                    KeyCode::KeyW if pressed && win_ctrl_down && !win_alt_down => {
+                        let _ = proxy.send_event(AppEvent::CloseActiveTab);
+                    }
+                    KeyCode::KeyR if pressed && win_ctrl_down && !win_alt_down => {
+                        let _ = proxy.send_event(AppEvent::Reload);
+                    }
                     _ => {}
                 }
             }
@@ -1738,6 +1804,11 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::OpenSpotlight { new_tab } => {
+                        if last_spotlight_at.elapsed() < Duration::from_millis(180) {
+                            needs_full_ui = false;
+                            needs_layout = false;
+                        } else {
+                        last_spotlight_at = Instant::now();
                         let mut items: Vec<serde_json::Value> = Vec::new();
                         let mut seen = std::collections::HashSet::new();
                         for t in state.workspace_tabs() {
@@ -1841,6 +1912,7 @@ fn main() -> wry::Result<()> {
                             needs_full_ui = false;
                             needs_layout = false;
                         }
+                        }
                     }
                     AppEvent::OpenIncognitoWindow => {
                         if let Ok(exe) = std::env::current_exe() {
@@ -1850,6 +1922,8 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::CycleSwitcher => {
+                        if last_cycle_at.elapsed() >= Duration::from_millis(90) {
+                        last_cycle_at = Instant::now();
                         let mru = state.mru_filtered_tabs(
                             storage.data.cycle_other_spaces,
                             storage.data.cycle_unloaded_tabs,
@@ -1881,6 +1955,7 @@ fn main() -> wry::Result<()> {
                         }
                         needs_full_ui = false;
                         needs_layout = false;
+                        }
                     }
                     AppEvent::CommitSwitcher => {
                         if switcher_active {
@@ -2093,6 +2168,11 @@ fn main() -> wry::Result<()> {
                         save_session = true;
                     }
                     AppEvent::ReopenClosedTab => {
+                        if last_reopen_tab_at.elapsed() < Duration::from_millis(200) {
+                            needs_full_ui = false;
+                            needs_layout = false;
+                        } else {
+                        last_reopen_tab_at = Instant::now();
                         if let Some(last) = state.closed_tabs.pop() {
                             let pkey = profile_key_for(&state, &last.workspace_id);
                             let cfg = storage.shield_for(&extract_host(&last.url));
@@ -2111,6 +2191,7 @@ fn main() -> wry::Result<()> {
                                 tab_views.insert(tab.id, wv);
                             }
                             save_session = true;
+                        }
                         }
                     }
                     AppEvent::ClearWorkspaceTabs => {
@@ -3256,22 +3337,89 @@ fn main() -> wry::Result<()> {
                             }
                         }
                     }
-                    AppEvent::DownloadStarted { filename, url, path } => {
+                    AppEvent::DownloadStarted { tab_id, filename, url, path } => {
                         state.downloading_active = true;
                         let fname_toast = filename.clone();
+                        let path_toast = path.clone();
+                        let url_low = url.to_ascii_lowercase();
+                        let is_blank_dl_tab = tab_id != 0
+                            && state.tabs.len() > 1
+                            && state.tabs.iter().find(|t| t.id == tab_id).map(|t| {
+                                let tu = t.url.to_ascii_lowercase();
+                                t.loading
+                                    || tu.contains("contribution.usercontent.google.com")
+                                    || tu == url_low
+                                    || tu.ends_with(".zip")
+                                    || tu.ends_with(".exe")
+                                    || tu.ends_with(".msi")
+                                    || tu.ends_with(".dmg")
+                                    || tu.ends_with(".appimage")
+                            }).unwrap_or(false);
+                        if is_blank_dl_tab {
+                            pending_dl_close.insert(url.clone(), tab_id);
+                            if state.active_tab == Some(tab_id) {
+                                let prev_id = state
+                                    .mru_order
+                                    .iter()
+                                    .rev()
+                                    .copied()
+                                    .find(|&id| id != tab_id && state.tabs.iter().any(|t| t.id == id))
+                                    .or_else(|| state.workspace_tabs().iter().find(|t| t.id != tab_id).map(|t| t.id))
+                                    .or_else(|| state.tabs.iter().find(|t| t.id != tab_id).map(|t| t.id));
+                                if let Some(pid) = prev_id {
+                                    state.active_tab = Some(pid);
+                                    state.touch_mru(pid);
+                                    if let Some(wv) = tab_views.get(&pid) {
+                                        let _ = wv.focus();
+                                    }
+                                    needs_layout = true;
+                                    needs_full_ui = true;
+                                }
+                            }
+                        }
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                        let _ = sidebar.evaluate_script("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM();");
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                if let (Ok(tj), Ok(mj)) = (
-                                    serde_json::to_string("Download Started"),
-                                    serde_json::to_string(&format!("Saving {fname_toast} to Downloads…")),
-                                ) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({tj},{mj});"));
-                                }
+                                let info = serde_json::json!({
+                                    "state": "downloading",
+                                    "filename": fname_toast,
+                                    "path": path_toast
+                                });
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                             }
                         }
                     }
                     AppEvent::DownloadCompleted { url, success } => {
+                        if let Some(dl_tab_id) = pending_dl_close.remove(&url) {
+                            if state.tabs.len() > 1 && state.tabs.iter().any(|t| t.id == dl_tab_id) {
+                                state.tabs.retain(|t| t.id != dl_tab_id);
+                                state.mru_order.retain(|&id| id != dl_tab_id);
+                                tab_views.remove(&dl_tab_id);
+                                if state.split_tab == Some(dl_tab_id) {
+                                    state.split_tab = None;
+                                }
+                                if state.active_tab == Some(dl_tab_id) {
+                                    let next_id = state
+                                        .mru_order
+                                        .iter()
+                                        .rev()
+                                        .copied()
+                                        .find(|&id| state.tabs.iter().any(|t| t.id == id))
+                                        .or_else(|| state.workspace_tabs().first().map(|t| t.id))
+                                        .or_else(|| state.tabs.first().map(|t| t.id));
+                                    state.active_tab = next_id;
+                                    if let Some(nid) = next_id {
+                                        if let Some(wv) = tab_views.get(&nid) {
+                                            let _ = wv.focus();
+                                        }
+                                    }
+                                }
+                                needs_layout = true;
+                                needs_full_ui = true;
+                                save_session = true;
+                            }
+                        }
                         let mut auto_ext_path: Option<String> = None;
                         let mut fallback_job: Option<(String, String, bool)> = None;
                         let mut done_name = String::from("File");
@@ -3835,8 +3983,11 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::CloseActiveTab => {
-                        if let Some(id) = state.active_tab {
-                            let _ = proxy.send_event(AppEvent::CloseTab { id });
+                        if last_close_tab_at.elapsed() >= Duration::from_millis(200) {
+                            last_close_tab_at = Instant::now();
+                            if let Some(id) = state.active_tab {
+                                let _ = proxy.send_event(AppEvent::CloseTab { id });
+                            }
                         }
                         needs_full_ui = false;
                         needs_layout = false;

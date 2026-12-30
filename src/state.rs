@@ -530,11 +530,13 @@ pub fn local_path_to_file_url(raw: &str) -> Option<String> {
     } else {
         cleaned.to_string()
     };
-    let stripped = resolved
-        .strip_prefix("\\\\?\\UNC\\")
-        .map(|s| format!("//{s}"))
-        .or_else(|| resolved.strip_prefix("\\\\?\\").map(|s| s.to_string()))
-        .unwrap_or(resolved);
+    let stripped = if let Some(s) = resolved.strip_prefix("\\\\?\\UNC\\") {
+        format!("//{s}")
+    } else if let Some(s) = resolved.strip_prefix("\\\\?\\") {
+        s.to_string()
+    } else {
+        resolved
+    };
     let slashed = stripped.replace('\\', "/");
     let mut encoded = String::with_capacity(slashed.len() + 16);
     for ch in slashed.chars() {

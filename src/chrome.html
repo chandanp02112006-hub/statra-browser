@@ -550,8 +550,10 @@
     min-width: 26px;
   }
 
+  body:not(.layout-horizontal) #horiz-bar,
+  body:not(.layout-horizontal) #hz-win-ctrls { display: none !important; pointer-events: none !important; }
   /* Ultra-Compact Single-Row Horizontal Bar: Left=Tabs, Center=Search Bar, Right=Tools + Top-Right Window Controls */
-  body.density-single #horiz-bar {
+  body.layout-horizontal.density-single #horiz-bar {
     display: grid !important;
     grid-template-columns: minmax(150px, 1fr) minmax(240px, 460px) minmax(150px, 1fr);
     align-items: center; gap: 8px; padding: 3px 104px 3px 8px;
@@ -565,8 +567,21 @@
   body.density-single .hz-url-wrap input { font-size: 11.5px; }
   body.density-single .hz-tab { height: 27px; padding: 0 8px; font-size: 11.5px; min-width: 72px; max-width: 165px; background: rgba(255,255,255,0.035); }
   body.density-single .icon-btn { width: 24px; height: 24px; font-size: 11.5px; }
-  body.density-single #sidebar { padding: 5px 6px; gap: 3px; }
-  body.density-single .tab-item { padding: 3.5px 6px; font-size: 11.5px; }
+  body.density-single #sidebar { padding: 4px 5px; gap: 3px; }
+  body.density-single .nav-row .icon-btn { height: 21px; font-size: 12px !important; }
+  body.density-single #url-row { padding: 2px 6px; }
+  body.density-single #url-input { font-size: 11px; }
+  body.density-single .ess-btn { height: 30px; }
+  body.density-single .space-header { padding: 2px 4px; font-size: 12px; }
+  body.density-single .new-tab-btn, body.density-single .private-btn { padding: 4px 7px; font-size: 11px; }
+  body.density-single .tab-item { padding: 3px 6px; font-size: 11px; gap: 5px; }
+  body.density-single .bottom-bar { padding-top: 3px; }
+  body.density-compact .space-header { padding: 3px 5px; font-size: 12.5px; }
+  body.density-spacious .ess-btn { height: 48px; }
+  body.density-spacious .space-header { padding: 7px 8px; font-size: 15px; }
+  body.density-spacious .new-tab-btn, body.density-spacious .private-btn { padding: 9px 12px; font-size: 13.5px; }
+  body.density-spacious #url-row { padding: 7px 10px; }
+  body.density-spacious #url-input { font-size: 13.5px; }
 
   body.density-spacious #horiz-bar { padding: 6px 12px 7px; }
   body.density-spacious .hz-row1 { height: 40px; min-height: 40px; gap: 8px; }
@@ -1569,6 +1584,11 @@
     document.body.classList.toggle("density-single", viv.ui_density === "single");
     document.body.classList.toggle("density-compact", viv.ui_density === "compact");
     document.body.classList.toggle("density-spacious", viv.ui_density === "spacious");
+    const uiZoom = (typeof viv.ui_zoom === "number" && isFinite(viv.ui_zoom) && viv.ui_zoom >= 0.8 && viv.ui_zoom <= 1.35) ? viv.ui_zoom : 1.0;
+    const sbEl = document.getElementById("sidebar");
+    const hzEl = document.getElementById("horiz-bar");
+    if (sbEl) sbEl.style.zoom = String(uiZoom);
+    if (hzEl) hzEl.style.zoom = String(uiZoom);
     document.body.classList.toggle("hide-tab-close", viv.show_tab_close_button === false);
     const isMinimal = Boolean(viv.minimal_mode);
     document.body.classList.toggle("minimal-mode", isMinimal);

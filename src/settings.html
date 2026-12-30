@@ -259,7 +259,10 @@
   .st-sel-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
   .st-sel-chev { width: 14px; height: 14px; flex-shrink: 0; opacity: 0.72; transition: transform .16s ease; }
   .st-sel.open .st-sel-chev { transform: rotate(180deg); opacity: 1; }
-  .st-sel-menu {
+  .st-sel-menu::-webkit-scrollbar { width: 6px; }
+.st-sel-menu::-webkit-scrollbar-track { background: transparent; }
+.st-sel-menu::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 99px; }
+.st-sel-menu { overscroll-behavior: contain; max-height: min(340px, 62vh) !important; overflow-y: auto !important; 
     position: fixed; z-index: 9999; min-width: 210px; max-height: 290px; overflow-y: auto;
     background: rgba(16, 18, 26, 0.96); backdrop-filter: blur(26px) saturate(165%); -webkit-backdrop-filter: blur(26px) saturate(165%);
     border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; padding: 6px;
@@ -924,6 +927,13 @@
           </div>
           <label class="switch"><input type="checkbox" id="chk-share-ext-spaces" checked><span class="slider"></span></label>
         </div>
+        <div class="row" data-search="allow extensions incognito private window origin ad blocker">
+          <div class="row-l">
+            <div class="row-title">Allow Extensions in Incognito Windows</div>
+            <div class="row-sub">Statra Origin Ad &amp; Tracker Blocker is <strong>always ON</strong> in Incognito. Turn this ON if you also want your installed browser extensions active in Incognito.</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-ext-incognito"><span class="slider"></span></label>
+        </div>
       </div>
       <div id="spaces-list" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px"></div>
       <h2>Create New Space</h2>
@@ -938,6 +948,11 @@
             <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;padding:6px 10px;border-radius:8px;background:rgba(124,92,255,0.12);border:1px solid rgba(124,92,255,0.3)">
               <input type="checkbox" id="new-ws-iso" checked /> Separate Account (Own Gmail &amp; Cookies)
             </label>
+            <select id="new-ws-search-mode" title="Search interface for this Space">
+              <option value="ask">Search UI: Ask Me</option>
+              <option value="floating">Search UI: Floating Spotlight</option>
+              <option value="newtab">Search UI: Full New-Tab Page</option>
+            </select>
             <button class="btn primary" id="btn-create-ws">+ Add Space</button>
           </div>
         </div>
@@ -1390,15 +1405,30 @@
           <div class="row-l"><div class="row-title">Access Token (GitHub PAT / Google OAuth)</div></div>
           <input type="password" id="inp-sync-token" placeholder="Token..." style="width:260px" />
         </div>
-        <div class="row">
-          <div class="row-l"><div class="row-title">Remote Snapshot File / Gist ID</div></div>
-          <input type="text" id="inp-sync-fid" placeholder="Auto-filled after first sync" style="width:260px" />
+        <div class="row" data-search="cloud sync include open tabs spaces shift browser">
+          <div class="row-l">
+            <div class="row-title">Include Open Space Tabs in Sync</div>
+            <div class="row-sub">Turn ON to shift your whole browser WITH all loaded tabs in each Space. Turn OFF to shift spaces, bookmarks, passwords &amp; settings cleanly without old tabs.</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-sync-tabs" checked><span class="slider"></span></label>
+        </div>
+        <div class="row" data-search="cloud sync automatic background">
+          <div class="row-l">
+            <div class="row-title">Auto-Shift &amp; Sync on Login</div>
+            <div class="row-sub">Automatically discovers your cloud backup on a new Statra install and shifts everything without asking for a Gist/File ID.</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="chk-sync-auto" checked><span class="slider"></span></label>
         </div>
         <div class="row">
-          <div style="display:flex;gap:8px">
+          <div class="row-l"><div class="row-title">Remote Snapshot File / Gist ID (Optional)</div><div class="row-sub">Leave blank — Statra auto-discovers your existing backup on login</div></div>
+          <input type="text" id="inp-sync-fid" placeholder="Auto-discovered on login" style="width:260px" />
+        </div>
+        <div class="row">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn primary" id="btn-sync-login">⚡ Sign In &amp; Auto-Shift Browser</button>
+            <button class="btn" id="btn-sync-now">☁ Upload Snapshot</button>
+            <button class="btn" id="btn-sync-restore">⬇ Force Restore</button>
             <button class="btn" id="btn-save-sync">Save Account</button>
-            <button class="btn primary" id="btn-sync-now">☁ Sync Now</button>
-            <button class="btn" id="btn-sync-restore">⬇ Restore Backup</button>
           </div>
           <span class="row-sub" id="sync-last">Never synced</span>
         </div>
@@ -1558,12 +1588,13 @@ function collectPrefs() {
     autofill_enabled: document.getElementById('chk-autofill').checked,
     compact_mode_saved: SNAP ? SNAP.compact_mode : false,
     share_extension_account_across_spaces: document.getElementById('chk-share-ext-spaces').checked,
+    allow_extensions_in_incognito: document.getElementById('chk-ext-incognito').checked,
     target_fps: Number(document.getElementById('sel-target-fps').value) || 0,
   };
 }
 function savePrefs() { send({ cmd: 'update_prefs', prefs: collectPrefs() }); }
 
-['chk-continue','chk-default-check','chk-warn-quit','sel-lang','chk-spell','chk-smooth','chk-reduced','chk-links-tabs','chk-links-bg','chk-autofill','chk-share-ext-spaces','sel-target-fps'].forEach(id => {
+['chk-continue','chk-default-check','chk-warn-quit','sel-lang','chk-spell','chk-smooth','chk-reduced','chk-links-tabs','chk-links-bg','chk-autofill','chk-share-ext-spaces','chk-ext-incognito','sel-target-fps'].forEach(id => {
   document.getElementById(id).addEventListener('change', savePrefs);
 });
 document.getElementById('inp-dl-dir').addEventListener('change', savePrefs);
@@ -1831,7 +1862,8 @@ document.getElementById('btn-create-ws').onclick = () => {
   const icon = pendingWsImg || document.getElementById('new-ws-icon').value.trim() || '✨';
   const color = document.getElementById('new-ws-color').value;
   const isolated_account = document.getElementById('new-ws-iso').checked;
-  send({ cmd: 'create_workspace', name, icon, color, isolated_account });
+  const search_ui_mode = (document.getElementById('new-ws-search-mode') && document.getElementById('new-ws-search-mode').value) || 'ask';
+  send({ cmd: 'create_workspace', name, icon, color, isolated_account, search_ui_mode });
   document.getElementById('new-ws-name').value = '';
   pendingWsImg = '';
 };
@@ -2006,8 +2038,11 @@ function readSyncForm() {
     token: document.getElementById('inp-sync-token').value.trim(),
     remote_file_id: document.getElementById('inp-sync-fid').value.trim(),
     last_synced: SNAP && SNAP.sync ? SNAP.sync.last_synced : '',
+    include_tabs: document.getElementById('chk-sync-tabs').checked,
+    auto_sync: document.getElementById('chk-sync-auto').checked,
   };
 }
+document.getElementById('btn-sync-login').onclick = () => send({ cmd: 'sync_login_and_shift', sync: readSyncForm() });
 document.getElementById('btn-save-sync').onclick = () => send({ cmd: 'update_sync', sync: readSyncForm() });
 document.getElementById('btn-sync-now').onclick = () => { send({ cmd: 'update_sync', sync: readSyncForm() }); send({ cmd: 'sync_now' }); };
 document.getElementById('btn-sync-restore').onclick = () => { send({ cmd: 'update_sync', sync: readSyncForm() }); send({ cmd: 'sync_restore' }); };
@@ -2316,6 +2351,7 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
   document.getElementById('sel-target-fps').value = String((snap.prefs && snap.prefs.target_fps) || 0);
   document.getElementById('chk-links-tabs').checked = !!(snap.prefs && snap.prefs.open_links_in_tabs);
   document.getElementById('chk-share-ext-spaces').checked = !snap.prefs || snap.prefs.share_extension_account_across_spaces !== false;
+  document.getElementById('chk-ext-incognito').checked = !!(snap.prefs && snap.prefs.allow_extensions_in_incognito);
   document.getElementById('chk-links-bg').checked = !!(snap.prefs && snap.prefs.open_links_in_background);
   document.getElementById('chk-autofill').checked = !!(snap.prefs && snap.prefs.autofill_enabled);
 
@@ -2414,12 +2450,20 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select class="space-search-sel" style="min-width:170px" title="Search interface for this Space"
+            onchange="send({cmd:'set_space_search_mode',id:'${w.id}',mode:this.value})">
+            <option value="ask" ${(w.search_ui_mode || 'ask') === 'ask' ? 'selected' : ''}>Search: Ask Me</option>
+            <option value="floating" ${w.search_ui_mode === 'floating' ? 'selected' : ''}>Search: Floating Box</option>
+            <option value="newtab" ${w.search_ui_mode === 'newtab' ? 'selected' : ''}>Search: Full New-Tab</option>
+          </select>
           <button class="btn sm ${w.isolated_account ? 'primary' : ''}" onclick="send({cmd:'update_workspace',id:'${w.id}',name:'${escName}',icon:'${escIcon}',color:'${w.accent}',isolated_account:${!w.isolated_account}})">${w.isolated_account ? '🔐 Separate Account (On)' : 'Switch to Separate Account'}</button>
           <button class="btn sm danger" onclick="send({cmd:'delete_workspace',id:'${w.id}'})">Delete</button>
         </div>
       </div>
     </div>`;
   }).join('');
+
+  document.querySelectorAll('#spaces-list select').forEach(enhanceOneSelect);
 
   // Individual Edge TTS Voices
   document.getElementById('sel-tts-rate').value = (snap.tts && snap.tts.rate) || '+0%';
@@ -2632,6 +2676,8 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     document.getElementById('inp-sync-email').value = snap.sync.email || '';
     document.getElementById('inp-sync-token').value = snap.sync.token || '';
     document.getElementById('inp-sync-fid').value = snap.sync.remote_file_id || '';
+    document.getElementById('chk-sync-tabs').checked = snap.sync.include_tabs !== false;
+    document.getElementById('chk-sync-auto').checked = snap.sync.auto_sync !== false;
     document.getElementById('sync-last').textContent = snap.sync.last_synced ? 'Last synced: ' + snap.sync.last_synced : 'Never synced';
   }
   const sbox = document.getElementById('sync-status-box');
@@ -3200,9 +3246,12 @@ function enhanceOneSelect(sel) {
     });
     document.body.appendChild(menu);
     __openStMenu = menu;
+    const mw = menu.offsetWidth || Math.max(r.width, 220);
     const mh = menu.offsetHeight || 220;
+    const clampedLeft = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - mw - 12));
+    menu.style.left = clampedLeft + 'px';
     const below = window.innerHeight - r.bottom - 10;
-    menu.style.top = (below >= mh || below >= 140 ? (r.bottom + 6) : Math.max(8, r.top - mh - 6)) + 'px';
+    menu.style.top = (below >= mh || below >= 160 ? (r.bottom + 6) : Math.max(8, r.top - mh - 6)) + 'px';
   };
   sel.addEventListener('change', () => syncStSelectLabel(sel));
   const mo = new MutationObserver(() => syncStSelectLabel(sel));
@@ -3219,7 +3268,7 @@ document.addEventListener('mousedown', (ev) => {
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') { closeAllStSelects(); closeEmojiPicker(); }
 });
-window.addEventListener('scroll', closeAllStSelects, true);
+window.addEventListener('scroll', (ev) => { if (__openStMenu && (__openStMenu === ev.target || __openStMenu.contains(ev.target))) return; closeAllStSelects(); }, true);
 window.addEventListener('resize', closeAllStSelects);
 setTimeout(enhanceAllSelects, 0);
 setInterval(() => { document.querySelectorAll('select').forEach(syncStSelectLabel); }, 350);

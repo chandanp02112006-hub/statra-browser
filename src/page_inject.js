@@ -201,7 +201,7 @@
   };
 
   // 1. Floating Spotlight Search (Trusted-Types-safe DOM builder)
-  window.__ZEN_OPEN_SPOTLIGHT = function (items, openInNewTab, currentUrl) {
+  window.__ZEN_OPEN_SPOTLIGHT = function (items, openInNewTab, currentUrl, searchMode, activeWsId) {
     const sh = ensureShadow();
     clearOverlay('backdrop');
     clearOverlay('ext-wrap');
@@ -230,6 +230,48 @@
     const list = document.createElement('div');
     list.className = 'spot-list';
     spot.appendChild(top);
+
+    // Search Interface chooser bar (shown prominently when Space search mode is "ask", or compact switcher anytime)
+    const modeBar = document.createElement('div');
+    const isAsk = (!searchMode || searchMode === 'ask');
+    modeBar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 14px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(124,92,255,' + (isAsk ? '0.10' : '0.04') + ');font-size:11.5px;color:#cbd5e1;';
+    const modeLeft = document.createElement('span');
+    modeLeft.textContent = isAsk ? 'Choose search view for this Space:' : 'Search interface:';
+    const modeBtns = document.createElement('div');
+    modeBtns.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+
+    const mkModeBtn = (label, active, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'border:1px solid ' + (active ? 'rgba(139,92,246,0.75)' : 'rgba(255,255,255,0.14)') + ';background:' + (active ? 'rgba(139,92,246,0.28)' : 'rgba(255,255,255,0.05)') + ';color:#f8fafc;border-radius:7px;padding:3px 9px;font-size:11px;font-weight:600;cursor:pointer;';
+      b.onmousedown = (e) => { e.preventDefault(); e.stopPropagation(); onClick(); };
+      return b;
+    };
+
+    modeBtns.appendChild(mkModeBtn('Floating Spotlight', true, () => {
+      if (isAsk) {
+        ipc({ cmd: 'set_space_search_mode', id: activeWsId || '', mode: 'floating' });
+        modeLeft.textContent = 'Saved: Floating Spotlight for this Space';
+      }
+      input.focus();
+    }));
+    modeBtns.appendChild(mkModeBtn('Full New-Tab Page ↗', false, () => {
+      if (isAsk) {
+        ipc({ cmd: 'set_space_search_mode', id: activeWsId || '', mode: 'newtab' });
+      }
+      bg.remove();
+      ipc({ cmd: 'new_tab', url: 'statra://newtab', private: false });
+    }));
+    if (!isAsk) {
+      modeBtns.appendChild(mkModeBtn('Ask Every Time', false, () => {
+        ipc({ cmd: 'set_space_search_mode', id: activeWsId || '', mode: 'ask' });
+        modeLeft.textContent = 'Saved: Ask every time in this Space';
+      }));
+    }
+    modeBar.appendChild(modeLeft);
+    modeBar.appendChild(modeBtns);
+    spot.appendChild(modeBar);
     spot.appendChild(list);
     bg.appendChild(spot);
 

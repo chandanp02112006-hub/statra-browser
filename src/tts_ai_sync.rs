@@ -454,26 +454,37 @@ pub fn run_ai_prompt(prompt: &str, cfg: &AiSettings) -> Result<String, String> {
     }
 }
 
-/// Upload full browser state to GitHub Gist or Google Drive, replacing/removing the previous saved file.
+/// Upload full browser state to GitHub Gist, Google Drive, or portable local file.
+/// Respects `cfg.include_tabs` so the user can shift the entire browser WITH or WITHOUT loaded space tabs.
 pub fn cloud_sync_upload(data: &PersistedData, cfg: &SyncSettings) -> Result<(String, String), String> {
-    let payload_json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    let mut snapshot = data.clone();
+    if !cfg.include_tabs {
+        snapshot.saved_tabs.clear();
+    }
+    let payload_json = serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?;
 
     if cfg.provider == "github" {
         if cfg.token.trim().is_empty() {
-            return Err("Enter your GitHub Personal Access Token (gist scope) in Settings → Cloud Sync.".into());
+            return Err("Enter your GitHub Personal Access Token (gist scope) in Cloud Sync.".into());
         }
         let auth = format!("Authorization: Bearer {}", cfg.token.trim());
+        let mut target_id = cfg.remote_file_id.trim().to_string();
+        if target_id.is_empty() {
+            if let Ok(Some(found_id)) = discover_github_sync_gist(cfg.token.trim()) {
+                target_id = found_id;
+            }
+        }
         let body = serde_json::json!({
-            "description": "Statra Browser Sync Snapshot",
+            "description": "Statra Browser Full Sync Snapshot",
             "public": false,
             "files": {
-                "zen-rust-sync.json": { "content": payload_json }
+                "statra-browser-sync.json": { "content": payload_json }
             }
         })
         .to_string();
 
-        let (method, url) = if !cfg.remote_file_id.trim().is_empty() {
-            ("PATCH", format!("https://api.github.com/gists/{}", cfg.remote_file_id.trim()))
+        let (method, url) = if !target_id.is_empty() {
+            ("PATCH", format!("https://api.github.com/gists/{target_id}"))
         } else {
             ("POST", "https://api.github.com/gists".to_string())
         };
@@ -483,6 +494,7 @@ pub fn cloud_sync_upload(data: &PersistedData, cfg: &SyncSettings) -> Result<(St
                 "-sS", "-X", method, &url,
                 "-H", &auth,
                 "-H", "Accept: application/vnd.github+json",
+                "-H", "User-Agent: Statra-Browser",
                 "-H", "Content-Type: application/json",
                 "-d", &body,
             ])
@@ -492,23 +504,29 @@ pub fn cloud_sync_upload(data: &PersistedData, cfg: &SyncSettings) -> Result<(St
         let raw = String::from_utf8_lossy(&out.stdout);
         let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "GitHub API returned invalid JSON.".to_string())?;
         if let Some(id) = parsed["id"].as_str() {
-            return Ok((id.to_string(), format!("Synced to GitHub Gist ({id}) — previous snapshot replaced.")));
+            let tabs_note = if cfg.include_tabs { "with space tabs" } else { "without open tabs" };
+            return Ok((id.to_string(), format!("Synced full browser ({tabs_note}) to GitHub Cloud ({id}).")));
         }
         return Err(parsed["message"].as_str().unwrap_or("GitHub sync failed.").to_string());
     }
 
     if cfg.provider == "gdrive" {
         if cfg.token.trim().is_empty() {
-            return Err("Enter your Google Drive OAuth Access Token in Settings → Cloud Sync.".into());
+            return Err("Enter your Google Drive OAuth Access Token in Cloud Sync.".into());
         }
         let auth = format!("Authorization: Bearer {}", cfg.token.trim());
-
-        if !cfg.remote_file_id.trim().is_empty() {
-            let del_url = format!("https://www.googleapis.com/drive/v3/files/{}", cfg.remote_file_id.trim());
+        let mut prev_id = cfg.remote_file_id.trim().to_string();
+        if prev_id.is_empty() {
+            if let Ok(Some(found_id)) = discover_gdrive_sync_file(cfg.token.trim()) {
+                prev_id = found_id;
+            }
+        }
+        if !prev_id.is_empty() {
+            let del_url = format!("https://www.googleapis.com/drive/v3/files/{prev_id}");
             let _ = Command::new("curl").args(["-sS", "-X", "DELETE", &del_url, "-H", &auth]).output();
         }
 
-        let tmp_file = std::env::temp_dir().join(format!("zen-sync-{}.json", std::process::id()));
+        let tmp_file = std::env::temp_dir().join(format!("statra-sync-{}.json", std::process::id()));
         std::fs::write(&tmp_file, &payload_json).map_err(|e| e.to_string())?;
         let tmp_str = tmp_file.to_string_lossy().to_string();
 
@@ -529,48 +547,158 @@ pub fn cloud_sync_upload(data: &PersistedData, cfg: &SyncSettings) -> Result<(St
         if let Some(id) = parsed["id"].as_str() {
             let meta_url = format!("https://www.googleapis.com/drive/v3/files/{id}");
             let _ = Command::new("curl")
-                .args(["-sS", "-X", "PATCH", &meta_url, "-H", &auth, "-H", "Content-Type: application/json", "-d", r#"{"name":"zen-rust-sync.json"}"#])
+                .args(["-sS", "-X", "PATCH", &meta_url, "-H", &auth, "-H", "Content-Type: application/json", "-d", r#"{"name":"statra-browser-sync.json"}"#])
                 .output();
-            return Ok((id.to_string(), format!("Synced to Google Drive ({id}) — previous file removed.")));
+            let tabs_note = if cfg.include_tabs { "with space tabs" } else { "without open tabs" };
+            return Ok((id.to_string(), format!("Synced full browser ({tabs_note}) to Google Drive ({id}).")));
         }
         return Err(parsed["error"]["message"].as_str().unwrap_or("Google Drive sync failed.").to_string());
     }
 
     let backup = dirs::download_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("zen-rust-sync.json");
+        .join("statra-browser-sync.json");
     std::fs::write(&backup, &payload_json).map_err(|e| e.to_string())?;
-    Ok(("local".into(), format!("Saved portable sync snapshot to {}", backup.display())))
+    Ok(("local".into(), format!("Saved portable browser snapshot to {}", backup.display())))
+}
+
+fn discover_github_sync_gist(token: &str) -> Result<Option<String>, String> {
+    let auth = format!("Authorization: Bearer {token}");
+    let out = Command::new("curl")
+        .args([
+            "-sS", "https://api.github.com/gists?per_page=30",
+            "-H", &auth,
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: Statra-Browser",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "Failed to list GitHub Gists.".to_string())?;
+    if let Some(arr) = parsed.as_array() {
+        for g in arr {
+            if let Some(files) = g.get("files").and_then(|f| f.as_object()) {
+                if files.contains_key("statra-browser-sync.json") || files.contains_key("zen-rust-sync.json") {
+                    if let Some(id) = g.get("id").and_then(|v| v.as_str()) {
+                        return Ok(Some(id.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn discover_gdrive_sync_file(token: &str) -> Result<Option<String>, String> {
+    let auth = format!("Authorization: Bearer {token}");
+    let url = "https://www.googleapis.com/drive/v3/files?q=(name%3D'statra-browser-sync.json'%20or%20name%3D'zen-rust-sync.json')%20and%20trashed%3Dfalse&fields=files(id,name)&orderBy=modifiedTime%20desc&pageSize=5";
+    let out = Command::new("curl")
+        .args(["-sS", url, "-H", &auth])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "Failed to query Google Drive.".to_string())?;
+    if let Some(id) = parsed["files"][0]["id"].as_str() {
+        return Ok(Some(id.to_string()));
+    }
+    Ok(None)
+}
+
+/// Auto-discover an existing Statra cloud snapshot using ONLY the user's login token (no Gist/File ID needed).
+pub fn cloud_sync_discover_and_restore(cfg: &SyncSettings) -> Result<Option<(String, PersistedData)>, String> {
+    if cfg.provider == "github" {
+        if cfg.token.trim().is_empty() {
+            return Err("Enter your GitHub Personal Access Token (gist scope).".into());
+        }
+        let target_id = if !cfg.remote_file_id.trim().is_empty() {
+            Some(cfg.remote_file_id.trim().to_string())
+        } else {
+            discover_github_sync_gist(cfg.token.trim())?
+        };
+        let Some(fid) = target_id else {
+            return Ok(None);
+        };
+        let mut tmp = cfg.clone();
+        tmp.remote_file_id = fid.clone();
+        let data = cloud_sync_restore(&tmp)?;
+        return Ok(Some((fid, data)));
+    }
+
+    if cfg.provider == "gdrive" {
+        if cfg.token.trim().is_empty() {
+            return Err("Enter your Google Drive OAuth Access Token.".into());
+        }
+        let target_id = if !cfg.remote_file_id.trim().is_empty() {
+            Some(cfg.remote_file_id.trim().to_string())
+        } else {
+            discover_gdrive_sync_file(cfg.token.trim())?
+        };
+        let Some(fid) = target_id else {
+            return Ok(None);
+        };
+        let mut tmp = cfg.clone();
+        tmp.remote_file_id = fid.clone();
+        let data = cloud_sync_restore(&tmp)?;
+        return Ok(Some((fid, data)));
+    }
+
+    let dl = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
+    for fname in ["statra-browser-sync.json", "zen-rust-sync.json"] {
+        let p = dl.join(fname);
+        if p.exists() {
+            let raw = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            let data = serde_json::from_str::<PersistedData>(&raw).map_err(|e| format!("Invalid sync file: {e}"))?;
+            return Ok(Some(("local".into(), data)));
+        }
+    }
+    Ok(None)
 }
 
 pub fn cloud_sync_restore(cfg: &SyncSettings) -> Result<PersistedData, String> {
     if cfg.provider == "github" {
-        if cfg.token.trim().is_empty() || cfg.remote_file_id.trim().is_empty() {
-            return Err("Need both GitHub Token and Gist ID to restore.".into());
+        if cfg.token.trim().is_empty() {
+            return Err("Enter your GitHub Token to restore.".into());
         }
+        let fid = if !cfg.remote_file_id.trim().is_empty() {
+            cfg.remote_file_id.trim().to_string()
+        } else {
+            discover_github_sync_gist(cfg.token.trim())?
+                .ok_or("No existing Statra sync snapshot found in your GitHub Gists.")?
+        };
         let auth = format!("Authorization: Bearer {}", cfg.token.trim());
-        let url = format!("https://api.github.com/gists/{}", cfg.remote_file_id.trim());
-        let out = Command::new("curl").args(["-sS", &url, "-H", &auth]).output().map_err(|e| e.to_string())?;
+        let url = format!("https://api.github.com/gists/{fid}");
+        let out = Command::new("curl")
+            .args(["-sS", &url, "-H", &auth, "-H", "Accept: application/vnd.github+json", "-H", "User-Agent: Statra-Browser"])
+            .output()
+            .map_err(|e| e.to_string())?;
         let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "Failed to parse GitHub response.".to_string())?;
-        let content = parsed["files"]["zen-rust-sync.json"]["content"]
+        let content = parsed["files"]["statra-browser-sync.json"]["content"]
             .as_str()
-            .ok_or("No zen-rust-sync.json found in this Gist.")?;
+            .or_else(|| parsed["files"]["zen-rust-sync.json"]["content"].as_str())
+            .ok_or("No statra-browser-sync.json found in this Gist.")?;
         return serde_json::from_str::<PersistedData>(content).map_err(|e| format!("Invalid sync data: {e}"));
     }
 
     if cfg.provider == "gdrive" {
-        if cfg.token.trim().is_empty() || cfg.remote_file_id.trim().is_empty() {
-            return Err("Need both Google Drive Token and File ID to restore.".into());
+        if cfg.token.trim().is_empty() {
+            return Err("Enter your Google Drive Token to restore.".into());
         }
+        let fid = if !cfg.remote_file_id.trim().is_empty() {
+            cfg.remote_file_id.trim().to_string()
+        } else {
+            discover_gdrive_sync_file(cfg.token.trim())?
+                .ok_or("No existing Statra sync snapshot found in your Google Drive.")?
+        };
         let auth = format!("Authorization: Bearer {}", cfg.token.trim());
-        let url = format!("https://www.googleapis.com/drive/v3/files/{}?alt=media", cfg.remote_file_id.trim());
+        let url = format!("https://www.googleapis.com/drive/v3/files/{fid}?alt=media");
         let out = Command::new("curl").args(["-sS", &url, "-H", &auth]).output().map_err(|e| e.to_string())?;
         return serde_json::from_slice::<PersistedData>(&out.stdout).map_err(|e| format!("Invalid Google Drive sync file: {e}"));
     }
 
-    let backup = dirs::download_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("zen-rust-sync.json");
-    let raw = std::fs::read_to_string(&backup).map_err(|_| "No ~/Downloads/zen-rust-sync.json found.".to_string())?;
+    let dl = dirs::download_dir().unwrap_or_else(|| PathBuf::from("."));
+    let p = if dl.join("statra-browser-sync.json").exists() {
+        dl.join("statra-browser-sync.json")
+    } else {
+        dl.join("zen-rust-sync.json")
+    };
+    let raw = std::fs::read_to_string(&p).map_err(|_| "No ~/Downloads/statra-browser-sync.json found.".to_string())?;
     serde_json::from_str::<PersistedData>(&raw).map_err(|e| format!("Invalid sync file: {e}"))
 }

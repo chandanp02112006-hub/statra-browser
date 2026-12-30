@@ -190,6 +190,10 @@ pub struct SyncSettings {
     pub remote_file_id: String,
     #[serde(default)]
     pub last_synced: String,
+    #[serde(default = "default_true")]
+    pub include_tabs: bool,
+    #[serde(default = "default_true")]
+    pub auto_sync: bool,
 }
 
 fn default_sync_provider() -> String { "github".into() }
@@ -203,6 +207,8 @@ impl Default for SyncSettings {
             token: String::new(),
             remote_file_id: String::new(),
             last_synced: String::new(),
+            include_tabs: true,
+            auto_sync: true,
         }
     }
 }
@@ -322,6 +328,8 @@ pub fn default_extensions() -> Vec<ExtensionItem> {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub fn default_search_ui_mode() -> String { "ask".into() }
+
 pub struct SavedWorkspace {
     pub id: String,
     pub name: String,
@@ -330,6 +338,8 @@ pub struct SavedWorkspace {
     pub gradient: String,
     #[serde(default)]
     pub isolated_account: bool,
+    #[serde(default = "default_search_ui_mode")]
+    pub search_ui_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -393,6 +403,8 @@ pub struct ZenPrefs {
     #[serde(default = "default_true")]
     pub share_extension_account_across_spaces: bool,
     #[serde(default)]
+    pub allow_extensions_in_incognito: bool,
+    #[serde(default)]
     pub target_fps: u32,
 }
 
@@ -420,6 +432,7 @@ impl Default for ZenPrefs {
             autofill_enabled: true,
             compact_mode_saved: false,
             share_extension_account_across_spaces: true,
+            allow_extensions_in_incognito: false,
             target_fps: 0,
         }
     }

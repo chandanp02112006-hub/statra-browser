@@ -441,6 +441,38 @@
           </div>
           <div class="row">
             <div class="row-l">
+              <div class="row-t">Search Interface Style</div>
+              <div class="row-s">Choose Floating Spotlight, Full New-Tab Page, or ask per Space (changeable anytime in Space Settings)</div>
+            </div>
+            <select id="w-sel-search-ui">
+              <option value="ask">Ask Me (Switch Anytime)</option>
+              <option value="floating">Floating Spotlight Box</option>
+              <option value="newtab">Full New-Tab Page</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-l">
+              <div class="row-t">Cloud Sync Login (Optional — Shift Existing Browser)</div>
+              <div class="row-s">Already use Statra on another device? Paste your token to shift spaces, bookmarks &amp; settings automatically — or skip.</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;min-width:250px">
+              <div style="display:flex;gap:6px;width:100%">
+                <select id="w-sync-prov" style="width:118px">
+                  <option value="github">GitHub</option>
+                  <option value="gdrive">Google Drive</option>
+                  <option value="local">Local File</option>
+                </select>
+                <input type="password" id="w-sync-token" placeholder="Access Token (optional)" style="flex:1;min-width:120px;background:#12141e;color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:6px 8px;font-size:12px" />
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;font-size:11.5px;color:#cbd5e1">
+                <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="w-sync-tabs" checked /> Include open space tabs</label>
+                <button type="button" id="w-btn-sync-login" style="background:#7c5cff;color:#fff;border:none;border-radius:8px;padding:5px 11px;font-size:11.5px;font-weight:600;cursor:pointer">Sign In &amp; Shift</button>
+              </div>
+              <div id="w-sync-msg" style="font-size:11px;color:#38bdf8;display:none"></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="row-l">
               <div class="row-t">Default Search Engine</div>
               <div class="row-s">Used in Spotlight and the address bar</div>
             </div>
@@ -665,6 +697,26 @@
     send({ cmd: 'set_ui_font', font: e.target.value });
   };
 
+  document.getElementById('w-sel-search-ui').onchange = (e) => {
+    send({ cmd: 'set_space_search_mode', id: '', mode: e.target.value });
+  };
+  document.getElementById('w-btn-sync-login').onclick = () => {
+    const prov = document.getElementById('w-sync-prov').value;
+    const tok = document.getElementById('w-sync-token').value.trim();
+    const incTabs = document.getElementById('w-sync-tabs').checked;
+    const msgEl = document.getElementById('w-sync-msg');
+    if (prov !== 'local' && !tok) {
+      msgEl.style.display = 'block';
+      msgEl.textContent = 'Enter your token first, or skip to continue fresh.';
+      return;
+    }
+    msgEl.style.display = 'block';
+    msgEl.textContent = 'Signing in & shifting your Statra browser automatically...';
+    send({
+      cmd: 'sync_login_and_shift',
+      sync: { provider: prov, account_name: '', email: '', token: tok, remote_file_id: '', last_synced: '', include_tabs: incTabs, auto_sync: true }
+    });
+  };
   document.getElementById('w-sel-search').onchange = (e) => {
     if (snap) snap.search_engine = e.target.value;
     send({ cmd: 'set_search_engine', engine: e.target.value });

@@ -84,6 +84,17 @@ fn horiz_bar_height(v: &VivaldiConfig) -> f64 {
     };
     base + bm_extra
 }
+
+fn effective_sidebar_width(v: &VivaldiConfig) -> f64 {
+    let density_mul = match v.ui_density.as_str() {
+        "single" => 0.86,
+        "compact" => 0.93,
+        "spacious" => 1.12,
+        _ => 1.0,
+    };
+    let zoom = if v.ui_zoom.is_finite() && v.ui_zoom > 0.5 { v.ui_zoom.clamp(0.80, 1.30) } else { 1.0 };
+    (v.sidebar_width.clamp(196.0, 360.0) * density_mul * zoom).clamp(184.0, 380.0)
+}
 const COMPACT_HANDLE_WIDTH: f64 = 8.0;
 const DARK_BG: (u8, u8, u8, u8) = (14, 14, 22, 255);
 const CHROME_HTML: &str = include_str!("chrome.html");
@@ -140,8 +151,9 @@ enum AppEvent {
     Forward,
     Reload,
     SwitchWorkspace { id: String },
-    CreateWorkspace { name: String, #[serde(default)] icon: String, color: String, #[serde(default)] isolated_account: bool },
-    UpdateWorkspace { id: String, name: String, icon: String, color: String, isolated_account: bool },
+    CreateWorkspace { name: String, #[serde(default)] icon: String, color: String, #[serde(default)] isolated_account: bool, #[serde(default)] search_ui_mode: Option<String> },
+    UpdateWorkspace { id: String, name: String, icon: String, color: String, isolated_account: bool, #[serde(default)] search_ui_mode: Option<String> },
+    SetSpaceSearchMode { #[serde(default)] id: String, mode: String },
     DeleteWorkspace { id: String },
     UnloadSpace { id: String },
     ToggleCompact,
@@ -169,6 +181,7 @@ enum AppEvent {
     UpdateSync { sync: SyncSettings },
     SyncNow,
     SyncRestore,
+    SyncLoginAndShift { sync: SyncSettings },
     SyncDone { file_id: String, msg: String },
     SyncError { msg: String },
     SyncRestored { data: Box<PersistedData> },
@@ -932,6 +945,8 @@ fn main() -> wry::Result<()> {
 
     let block_yt_shorts_flag = Arc::new(std::sync::atomic::AtomicBool::new(storage.data.block_yt_shorts));
     let block_yt_shorts_spawn = Arc::clone(&block_yt_shorts_flag);
+    let allow_ext_incog_flag = Arc::new(std::sync::atomic::AtomicBool::new(storage.data.prefs.allow_extensions_in_incognito));
+    let allow_ext_incog_spawn = Arc::clone(&allow_ext_incog_flag);
     let spawn_proxy = proxy.clone();
     #[cfg(not(target_os = "linux"))]
     let spawn_win = std::rc::Rc::clone(&window);
@@ -1007,12 +1022,17 @@ fn main() -> wry::Result<()> {
         };
 
         let is_native_ext_page = upgraded.starts_with("chrome-extension://") || upgraded.starts_with("edge-extension://");
+        let mut eff_shield = shield_cfg.clone();
+        if private || incognito {
+            eff_shield.enabled = true;
+            eff_shield.block_ads_trackers = true;
+        }
         let init_js = if is_native_ext_page {
             String::new()
         } else {
             format!(
                 "{}\n{}\n{}",
-                shields_ref.build_shields_script(shield_cfg, block_yt_shorts_spawn.load(std::sync::atomic::Ordering::Relaxed)),
+                shields_ref.build_shields_script(&eff_shield, block_yt_shorts_spawn.load(std::sync::atomic::Ordering::Relaxed)),
                 mods_ref.build_page_init_script(),
                 PAGE_INJECT_JS
             )
@@ -1036,7 +1056,7 @@ fn main() -> wry::Result<()> {
         {
             use wry::WebViewBuilderExtWindows;
             builder = builder.with_browser_extensions_enabled(true);
-            if !(private || incognito) {
+            if !(private || incognito) || allow_ext_incog_spawn.load(std::sync::atomic::Ordering::Relaxed) {
                 let should_load_ext = ext_loaded_spawn
                     .lock()
                     .map(|mut s| s.insert(profile_key.to_string()))
@@ -1453,7 +1473,7 @@ fn main() -> wry::Result<()> {
     let init_expanded = if init_pos == "top" || init_pos == "bottom" {
         horiz_bar_height(&storage.data.vivaldi)
     } else {
-        storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0)
+        effective_sidebar_width(&storage.data.vivaldi)
     };
     let init_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { init_expanded };
     let mut current_sb_w: f64 = init_w;
@@ -1538,7 +1558,7 @@ fn main() -> wry::Result<()> {
                     let expanded_sz = if pos == "top" || pos == "bottom" {
                         horiz_bar_height(&storage.data.vivaldi)
                     } else {
-                        storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0)
+                        effective_sidebar_width(&storage.data.vivaldi)
                     };
                     current_sb_w = anim_from_w + (anim_to_w - anim_from_w) * eased;
                     let open_ratio = ((current_sb_w - COMPACT_HANDLE_WIDTH)
@@ -1726,10 +1746,34 @@ fn main() -> wry::Result<()> {
                                     .filter(|u| !u.starts_with("statra://newtab") && !u.starts_with("zen://newtab") && u != "about:blank")
                                     .unwrap_or_default()
                             };
-                            if let Some(wv) = tab_views.get(&id) {
+                            let active_ws_id = state.active_workspace.clone();
+                            let space_search_mode = state
+                                .workspaces
+                                .iter()
+                                .find(|w| w.id == active_ws_id)
+                                .map(|w| if w.search_ui_mode.is_empty() { "ask".to_string() } else { w.search_ui_mode.clone() })
+                                .unwrap_or_else(|| "ask".to_string());
+                            if new_tab && space_search_mode == "newtab" {
+                                let pkey = profile_key_for(&state, &active_ws_id);
+                                let tab = state.alloc_tab("statra://newtab".into(), "New Tab".into(), incognito);
+                                let cfg = SiteShieldConfig::default();
+                                if let Ok(wv) = spawn_tab_view(
+                                    tab.id, "statra://newtab", incognito, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(tab.id, wv);
+                                }
+                                needs_layout = true;
+                                save_session = true;
+                            } else if let Some(wv) = tab_views.get(&id) {
                                 let _ = wv.focus();
-                                if let (Ok(json), Ok(url_json)) = (serde_json::to_string(&items), serde_json::to_string(&cur_url)) {
-                                    let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab},{url_json});"));
+                                if let (Ok(json), Ok(url_json), Ok(mode_json), Ok(ws_json)) = (
+                                    serde_json::to_string(&items),
+                                    serde_json::to_string(&cur_url),
+                                    serde_json::to_string(&space_search_mode),
+                                    serde_json::to_string(&active_ws_id),
+                                ) {
+                                    let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab},{url_json},{mode_json},{ws_json});"));
                                 }
                             }
                         }
@@ -2233,7 +2277,7 @@ fn main() -> wry::Result<()> {
                         }
                         save_session = true;
                     }
-                    AppEvent::CreateWorkspace { name, icon, color, isolated_account } => {
+                    AppEvent::CreateWorkspace { name, icon, color, isolated_account, search_ui_mode } => {
                         if !incognito && state.workspaces.len() < MAX_WORKSPACES {
                             let slug = name.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
                             let ws_id = if slug.is_empty() || state.workspaces.iter().any(|w| w.id == slug) {
@@ -2242,6 +2286,7 @@ fn main() -> wry::Result<()> {
                                 slug
                             };
                             let ws_icon = if icon.trim().is_empty() { "✨".to_string() } else { icon };
+                            let ws_search_mode = search_ui_mode.filter(|m| matches!(m.as_str(), "ask" | "floating" | "newtab")).unwrap_or_else(|| "ask".to_string());
                             state.workspaces.push(Workspace {
                                 id: ws_id.clone(),
                                 name,
@@ -2249,6 +2294,7 @@ fn main() -> wry::Result<()> {
                                 accent: color.clone(),
                                 gradient: make_gradient(&color),
                                 isolated_account,
+                                search_ui_mode: ws_search_mode,
                                 unloaded: false,
                             });
                             let pk = profile_key_for(&state, &ws_id);
@@ -2264,7 +2310,19 @@ fn main() -> wry::Result<()> {
                             save_session = true;
                         }
                     }
-                    AppEvent::UpdateWorkspace { id, name, icon, color, isolated_account } => {
+                    AppEvent::SetSpaceSearchMode { id, mode } => {
+                        let target_id = if id.is_empty() { state.active_workspace.clone() } else { id };
+                        let clean_mode = match mode.as_str() {
+                            "floating" | "newtab" | "ask" => mode,
+                            _ => "ask".to_string(),
+                        };
+                        if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == target_id) {
+                            ws.search_ui_mode = clean_mode.clone();
+                        }
+                        save_session = true;
+                        last_sidebar_json.clear();
+                    }
+                    AppEvent::UpdateWorkspace { id, name, icon, color, isolated_account, search_ui_mode } => {
                         let mut iso_changed = false;
                         let mut ws_label = name.clone();
                         if let Some(ws) = state.workspaces.iter_mut().find(|w| w.id == id) {
@@ -2274,6 +2332,11 @@ fn main() -> wry::Result<()> {
                             ws.accent = color.clone();
                             ws.gradient = make_gradient(&color);
                             ws.isolated_account = isolated_account;
+                            if let Some(m) = search_ui_mode {
+                                if matches!(m.as_str(), "ask" | "floating" | "newtab") {
+                                    ws.search_ui_mode = m;
+                                }
+                            }
                             ws_label = ws.name.clone();
                         }
                         if iso_changed {
@@ -2346,7 +2409,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::CompactPeek { peek } => {
                         if state.compact_peek != peek {
                             state.compact_peek = peek;
-                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                             let desired_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                             anim_from_w = current_sb_w;
                             anim_to_w = desired_w;
@@ -2361,7 +2424,7 @@ fn main() -> wry::Result<()> {
                     AppEvent::ToggleCompact => {
                         state.compact_mode = !state.compact_mode;
                         state.compact_peek = false;
-                        let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
+                        let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                         let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         if state.compact_mode {
                             sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
@@ -2381,7 +2444,7 @@ fn main() -> wry::Result<()> {
                         if state.compact_mode != active || state.compact_peek {
                             state.compact_mode = active;
                             state.compact_peek = false;
-                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
+                            let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                             let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                             if state.compact_mode {
                                 sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
@@ -2797,11 +2860,96 @@ fn main() -> wry::Result<()> {
                     AppEvent::SyncError { msg } => {
                         state.sync_status = format!("Error: {msg}");
                     }
-                    AppEvent::SyncRestored { data } => {
-                        storage.data = *data;
+                    AppEvent::SyncLoginAndShift { sync } => {
+                        storage.data.sync = sync.clone();
                         storage.save();
+                        state.snapshot_to_storage(&mut storage);
+                        let data_clone = storage.data.clone();
+                        let tx = proxy.clone();
+                        state.sync_status = "Signing in & checking cloud backup...".into();
+                        std::thread::spawn(move || {
+                            match tts_ai_sync::cloud_sync_discover_and_restore(&sync) {
+                                Ok(Some((fid, mut restored))) => {
+                                    restored.sync = sync.clone();
+                                    restored.sync.remote_file_id = fid;
+                                    restored.sync.last_synced = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+                                    let _ = tx.send_event(AppEvent::SyncRestored { data: Box::new(restored) });
+                                }
+                                Ok(None) => {
+                                    match tts_ai_sync::cloud_sync_upload(&data_clone, &sync) {
+                                        Ok((fid, msg)) => { let _ = tx.send_event(AppEvent::SyncDone { file_id: fid, msg }); }
+                                        Err(e) => { let _ = tx.send_event(AppEvent::SyncError { msg: e }); }
+                                    }
+                                }
+                                Err(e) => { let _ = tx.send_event(AppEvent::SyncError { msg: e }); }
+                            }
+                        });
+                    }
+                    AppEvent::SyncRestored { data } => {
+                        let keep_sync = storage.data.sync.clone();
+                        let include_tabs = keep_sync.include_tabs;
+                        let mut next_data = *data;
+                        if next_data.sync.token.trim().is_empty() {
+                            next_data.sync = keep_sync;
+                        }
+                        next_data.onboarding_done = true;
+                        storage.data = next_data;
+                        storage.save();
+                        allow_ext_incog_flag.store(storage.data.prefs.allow_extensions_in_incognito, Ordering::Relaxed);
+                        block_yt_shorts_flag.store(storage.data.block_yt_shorts, Ordering::Relaxed);
+                        tab_views.clear();
                         state = BrowserState::from_storage(&storage);
-                        state.sync_status = "Restored cloud backup! Restart or switch spaces to view all restored tabs.".into();
+                        if include_tabs && !storage.data.saved_tabs.is_empty() {
+                            let saved_tabs = storage.data.saved_tabs.clone();
+                            let active_ws = state.active_workspace.clone();
+                            let mut spawned_active = false;
+                            for st in saved_tabs {
+                                let is_cur_ws = st.workspace_id == active_ws;
+                                let should_load_now = is_cur_ws && !spawned_active;
+                                let mut tab = state.alloc_tab_in(
+                                    st.workspace_id.clone(),
+                                    st.url.clone(),
+                                    st.title.clone(),
+                                    false,
+                                    !should_load_now,
+                                    st.pinned,
+                                    st.folder_id.clone(),
+                                );
+                                if let Some(t) = state.tabs.iter_mut().find(|x| x.id == tab.id) {
+                                    t.essential_id = st.essential_id.clone();
+                                    tab.essential_id = st.essential_id.clone();
+                                }
+                                if should_load_now {
+                                    let pkey = profile_key_for(&state, &st.workspace_id);
+                                    let cfg = storage.shield_for(&extract_host(&st.url));
+                                    if let Ok(wv) = spawn_tab_view(
+                                        tab.id, &st.url, false, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(tab.id, wv);
+                                        spawned_active = true;
+                                    }
+                                }
+                            }
+                        }
+                        if state.active_tab.is_none() {
+                            let nt = state.alloc_tab("statra://newtab".into(), "New Tab".into(), false);
+                            let pk = profile_key_for(&state, &state.active_workspace);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                nt.id, "statra://newtab", false, &pk, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(nt.id, wv);
+                            }
+                        }
+                        state.sync_status = if include_tabs {
+                            "Browser shifted automatically with all spaces, bookmarks, settings & tabs!".into()
+                        } else {
+                            "Browser shifted automatically with all spaces, bookmarks & settings (without old tabs)!".into()
+                        };
+                        last_sidebar_json.clear();
+                        needs_layout = true;
                     }
                     AppEvent::ReadAloud { text } => {
                         let chunks = tts_ai_sync::split_sentences(&text);
@@ -3427,6 +3575,7 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::UpdatePrefs { prefs } => {
+                        allow_ext_incog_flag.store(prefs.allow_extensions_in_incognito, Ordering::Relaxed);
                         storage.data.prefs = prefs;
                         storage.save();
                         let sm = storage.data.prefs.smooth_scroll;
@@ -3759,7 +3908,7 @@ fn main() -> wry::Result<()> {
                         }
                         storage.save();
                         anim_start = None;
-                        let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width.clamp(196.0, 360.0) };
+                        let expanded_sz = if clean == "horizontal" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
@@ -3797,7 +3946,7 @@ fn main() -> wry::Result<()> {
                         storage.data.vivaldi = vivaldi;
                         storage.save();
                         anim_start = None;
-                        let expanded_sz = if is_h { horiz_bar_height(&storage.data.vivaldi) } else { storage.data.vivaldi.sidebar_width };
+                        let expanded_sz = if is_h { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                         current_sb_w = if state.compact_mode && !state.compact_peek { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
@@ -4616,7 +4765,7 @@ fn sync_floating_sidebar_only(
         let bar_y = if pos == "bottom" { (size.height - bar_h).max(0.0) } else { 0.0 };
         set_tab_webview_visibility(sidebar, true, Some(make_rect(0.0, bar_y, size.width.max(100.0), bar_h, scale)));
     } else {
-        let max_sb = vivaldi.sidebar_width.clamp(196.0, 360.0);
+        let max_sb = effective_sidebar_width(vivaldi);
         let w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
         let bar_x = if pos == "right" { (size.width - w).max(0.0) } else { 0.0 };
         set_tab_webview_visibility(sidebar, true, Some(make_rect(bar_x, 0.0, w, size.height, scale)));
@@ -4753,7 +4902,7 @@ fn sync_layout_width(
         return;
     }
 
-    let max_sb = vivaldi.sidebar_width.clamp(196.0, 360.0);
+    let max_sb = effective_sidebar_width(vivaldi);
     let sb_w = sb_w.clamp(COMPACT_HANDLE_WIDTH, max_sb);
     let (bar_x, content_x, content_w) = if float_zen {
         let bx = if pos == "right" { (size.width - sb_w).max(0.0) } else { 0.0 };

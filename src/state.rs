@@ -31,6 +31,8 @@ pub struct Workspace {
     pub accent: String,
     pub gradient: String,
     pub isolated_account: bool,
+    #[serde(default = "crate::storage::default_search_ui_mode")]
+    pub search_ui_mode: String,
     pub unloaded: bool,
 }
 
@@ -174,6 +176,7 @@ impl BrowserState {
                 accent: "#a855f7".into(),
                 gradient: make_gradient("#a855f7"),
                 isolated_account: true,
+                search_ui_mode: "floating".into(),
                 unloaded: false,
             }]
         } else if !storage.data.saved_workspaces.is_empty() {
@@ -189,6 +192,7 @@ impl BrowserState {
                     accent: w.accent.clone(),
                     gradient: if w.gradient.is_empty() { make_gradient(&w.accent) } else { w.gradient.clone() },
                     isolated_account: w.isolated_account,
+                    search_ui_mode: if w.search_ui_mode.is_empty() { "ask".into() } else { w.search_ui_mode.clone() },
                     unloaded: false,
                 })
                 .collect()
@@ -201,6 +205,7 @@ impl BrowserState {
                     accent: "#8b5cf6".into(),
                     gradient: make_gradient("#8b5cf6"),
                     isolated_account: false,
+                    search_ui_mode: "ask".into(),
                     unloaded: false,
                 },
                 Workspace {
@@ -210,6 +215,7 @@ impl BrowserState {
                     accent: "#10b981".into(),
                     gradient: make_gradient("#10b981"),
                     isolated_account: false,
+                    search_ui_mode: "ask".into(),
                     unloaded: false,
                 },
                 Workspace {
@@ -219,6 +225,7 @@ impl BrowserState {
                     accent: "#06b6d4".into(),
                     gradient: make_gradient("#06b6d4"),
                     isolated_account: true,
+                    search_ui_mode: "ask".into(),
                     unloaded: false,
                 },
             ]
@@ -392,6 +399,7 @@ impl BrowserState {
                 accent: w.accent.clone(),
                 gradient: w.gradient.clone(),
                 isolated_account: w.isolated_account,
+                search_ui_mode: if w.search_ui_mode.is_empty() { "ask".into() } else { w.search_ui_mode.clone() },
             })
             .collect();
         storage.data.saved_essentials = self

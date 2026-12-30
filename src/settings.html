@@ -602,7 +602,7 @@
             <option value="horizontal">Horizontal Top Bar (Default)</option>
           </select>
         </div>
-        <div class="row" data-search="zen mode auto hide compact sidebar top bar ctrl+b">
+        <div class="row" data-search="statra mode auto hide compact sidebar top bar ctrl+b">
           <div class="row-l">
             <div class="row-title">Statra Mode (Auto-Hide Tab Bar)</div>
             <div class="row-sub">Auto-hide the sidebar or top bar until you hover the window edge (shortcut: Ctrl+B)</div>
@@ -658,7 +658,7 @@
 
       <h2>Tab Bar &amp; Interface Layout</h2>
       <div class="card">
-        <div class="row" data-search="zen mode auto hide compact sidebar top bar toggle ctrl+b">
+        <div class="row" data-search="statra mode auto hide compact sidebar top bar toggle ctrl+b">
           <div class="row-l">
             <div class="row-title">Statra Mode (Auto-Hide Tab Bar)</div>
             <div class="row-sub" id="sub-zen-live">Auto-hide the sidebar or top bar and reveal it on edge hover (shortcut: Ctrl+B)</div>
@@ -723,14 +723,14 @@
           </div>
           <label class="switch"><input type="checkbox" id="viv-def-compact"><span class="slider"></span></label>
         </div>
-        <div class="row" id="row-zen-float" data-search="zen mode float overlay sidebar horizontal bar do not move page">
+        <div class="row" id="row-zen-float" data-search="statra mode float overlay sidebar horizontal bar do not move page">
           <div class="row-l">
             <div class="row-title">Float Bar Over Page in Statra Mode</div>
             <div class="row-sub">In Statra Mode (Vertical or Horizontal), peeking the sidebar or top bar floats over the open page without moving or resizing it</div>
           </div>
           <label class="switch"><input type="checkbox" id="viv-zen-float"><span class="slider"></span></label>
         </div>
-        <div class="row" id="row-zen-translucent" data-search="zen mode translucent transparent glass hover sidebar horizontal bar">
+        <div class="row" id="row-zen-translucent" data-search="statra mode translucent transparent glass hover sidebar horizontal bar">
           <div class="row-l">
             <div class="row-title">Translucent Bar on Hover (Statra Mode)</div>
             <div class="row-sub">Make the vertical sidebar and horizontal top bar translucent only while peeking on hover in Statra Mode</div>
@@ -978,7 +978,7 @@
     <section id="sec-search" class="sec">
       <div class="page-head"><h1>Search</h1></div>
       <div class="card">
-        <div class="row" data-search="default search engine ai no ai google udm14 duckduckgo noai brave bing startpage perplexity anti tracking">
+        <div class="row" data-search="default search engine ai no ai google udm14 duckduckgo noai brave bing statra page startpage perplexity anti tracking">
           <div class="row-l">
             <div class="row-title">Default Search Engine (With AI or Without AI)</div>
             <div class="row-sub">Choose AI-assisted search or clean Web-only search without AI Overviews. Statra Anti-Tracking strips search telemetry, bounce links, and tracking parameters in <strong>both</strong> modes.</div>
@@ -989,7 +989,7 @@
               <option value="ddg_noai">DuckDuckGo — Without AI</option>
               <option value="brave_noai">Brave Search — Without AI</option>
               <option value="bing_noai">Bing — Without AI</option>
-              <option value="startpage">Startpage — Without AI (Private Google)</option>
+              <option value="startpage">Statra Page — Without AI (Private Google)</option>
             </optgroup>
             <optgroup label="With AI (AI Overviews &amp; Answers)">
               <option value="google">Google — With AI</option>
@@ -1308,7 +1308,13 @@
 
     <!-- MODS -->
     <section id="sec-mods" class="sec">
-      <div class="page-head"><h1>Statra Mods</h1></div>
+      <div class="page-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <h1>Statra Mods</h1>
+          <span id="mods-active-pill" style="font-size:12px;padding:3px 10px;border-radius:99px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.35);color:#c4b5fd;font-weight:600">0 active</span>
+        </div>
+        <button class="btn sm" type="button" onclick="send({cmd:'reset_all_mods'})">Reset All Built-in Mods</button>
+      </div>
       <div class="card" id="mods-list"></div>
       <h2>Add Custom Mod</h2>
       <div class="card">
@@ -1761,7 +1767,7 @@ function syncDependentSettingsUI() {
     }
   }
 
-  // Subtle visual link for Zen sub-options when Zen Mode is off
+  // Subtle visual link for Statra Mode sub-options
   const rowZf = document.getElementById('row-zen-float');
   const rowZt = document.getElementById('row-zen-translucent');
   if (rowZf) rowZf.style.opacity = zenLive ? '1' : '0.72';
@@ -2236,6 +2242,29 @@ window.__ZEN_IMPORT_STATUS = function (res) {
 };
 
 
+window.previewStatraVoice = function(voiceId, label) {
+  try {
+    if (!window.speechSynthesis) return;
+    window.speechSynthesis.cancel();
+    const voices = window.speechSynthesis.getVoices() || [];
+    const m = /^([a-z]{2}-[A-Z]{2})-([A-Za-z0-9]+?)(?:Neural)?$/i.exec(voiceId || '');
+    let chosen = null;
+    if (m) {
+      const loc = m[1].toLowerCase();
+      const core = m[2].toLowerCase();
+      const base = core.replace(/multilingual$/i, '');
+      chosen = voices.find(v => v.name.toLowerCase().includes(core) && /online|natural/i.test(v.name))
+        || voices.find(v => v.name.toLowerCase().includes(core))
+        || (base ? voices.find(v => v.name.toLowerCase().includes(base) && (v.lang || '').toLowerCase().startsWith(loc)) : null)
+        || voices.find(v => (v.lang || '').toLowerCase() === loc && /online|natural/i.test(v.name))
+        || voices.find(v => (v.lang || '').toLowerCase().startsWith(loc.split('-')[0]));
+    }
+    const u = new SpeechSynthesisUtterance('Hello, this is ' + (label || voiceId) + ' in Statra Browser.');
+    if (chosen) { u.voice = chosen; u.lang = chosen.lang; }
+    window.speechSynthesis.speak(u);
+  } catch (_) {}
+};
+
 window.openModCssModal = function(modId) {
   const m = (window.__LAST_SNAP && window.__LAST_SNAP.mods || []).find(x => x.id === modId);
   if (!m) return;
@@ -2481,7 +2510,8 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
       </div>
       <div style="display:flex;gap:6px">
         ${isInst
-          ? `<button class="btn sm ${isAct ? 'primary' : ''}" onclick="send({cmd:'select_tts_voice',voice_id:'${v.id}'})">${isAct ? 'Selected' : 'Use Voice'}</button>
+          ? `<button class="btn sm" onclick="previewStatraVoice('${v.id}','${(v.label || '').replace(/'/g, '')}')">▶ Preview</button>
+             <button class="btn sm ${isAct ? 'primary' : ''}" onclick="send({cmd:'select_tts_voice',voice_id:'${v.id}'})">${isAct ? 'Selected' : 'Use Voice'}</button>
              <button class="btn sm danger" onclick="send({cmd:'remove_tts_voice',voice_id:'${v.id}'})">Remove</button>`
           : `<button class="btn sm primary" onclick="send({cmd:'download_tts_voice',voice_id:'${v.id}'})">⬇ Download Voice</button>`}
       </div>
@@ -2632,19 +2662,50 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
     document.getElementById('perm-cam').checked = !!snap.active_permissions.camera;
   }
 
-  // Mods
-  document.getElementById('mods-list').innerHTML = (snap.mods || []).map(m => `
-    <div class="row" data-search="mod css ${m.name}">
-      <div class="row-l">
-        <div class="row-title">${m.name}</div>
-        <div class="row-sub">${m.description || ''}</div>
+  // Statra Mods
+  const modsArr = snap.mods || [];
+  const activeModCount = modsArr.filter(m => m.enabled).length;
+  const mpill = document.getElementById('mods-active-pill');
+  if (mpill) mpill.textContent = `${activeModCount} / ${modsArr.length} active`;
+  document.getElementById('mods-list').innerHTML = modsArr.map(m => {
+    const prefsHtml = (m.prefs && m.prefs.length) ? `
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);opacity:${m.enabled ? '1' : '0.45'}">
+        ${m.prefs.map(p => {
+          if (p.kind === 'toggle') {
+            const chk = p.value === 'true' ? 'checked' : '';
+            return `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer">
+              <input type="checkbox" ${chk} onchange="send({cmd:'update_mod_pref',id:'${m.id}',key:'${p.key}',value:this.checked?'true':'false'})" />
+              <span>${p.label}</span>
+            </label>`;
+          }
+          return `<label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)">
+            <span>${p.label}</span>
+            <input type="range" min="${p.min || 0}" max="${p.max || 100}" step="${p.step || 1}" value="${p.value}" style="width:110px"
+              oninput="this.nextElementSibling.textContent=this.value+'${p.unit || ''}'"
+              onchange="send({cmd:'update_mod_pref',id:'${m.id}',key:'${p.key}',value:String(this.value)})" />
+            <span style="min-width:34px;color:var(--text);font-weight:600">${p.value}${p.unit || ''}</span>
+          </label>`;
+        }).join('')}
+      </div>` : '';
+    const extraBtn = m.is_builtin
+      ? `<button class="btn sm" onclick="send({cmd:'reset_mod',id:'${m.id}'})">Reset</button>`
+      : `<button class="btn sm danger" onclick="send({cmd:'delete_mod',id:'${m.id}'})">Delete</button>`;
+    return `
+    <div class="row" data-search="mod css statra mods ${m.name} ${m.description || ''}" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div class="row-l">
+          <div class="row-title">${m.name} <span style="font-size:11px;opacity:0.55;font-weight:400">${m.version ? 'v' + m.version : ''}</span></div>
+          <div class="row-sub">${m.description || ''}</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-shrink:0">
+          <button class="btn sm" onclick="openModCssModal('${m.id}')">Edit CSS</button>
+          ${extraBtn}
+          <label class="switch"><input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_mod',id:'${m.id}'})" /><span class="slider"></span></label>
+        </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <button class="btn sm" onclick="openModCssModal('${m.id}')">Edit CSS</button>
-        <button class="btn sm" onclick="send({cmd:'reset_mod',id:'${m.id}'})">Reset</button>
-        <label class="switch"><input type="checkbox" ${m.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_mod',id:'${m.id}'})" /><span class="slider"></span></label>
-      </div>
-    </div>`).join('');
+      ${prefsHtml}
+    </div>`;
+  }).join('');
 
   // Extensions & AI
   const extItems = snap.extensions || [];

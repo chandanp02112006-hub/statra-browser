@@ -445,10 +445,27 @@
     setTimeout(focusAndSelect, 25);
   };
 
+  let __statraOverlayModCss = '';
+  function applyOverlayModCssToShadow(sh) {
+    if (!sh) return;
+    let st = sh.getElementById('statra-ov-mod-css');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'statra-ov-mod-css';
+      sh.appendChild(st);
+    }
+    st.textContent = __statraOverlayModCss || '';
+  }
+  window.__STATRA_SET_OVERLAY_MOD_CSS = function (css) {
+    __statraOverlayModCss = String(css || '');
+    if (shadow) applyOverlayModCssToShadow(shadow);
+  };
+
   // 2. Horizontal Alt+Tab / Ctrl+Tab Preview Strip (Trusted-Types-safe DOM builder)
   let switcherOpen = false;
   window.__ZEN_SHOW_SWITCHER = function (tabs, activeIdx) {
     const sh = ensureShadow();
+    applyOverlayModCssToShadow(sh);
     clearOverlay('sw-bar');
     switcherOpen = true;
     const bar = document.createElement('div');
@@ -1023,15 +1040,42 @@
   function pickVoice() {
     const voices = getVoicesList();
     if (!voices.length) return null;
-    if (!ra.prefs.voiceName || ra.prefs.voiceName === '__ava_multilingual__') {
+    const target = (ra.prefs.voiceName || '').trim();
+    if (!target || target === '__ava_multilingual__') {
       const ava = findAvaMultilingualVoice(voices);
       if (ava) return ava;
     }
-    if (ra.prefs.voiceName && ra.prefs.voiceName !== '__ava_multilingual__') {
-      const exact = voices.find((v) => v.name === ra.prefs.voiceName);
+    if (target && target !== '__ava_multilingual__') {
+      const low = target.toLowerCase();
+      const exact = voices.find((v) => v.name === target);
       if (exact) return exact;
-      const partial = voices.find((v) => v.name.toLowerCase().includes(ra.prefs.voiceName.toLowerCase()));
+      const partial = voices.find((v) => v.name.toLowerCase().includes(low));
       if (partial) return partial;
+
+      // Parse catalog IDs like "en-US-AndrewMultilingualNeural" or "hi-IN-SwaraNeural"
+      const m = /^([a-z]{2}-[A-Z]{2})-([A-Za-z0-9]+?)(?:Neural)?$/i.exec(target);
+      if (m) {
+        const loc = m[1].toLowerCase();
+        const langPrefix = loc.split('-')[0];
+        const core = m[2].toLowerCase();
+        const base = core.replace(/multilingual$/i, '');
+        const byCoreOnline = voices.find((v) => v.name.toLowerCase().includes(core) && /online|natural/i.test(v.name));
+        if (byCoreOnline) return byCoreOnline;
+        const byCore = voices.find((v) => v.name.toLowerCase().includes(core));
+        if (byCore) return byCore;
+        if (base && base !== core) {
+          const byBaseLoc = voices.find((v) => v.name.toLowerCase().includes(base) && (v.lang || '').toLowerCase().startsWith(loc));
+          if (byBaseLoc) return byBaseLoc;
+          const byBase = voices.find((v) => v.name.toLowerCase().includes(base));
+          if (byBase) return byBase;
+        }
+        const byLocOnline = voices.find((v) => (v.lang || '').toLowerCase() === loc && /online|natural/i.test(v.name));
+        if (byLocOnline) return byLocOnline;
+        const byLoc = voices.find((v) => (v.lang || '').toLowerCase().startsWith(loc));
+        if (byLoc) return byLoc;
+        const byLang = voices.find((v) => (v.lang || '').toLowerCase().startsWith(langPrefix));
+        if (byLang) return byLang;
+      }
     }
     return voices.find((v) => v.default) || voices.find((v) => /^en/i.test(v.lang)) || voices[0];
   }
@@ -1486,6 +1530,9 @@
     bindRaScrollSync();
     if (opts && typeof opts.rate === 'number' && !localStorage.getItem(RA_PREFS_KEY)) {
       ra.prefs.rate = Math.max(0.5, Math.min(3.0, opts.rate));
+    }
+    if (opts && typeof opts.voice === 'string' && opts.voice.trim()) {
+      ra.prefs.voiceName = opts.voice.trim();
     }
     if (opts && opts.prefs) {
       ra.prefs = Object.assign(ra.prefs, opts.prefs);

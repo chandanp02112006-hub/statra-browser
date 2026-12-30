@@ -161,7 +161,10 @@ enum AppEvent {
     ToggleMod { id: String },
     AddMod { name: String, description: String, css: String },
     EditModCss { id: String, css: String },
+    UpdateModPref { id: String, key: String, value: String },
     ResetMod { id: String },
+    ResetAllMods,
+    DeleteMod { id: String },
     ToggleUnload { id: u64 },
     ToggleMute { id: u64 },
     ToggleBookmark,
@@ -2522,7 +2525,10 @@ fn main() -> wry::Result<()> {
                     AppEvent::ToggleMod { id } => mod_mgr.toggle_mod(&id),
                     AppEvent::AddMod { name, description, css } => mod_mgr.add_custom_mod(name, description, css),
                     AppEvent::EditModCss { id, css } => mod_mgr.update_mod_css(&id, css),
+                    AppEvent::UpdateModPref { id, key, value } => mod_mgr.update_mod_pref(&id, &key, value),
                     AppEvent::ResetMod { id } => mod_mgr.reset_mod(&id),
+                    AppEvent::ResetAllMods => mod_mgr.reset_all_mods(),
+                    AppEvent::DeleteMod { id } => mod_mgr.delete_custom_mod(&id),
                     AppEvent::ToggleUnload { id } => {
                         let wake_info = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
                             if t.unloaded {
@@ -5131,6 +5137,13 @@ fn sync_chrome_ui(
         *last_chrome_css = css.clone();
         if let Ok(css_json) = serde_json::to_string(&css) {
             let _ = sidebar.evaluate_script(&format!("window.__ZEN_APPLY_CSS({css_json});"));
+        }
+        let ov_css = mod_mgr.combined_overlay_css();
+        if let Ok(ov_json) = serde_json::to_string(&ov_css) {
+            let script = format!("if(window.__STATRA_SET_OVERLAY_MOD_CSS) window.__STATRA_SET_OVERLAY_MOD_CSS({ov_json});");
+            for wv in tab_views.values() {
+                let _ = wv.evaluate_script(&script);
+            }
         }
     }
 }

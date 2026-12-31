@@ -1019,9 +1019,6 @@ fn main() -> wry::Result<()> {
         .collect();
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    if !incognito && !force_new_window {
-        start_single_instance_listener(storage.root.clone(), proxy.clone());
-    }
 
     let win_title = if incognito { "statra-browser — INCOGNITO" } else { "statra-browser" };
     let window = std::rc::Rc::new(
@@ -1131,6 +1128,9 @@ fn main() -> wry::Result<()> {
         if try_forward_to_running_instance(&storage.root, &startup_targets) {
             return Ok(());
         }
+    }
+    if !incognito && !force_new_window {
+        start_single_instance_listener(storage.root.clone(), proxy.clone());
     }
     {
         let mut ext_names_fixed = false;

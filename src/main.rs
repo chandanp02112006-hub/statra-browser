@@ -3041,7 +3041,7 @@ fn main() -> wry::Result<()> {
                         if next_data.sync.token.trim().is_empty() {
                             next_data.sync = keep_sync;
                         }
-                        next_data.onboarding_done = true;
+                        next_data.onboarding_completed = true;
                         storage.data = next_data;
                         storage.save();
                         allow_ext_incog_flag.store(storage.data.prefs.allow_extensions_in_incognito, Ordering::Relaxed);
@@ -3361,7 +3361,6 @@ fn main() -> wry::Result<()> {
                                 let prev_id = state
                                     .mru_order
                                     .iter()
-                                    .rev()
                                     .copied()
                                     .find(|&id| id != tab_id && state.tabs.iter().any(|t| t.id == id))
                                     .or_else(|| state.workspace_tabs().iter().find(|t| t.id != tab_id).map(|t| t.id))
@@ -3403,7 +3402,6 @@ fn main() -> wry::Result<()> {
                                     let next_id = state
                                         .mru_order
                                         .iter()
-                                        .rev()
                                         .copied()
                                         .find(|&id| state.tabs.iter().any(|t| t.id == id))
                                         .or_else(|| state.workspace_tabs().first().map(|t| t.id))

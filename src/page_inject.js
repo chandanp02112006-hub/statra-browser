@@ -3517,40 +3517,279 @@
     setTimeout(() => ta.focus(), 20);
   };
 
-  // --- Glance Hover Preview (floating overlay over current page without opening a new tab) ---
+  // --- Glance Hover Preview (frosted glass design + smooth coming-out spring animation) ---
+  function formatGlanceUrl(raw) {
+    try {
+      let target = raw || '';
+      const parsed = new URL(target);
+      if (parsed.hostname.includes('youtube.com') && parsed.pathname === '/redirect' && parsed.searchParams.get('q')) {
+        target = parsed.searchParams.get('q');
+      }
+      const u = new URL(target);
+      const path = (u.pathname === '/' ? '' : u.pathname) + (u.search ? u.search.slice(0, 32) : '');
+      return { host: u.hostname.replace(/^www\./, ''), path };
+    } catch (_) {
+      return { host: raw || 'Preview', path: '' };
+    }
+  }
+
   window.__ZEN_GLANCE_BACKDROP = function(open, url) {
     let bd = document.getElementById('__zen_glance_backdrop');
     if (!open) {
-      if (bd) bd.remove();
+      if (bd) {
+        bd.classList.add('__glance_closing');
+        setTimeout(() => { try { bd.remove(); } catch (_) {} }, 210);
+      }
       return;
+    }
+    if (!document.getElementById('__zen_glance_style')) {
+      const st = document.createElement('style');
+      st.id = '__zen_glance_style';
+      st.textContent = `
+        @keyframes __glanceBgIn { from { opacity: 0; backdrop-filter: blur(0px); } to { opacity: 1; backdrop-filter: blur(12px) saturate(140%); } }
+        @keyframes __glanceBgOut { from { opacity: 1; } to { opacity: 0; } }
+        @keyframes __glanceBarPop {
+          0% { opacity: 0; transform: translateY(-14px) scale(0.92); }
+          65% { opacity: 1; transform: translateY(2px) scale(1.015); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes __glanceCardPop {
+          0% { opacity: 0; transform: translateY(24px) scale(0.88); }
+          65% { opacity: 1; transform: translateY(-3px) scale(1.01); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes __glanceCardOut {
+          from { opacity: 1; transform: translateY(0) scale(1); }
+          to { opacity: 0; transform: translateY(14px) scale(0.92); }
+        }
+        #__zen_glance_backdrop {
+          position: fixed; inset: 0; z-index: 2147483640;
+          background: radial-gradient(circle at 50% 45%, rgba(18, 22, 36, 0.58), rgba(4, 6, 12, 0.80));
+          backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%);
+          display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+          font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          animation: __glanceBgIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        #__zen_glance_backdrop.__glance_closing {
+          animation: __glanceBgOut 0.2s ease forwards;
+        }
+        #__zen_glance_bar {
+          margin-top: 12px; display: flex; align-items: center; gap: 10px;
+          padding: 6px 8px 6px 14px; border-radius: 999px;
+          background: linear-gradient(135deg, rgba(22, 25, 40, 0.94), rgba(14, 17, 28, 0.96));
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          box-shadow: 0 14px 38px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(139, 92, 246, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+          color: #f4f4f5; font-size: 12px;
+          animation: __glanceBarPop 0.38s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        #__zen_glance_backdrop.__glance_closing #__zen_glance_bar,
+        #__zen_glance_backdrop.__glance_closing #__zen_glance_frame {
+          animation: __glanceCardOut 0.2s ease forwards;
+        }
+        #__zen_glance_dot {
+          width: 8px; height: 8px; border-radius: 50%;
+          background: linear-gradient(135deg, #34d399, #a78bfa);
+          box-shadow: 0 0 10px rgba(167, 139, 250, 0.7); flex-shrink: 0;
+        }
+        #__zen_glance_url {
+          max-width: 44vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+          display: flex; align-items: center; gap: 4px;
+        }
+        #__zen_glance_url .gh { font-weight: 600; color: #fff; }
+        #__zen_glance_url .gp { color: rgba(228, 228, 231, 0.56); font-size: 11.5px; }
+        .__glance_btn {
+          border: none; border-radius: 999px; padding: 5px 12px; cursor: pointer;
+          font-size: 11.5px; font-weight: 600; transition: transform 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+        }
+        .__glance_btn:hover { transform: translateY(-1px); }
+        .__glance_btn:active { transform: scale(0.96); }
+        .__glance_open {
+          background: linear-gradient(135deg, rgba(139, 92, 246, 0.35), rgba(52, 211, 153, 0.26));
+          color: #fff; border: 1px solid rgba(196, 181, 253, 0.32);
+          box-shadow: 0 4px 14px rgba(139, 92, 246, 0.22);
+        }
+        .__glance_open:hover {
+          background: linear-gradient(135deg, rgba(139, 92, 246, 0.52), rgba(52, 211, 153, 0.38));
+          box-shadow: 0 6px 18px rgba(139, 92, 246, 0.35);
+        }
+        .__glance_close {
+          background: rgba(255, 255, 255, 0.08); color: #fda4af;
+          border: 1px solid rgba(251, 113, 133, 0.22);
+        }
+        .__glance_close:hover { background: rgba(239, 68, 68, 0.28); color: #fff; }
+        #__zen_glance_frame {
+          position: fixed;
+          top: 56px; bottom: 28px; left: 7.5%; right: 7.5%;
+          border-radius: 16px; pointer-events: none;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(139, 92, 246, 0.22), 0 0 42px rgba(139, 92, 246, 0.14);
+          background: rgba(12, 14, 22, 0.35);
+          animation: __glanceCardPop 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+      `;
+      (document.head || document.documentElement).appendChild(st);
     }
     if (!bd) {
       bd = document.createElement('div');
       bd.id = '__zen_glance_backdrop';
-      bd.style.cssText = 'position:fixed;inset:0;z-index:2147483640;background:rgba(5,7,14,0.68);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;pointer-events:auto;';
+      const frame = document.createElement('div');
+      frame.id = '__zen_glance_frame';
       const bar = document.createElement('div');
-      bar.style.cssText = 'margin-top:12px;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(20,22,34,0.94);border:1px solid rgba(255,255,255,0.16);color:#f3f4f6;font:500 12px -apple-system,BlinkMacSystemFont,sans-serif;box-shadow:0 8px 28px rgba(0,0,0,0.45);max-width:78vw;';
+      bar.id = '__zen_glance_bar';
+      const dot = document.createElement('span');
+      dot.id = '__zen_glance_dot';
       const uSpan = document.createElement('span');
       uSpan.id = '__zen_glance_url';
-      uSpan.style.cssText = 'max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0.82;';
       const btnOpen = document.createElement('button');
-      btnOpen.textContent = '↗ Open in Tab';
-      btnOpen.style.cssText = 'background:rgba(255,255,255,0.12);color:#fff;border:none;border-radius:999px;padding:4px 10px;cursor:pointer;font-size:11.5px;font-weight:600;';
+      btnOpen.className = '__glance_btn __glance_open';
+      btnOpen.textContent = '↗ Open Full Tab';
       btnOpen.onclick = (ev) => { ev.stopPropagation(); ipc({ cmd: 'promote_glance_to_tab' }); };
       const btnClose = document.createElement('button');
+      btnClose.className = '__glance_btn __glance_close';
       btnClose.textContent = '✕ Close';
-      btnClose.style.cssText = 'background:rgba(239,68,68,0.22);color:#fecaca;border:none;border-radius:999px;padding:4px 10px;cursor:pointer;font-size:11.5px;font-weight:600;';
       btnClose.onclick = (ev) => { ev.stopPropagation(); ipc({ cmd: 'close_glance' }); };
+      bar.appendChild(dot);
       bar.appendChild(uSpan);
       bar.appendChild(btnOpen);
       bar.appendChild(btnClose);
+      bd.appendChild(frame);
       bd.appendChild(bar);
       bd.addEventListener('click', (ev) => { if (ev.target === bd) ipc({ cmd: 'close_glance' }); });
       document.documentElement.appendChild(bd);
     }
+    bd.classList.remove('__glance_closing');
     const sp = document.getElementById('__zen_glance_url');
-    if (sp) sp.textContent = url || '';
+    if (sp) {
+      const info = formatGlanceUrl(url || '');
+      sp.innerHTML = '';
+      const h = document.createElement('span');
+      h.className = 'gh';
+      h.textContent = info.host;
+      sp.appendChild(h);
+      if (info.path) {
+        const pt = document.createElement('span');
+        pt.className = 'gp';
+        pt.textContent = info.path;
+        sp.appendChild(pt);
+      }
+    }
   };
+
+  // --- Built-in Return YouTube Dislike + Black-Video Player Watchdog ---
+  if (/(^|\.)youtube\.com$/i.test(location.hostname || '')) {
+    const __rydCache = new Map();
+    let __ytWatchdogTimer = null;
+
+    function fmtCompact(n) {
+      const num = Number(n) || 0;
+      if (num >= 1000000) return (num / 1000000).toFixed(num >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M';
+      if (num >= 1000) return (num / 1000).toFixed(num >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+      return String(num);
+    }
+
+    function getYtVideoId() {
+      try {
+        const u = new URL(location.href);
+        if (u.pathname === '/watch') return u.searchParams.get('v') || '';
+        const m = u.pathname.match(/^\/shorts\/([a-zA-Z0-9_-]{11})/);
+        return m ? m[1] : '';
+      } catch (_) { return ''; }
+    }
+
+    function findDislikeButton() {
+      return (
+        document.querySelector('dislike-button-view-model button') ||
+        document.querySelector('#segmented-dislike-button button') ||
+        document.querySelector('ytd-segmented-like-dislike-button-renderer dislike-button-view-model button') ||
+        document.querySelector('#top-level-buttons-computed ytd-toggle-button-renderer:nth-child(2) button')
+      );
+    }
+
+    function renderDislikeUi(data) {
+      const btn = findDislikeButton();
+      if (!btn || !data) return false;
+      const countText = fmtCompact(data.dislikes);
+      let span = btn.querySelector('.__statra_ryd_count');
+      if (!span) {
+        span = document.createElement('span');
+        span.className = '__statra_ryd_count';
+        span.style.cssText = 'margin-left:6px;font-size:14px;font-weight:500;line-height:1;letter-spacing:0.01em;';
+        btn.style.width = 'auto';
+        btn.style.paddingRight = '14px';
+        btn.appendChild(span);
+      }
+      span.textContent = countText;
+      btn.title = (data.dislikes || 0).toLocaleString() + ' dislikes (' + Math.round((data.rating || 0) * 20) + '% liked)';
+
+      const pill = btn.closest('ytd-segmented-like-dislike-button-renderer, segmented-like-dislike-button-view-model');
+      if (pill) {
+        pill.style.position = 'relative';
+        let bar = pill.querySelector('.__statra_ryd_bar');
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = '__statra_ryd_bar';
+          bar.style.cssText = 'position:absolute;left:12px;right:12px;bottom:-5px;height:2.5px;border-radius:99px;background:rgba(255,255,255,0.18);overflow:hidden;pointer-events:none;';
+          const fill = document.createElement('div');
+          fill.className = '__statra_ryd_fill';
+          fill.style.cssText = 'height:100%;background:linear-gradient(90deg,#f4f4f5,#a78bfa);border-radius:99px;transition:width 0.35s ease;';
+          bar.appendChild(fill);
+          pill.appendChild(bar);
+        }
+        const total = (Number(data.likes) || 0) + (Number(data.dislikes) || 0);
+        const pct = total > 0 ? Math.max(2, Math.min(100, (Number(data.likes) / total) * 100)) : 50;
+        const fill = bar.querySelector('.__statra_ryd_fill');
+        if (fill) fill.style.width = pct.toFixed(1) + '%';
+      }
+      return true;
+    }
+
+    async function refreshDislikes() {
+      const vid = getYtVideoId();
+      if (!vid) return;
+      if (__rydCache.has(vid)) {
+        renderDislikeUi(__rydCache.get(vid));
+        return;
+      }
+      try {
+        const res = await fetch('https://returnyoutubedislikeapi.com/votes?videoId=' + encodeURIComponent(vid));
+        if (!res.ok) return;
+        const data = await res.json();
+        __rydCache.set(vid, data);
+        if (getYtVideoId() === vid) {
+          if (!renderDislikeUi(data)) {
+            setTimeout(() => renderDislikeUi(data), 500);
+            setTimeout(() => renderDislikeUi(data), 1400);
+          }
+        }
+      } catch (_) {}
+    }
+
+    function scheduleYtVideoWatchdog() {
+      if (__ytWatchdogTimer) clearTimeout(__ytWatchdogTimer);
+      const vid = getYtVideoId();
+      if (!vid || location.pathname !== '/watch') return;
+      __ytWatchdogTimer = setTimeout(() => {
+        try {
+          if (getYtVideoId() !== vid) return;
+          const v = document.querySelector('#movie_player video.html5-main-video');
+          const mp = document.getElementById('movie_player');
+          if (v && v.readyState === 0 && v.networkState === 0 && mp && typeof mp.loadVideoById === 'function') {
+            mp.loadVideoById(vid);
+          }
+        } catch (_) {}
+      }, 2600);
+    }
+
+    const onYtNav = () => {
+      setTimeout(refreshDislikes, 350);
+      setTimeout(refreshDislikes, 1200);
+      scheduleYtVideoWatchdog();
+    };
+    window.addEventListener('yt-navigate-finish', onYtNav);
+    window.addEventListener('yt-page-data-updated', () => setTimeout(refreshDislikes, 300));
+    window.addEventListener('load', onYtNav);
+    setTimeout(onYtNav, 800);
+  }
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {

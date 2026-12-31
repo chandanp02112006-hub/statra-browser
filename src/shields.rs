@@ -33,10 +33,7 @@ const BUILTIN_RULES: &[&str] = &[
     // --- YouTube Ads & Telemetry (video playback streams on googlevideo.com untouched) ---
     "||ads.youtube.com^",
     "||youtube.com/api/stats/ads^",
-    "||youtube.com/api/stats/atr^",
-    "||youtube.com/api/stats/qoe^",
     "||youtube.com/pagead/^",
-    "||youtube.com/ptracking^",
     "||youtube.com/pcs/activeview^",
     "||youtube.com/get_midroll_info^",
     // --- Major Ad Networks & RTB ---
@@ -208,9 +205,6 @@ const BLOCKED_HOSTS_JS: &[&str] = &[
     // YouTube ads & telemetry
     "youtube.com/pagead/",
     "youtube.com/api/stats/ads",
-    "youtube.com/api/stats/atr",
-    "youtube.com/api/stats/qoe",
-    "youtube.com/ptracking",
     "youtube.com/pcs/activeview",
     "youtube.com/get_midroll_info",
     "ads.youtube.com",
@@ -808,10 +802,10 @@ impl ShieldsEngine {
     if (!obj || typeof obj !== 'object' || (depth || 0) > 10) return false;
     const nextD = (depth || 0) + 1;
     let removed = false;
-    const adKeys = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
-    for (const k of adKeys) {{
-      if (k in obj) {{
-        delete obj[k];
+    const adArrayKeys = ['adPlacements', 'playerAds', 'adSlots'];
+    for (const k of adArrayKeys) {{
+      if (k in obj && Array.isArray(obj[k]) && obj[k].length > 0) {{
+        obj[k] = [];
         removed = true;
       }}
     }}
@@ -925,7 +919,7 @@ impl ShieldsEngine {
       trapYtProp('ytInitialPlayerResponse');
       trapYtProp('ytInitialData');
 
-      const origJsonParse = JSON.parse;
+      var origJsonParse = JSON.parse;
       JSON.parse = function(text, reviver) {{
         const res = origJsonParse.call(this, text, reviver);
         if (typeof text === 'string' && text.length > 64 &&
@@ -954,13 +948,17 @@ impl ShieldsEngine {
                 if (!txt || (!txt.includes('adPlacements') && !txt.includes('playerAds') && !txt.includes('adSlotRenderer'))) {{
                   return res;
                 }}
-                const data = JSON.parse(txt);
+                const parseFn = (typeof origJsonParse === 'function') ? origJsonParse : JSON.parse;
+                const data = parseFn(txt);
                 if (pruneYtAds(data, 0)) {{
                   notifyBlocked();
+                  const cleanHeaders = new Headers(res.headers);
+                  cleanHeaders.delete('content-encoding');
+                  cleanHeaders.delete('content-length');
                   return new Response(JSON.stringify(data), {{
                     status: res.status,
                     statusText: res.statusText,
-                    headers: res.headers
+                    headers: cleanHeaders
                   }});
                 }}
                 return res;

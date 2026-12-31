@@ -362,7 +362,7 @@
         <div class="status-box" id="w-import-status"></div>
       </div>
 
-      <!-- STEP 2: Layout & Zen Mode -->
+      <!-- STEP 2: Layout & Statra Mode -->
       <div class="step" id="step-2">
         <div class="step-kicker">Step 2 of 4 · Workspace Layout</div>
         <div class="step-title">Choose your tab bar &amp; focus style</div>
@@ -482,7 +482,7 @@
                 <option value="ddg_noai">DuckDuckGo — Without AI</option>
                 <option value="brave_noai">Brave Search — Without AI</option>
                 <option value="bing_noai">Bing — Without AI</option>
-                <option value="startpage">Startpage — Without AI</option>
+                <option value="startpage">Statra Page — Without AI</option>
               </optgroup>
               <optgroup label="With AI">
                 <option value="google">Google — With AI</option>
@@ -620,7 +620,7 @@
     const prism = snap && snap.image_theme === 'prism';
     document.getElementById('sum-theme').textContent = (tObj ? tObj.name : 'Midnight Statra') + (prism ? ' + Prism Glow' : '');
     const eng = (snap && snap.search_engine) || 'brave';
-    const engMap = { google_noai: 'Google (No AI)', ddg_noai: 'DuckDuckGo (No AI)', brave_noai: 'Brave (No AI)', bing_noai: 'Bing (No AI)', startpage: 'Startpage (No AI)', google: 'Google (With AI)', ddg: 'DuckDuckGo (With AI)', duckduckgo: 'DuckDuckGo (With AI)', brave: 'Brave (With AI)', bing: 'Bing (With AI)', perplexity: 'Perplexity (AI)' };
+    const engMap = { google_noai: 'Google (No AI)', ddg_noai: 'DuckDuckGo (No AI)', brave_noai: 'Brave (No AI)', bing_noai: 'Bing (No AI)', startpage: 'Statra Page (No AI)', google: 'Google (With AI)', ddg: 'DuckDuckGo (With AI)', duckduckgo: 'DuckDuckGo (With AI)', brave: 'Brave (With AI)', bing: 'Bing (With AI)', perplexity: 'Perplexity (AI)' };
     document.getElementById('sum-search').textContent = engMap[eng] || eng;
     document.getElementById('sum-import').textContent = importDoneMsg || 'Skipped (available anytime in Settings)';
   }

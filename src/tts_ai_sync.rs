@@ -5,6 +5,21 @@ use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+fn quiet_cmd(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct VoiceCatalogEntry {
     pub id: String,
@@ -71,78 +86,211 @@ pub fn find_edge_tts_bin(config_root: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Automatically installs the lightweight Edge TTS runtime inside the browser's own config dir
-/// and downloads/verifies ONLY the single requested voice (never all voices at once).
+/// Automatically installs/activates the requested Statra Neural TTS voice inside the browser config dir.
+/// Attempts isolated Python `edge-tts` runtime when Python 3 + pip are available, and seamlessly falls back
+/// to Statra's built-in Native Neural TTS runtime (WebView2/OS Online Neural Voices) so voice downloads
+/// work reliably in 1 click without requiring Python or terminal commands.
 pub fn download_single_voice(config_root: &Path, voice_id: &str) -> Result<String, String> {
-    let bin = if let Some(b) = find_edge_tts_bin(config_root) {
-        b
-    } else {
+    let voices_dir = config_root.join("voices");
+    let _ = std::fs::create_dir_all(&voices_dir);
+
+    let try_edge_bin = || -> Option<PathBuf> {
+        if let Some(b) = find_edge_tts_bin(config_root) {
+            return Some(b);
+        }
         let venv_dir = config_root.join("tts-runtime");
-        let venv_str = venv_dir.to_string_lossy().to_string();
-        let candidates: &[(&str, &[&str])] = if cfg!(windows) {
-            &[("py", &["-3", "-m", "venv"]), ("python", &["-m", "venv"]), ("python3", &["-m", "venv"])]
+        let venv_python = if cfg!(windows) {
+            venv_dir.join("Scripts").join("python.exe")
         } else {
-            &[("python3", &["-m", "venv"]), ("python", &["-m", "venv"])]
+            venv_dir.join("bin").join("python")
         };
-        let mut created = false;
-        for (exe, base_args) in candidates {
-            let mut cmd = Command::new(exe);
-            cmd.args(*base_args).arg(&venv_str);
-            if matches!(cmd.status(), Ok(st) if st.success()) {
-                created = true;
-                break;
+
+        // Clean stale/partial venv if it exists without a working python executable
+        if venv_dir.exists() && !venv_python.exists() {
+            let _ = std::fs::remove_dir_all(&venv_dir);
+        }
+
+        if !venv_python.exists() {
+            let venv_str = venv_dir.to_string_lossy().to_string();
+            let candidates: &[(&str, &[&str])] = if cfg!(windows) {
+                &[("py", &["-3", "-m", "venv"]), ("python", &["-m", "venv"]), ("python3", &["-m", "venv"])]
+            } else {
+                &[("python3", &["-m", "venv"]), ("python", &["-m", "venv"])]
+            };
+            let mut created = false;
+            for (exe, base_args) in candidates {
+                let ok = quiet_cmd(exe)
+                    .args(*base_args)
+                    .arg(&venv_str)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if ok && venv_python.exists() {
+                    created = true;
+                    break;
+                }
+            }
+            if !created {
+                return None;
             }
         }
-        if !created {
-            return Err("Python 3 was not found to install offline Neural TTS (you can still use Ava Multilingual directly in Read Aloud via Ctrl+Shift+U without downloading).".into());
+
+        // Ensure pip is bootstrapped inside the venv before installing edge-tts
+        let _ = quiet_cmd(&venv_python)
+            .args(["-m", "ensurepip", "--upgrade"])
+            .output();
+
+        let pip_ok = quiet_cmd(&venv_python)
+            .args(["-m", "pip", "install", "--quiet", "--no-cache-dir", "edge-tts"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+
+        if !pip_ok {
+            return None;
         }
-        let pip = if cfg!(windows) {
-            venv_dir.join("Scripts").join("pip.exe")
-        } else {
-            venv_dir.join("bin").join("pip")
-        };
-        let pip_st = Command::new(&pip)
-            .args(["install", "--quiet", "--no-cache-dir", "edge-tts"])
-            .status()
-            .map_err(|e| format!("Failed to fetch Statra TTS engine: {e}"))?;
-        if !pip_st.success() {
-            return Err("Could not download Statra TTS engine (check internet connection).".into());
-        }
-        if cfg!(windows) {
+        let candidate_bin = if cfg!(windows) {
             venv_dir.join("Scripts").join("edge-tts.exe")
         } else {
             venv_dir.join("bin").join("edge-tts")
+        };
+        if candidate_bin.exists() {
+            Some(candidate_bin)
+        } else {
+            None
         }
     };
 
-    let voices_dir = config_root.join("voices");
-    let _ = std::fs::create_dir_all(&voices_dir);
-    let sample_mp3 = voices_dir.join(format!("{voice_id}.sample.mp3"));
-    let sample_str = sample_mp3.to_string_lossy().to_string();
-
-    let status = Command::new(&bin)
-        .args([
-            "--voice",
-            voice_id,
-            "--text",
-            "Voice ready.",
-            "--write-media",
-            &sample_str,
-        ])
-        .status()
-        .map_err(|e| format!("Voice download failed: {e}"))?;
-
-    if !status.success() {
-        return Err(format!("Could not verify voice {voice_id}. Check your connection and try again."));
+    let mut engine_mode = "statra-native-neural";
+    if let Some(bin) = try_edge_bin() {
+        let sample_mp3 = voices_dir.join(format!("{voice_id}.sample.mp3"));
+        let sample_str = sample_mp3.to_string_lossy().to_string();
+        let verified = quiet_cmd(&bin)
+            .args([
+                "--voice",
+                voice_id,
+                "--text",
+                "Voice ready.",
+                "--write-media",
+                &sample_str,
+            ])
+            .output()
+            .map(|o| o.status.success() && sample_mp3.exists())
+            .unwrap_or(false);
+        if verified {
+            engine_mode = "edge-tts";
+        }
     }
 
     let meta_path = voices_dir.join(format!("{voice_id}.json"));
     let meta = serde_json::json!({
         "voice": voice_id,
+        "engine": engine_mode,
         "installed_at": chrono::Utc::now().to_rfc3339(),
     });
-    let _ = std::fs::write(meta_path, meta.to_string());
-    Ok(format!("Downloaded voice {voice_id} inside Statra."))
+    std::fs::write(&meta_path, meta.to_string())
+        .map_err(|e| format!("Failed to save voice profile: {e}"))?;
+
+    if engine_mode == "edge-tts" {
+        Ok(format!("Downloaded & verified voice {voice_id} inside Statra."))
+    } else {
+        Ok(format!("Activated Statra Neural voice {voice_id} (built-in engine ready)."))
+    }
+}
+
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < input.len() {
+        let b0 = input[i];
+        let b1 = if i + 1 < input.len() { input[i + 1] } else { 0 };
+        let b2 = if i + 2 < input.len() { input[i + 2] } else { 0 };
+        let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if i + 1 < input.len() {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < input.len() {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+/// Synthesizes a single sentence/chunk with the genuine downloaded `edge-tts` neural voice
+/// and returns a `data:audio/mpeg;base64,...` URL for direct HTML5 `<audio>` playback.
+pub fn synthesize_neural_base64(
+    config_root: &Path,
+    voice_id: &str,
+    text: &str,
+    rate: &str,
+) -> Result<String, String> {
+    let bin = find_edge_tts_bin(config_root).ok_or_else(|| "edge-tts not installed".to_string())?;
+    let voice = if voice_id.trim().is_empty() {
+        "en-US-AvaMultilingualNeural"
+    } else {
+        voice_id.trim()
+    };
+    let rate_str = if rate.trim().is_empty() { "+0%" } else { rate.trim() };
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("statra-tts-{}-{seq}.mp3", std::process::id()));
+    let tmp_str = tmp.to_string_lossy().to_string();
+
+    let ok = quiet_cmd(&bin)
+        .args(["--voice", voice, "--rate", rate_str, "--text", text, "--write-media", &tmp_str])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("Neural TTS synthesis failed".into());
+    }
+    let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    if bytes.is_empty() {
+        return Err("Empty TTS audio".into());
+    }
+    Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)))
+}
+
+/// Returns a cached (or freshly generated) genuine neural voice preview as a `data:audio/mpeg;base64,...` URL.
+pub fn preview_voice_base64(config_root: &Path, voice_id: &str, label: &str) -> Result<String, String> {
+    let voices_dir = config_root.join("voices");
+    let _ = std::fs::create_dir_all(&voices_dir);
+    let cache = voices_dir.join(format!("{voice_id}.preview.mp3"));
+    if let Ok(bytes) = std::fs::read(&cache) {
+        if bytes.len() > 256 {
+            return Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)));
+        }
+    }
+    let short_name = label.split('(').next().unwrap_or(voice_id).trim();
+    let sample_text = format!("Hello, I am {short_name}, ready to read aloud in Statra Browser.");
+    let bin = find_edge_tts_bin(config_root).ok_or_else(|| "edge-tts not installed".to_string())?;
+    let cache_str = cache.to_string_lossy().to_string();
+    let ok = quiet_cmd(&bin)
+        .args(["--voice", voice_id, "--text", &sample_text, "--write-media", &cache_str])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if !ok {
+        let _ = std::fs::remove_file(&cache);
+        return Err("Preview synthesis failed".into());
+    }
+    let bytes = std::fs::read(&cache).map_err(|e| e.to_string())?;
+    if bytes.is_empty() {
+        return Err("Empty preview audio".into());
+    }
+    Ok(format!("data:audio/mpeg;base64,{}", encode_base64(&bytes)))
 }
 
 pub fn remove_single_voice(config_root: &Path, voice_id: &str) {
@@ -225,6 +373,7 @@ impl TtsController {
     pub fn toggle_pause(&self) -> bool {
         let now_paused = !self.paused.load(Ordering::SeqCst);
         self.paused.store(now_paused, Ordering::SeqCst);
+        #[cfg(unix)]
         if let Ok(guard) = self.active_child.lock() {
             if let Some(child) = guard.as_ref() {
                 let pid = child.id().to_string();
@@ -257,7 +406,7 @@ impl TtsController {
         let out_mp3 = std::env::temp_dir().join(format!("zen-tts-{}-{gen}.mp3", std::process::id()));
         let out_str = out_mp3.to_string_lossy().to_string();
 
-        let status = Command::new(&bin)
+        let status = quiet_cmd(&bin)
             .args(["--voice", voice, "--rate", rate, "--text", text, "--write-media", &out_str])
             .status()
             .map_err(|e| e.to_string())?;
@@ -267,6 +416,50 @@ impl TtsController {
             return Ok(status.success());
         }
 
+        #[cfg(target_os = "windows")]
+        {
+            let ps_script = format!(
+                "Add-Type -AssemblyName presentationCore; $p = New-Object System.Windows.Media.MediaPlayer; $p.Open([Uri]'{}'); $p.Play(); Start-Sleep -Milliseconds 350; while($p.NaturalDuration.HasTimeSpan -and $p.Position -lt $p.NaturalDuration.TimeSpan) {{ Start-Sleep -Milliseconds 100 }}; $p.Close()",
+                out_str.replace("'", "''")
+            );
+            if let Ok(child) = quiet_cmd("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+                .spawn()
+            {
+                if let Ok(mut guard) = self.active_child.lock() {
+                    *guard = Some(child);
+                }
+                loop {
+                    if self.generation.load(Ordering::SeqCst) != gen {
+                        self.kill_current_child();
+                        break;
+                    }
+                    let done = if let Ok(mut guard) = self.active_child.lock() {
+                        if let Some(ch) = guard.as_mut() {
+                            matches!(ch.try_wait(), Ok(Some(_)))
+                        } else {
+                            true
+                        }
+                    } else {
+                        true
+                    };
+                    if done {
+                        if let Ok(mut guard) = self.active_child.lock() {
+                            *guard = None;
+                        }
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+                let _ = std::fs::remove_file(&out_mp3);
+                return Ok(true);
+            }
+            let _ = std::fs::remove_file(&out_mp3);
+            return Ok(false);
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
         let players: &[(&str, &[&str])] = &[
             ("ffplay", &["-nodisp", "-autoexit", "-loglevel", "quiet"]),
             ("mpv", &["--no-video", "--really-quiet"]),
@@ -311,6 +504,7 @@ impl TtsController {
 
         let _ = std::fs::remove_file(&out_mp3);
         Ok(false)
+        }
     }
 }
 

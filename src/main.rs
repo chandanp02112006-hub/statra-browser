@@ -92,7 +92,7 @@ fn effective_sidebar_width(v: &VivaldiConfig) -> f64 {
         "spacious" => 1.12,
         _ => 1.0,
     };
-    let zoom = (v.ui_scale.clamp(85, 125) as f64) / 100.0;
+    let zoom = if v.ui_scale >= 50 { (v.ui_scale as f64 / 100.0).clamp(0.80, 1.30) } else { 1.0 };
     (v.sidebar_width.clamp(196.0, 360.0) * density_mul * zoom).clamp(184.0, 380.0)
 }
 const COMPACT_HANDLE_WIDTH: f64 = 8.0;
@@ -101,6 +101,7 @@ const CHROME_HTML: &str = include_str!("chrome.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
 const NEWTAB_HTML: &str = include_str!("newtab.html");
 const WELCOME_HTML: &str = include_str!("welcome.html");
+const PDF_VIEWER_HTML: &str = include_str!("pdf_viewer.html");
 const PAGE_INJECT_JS: &str = include_str!("page_inject.js");
 
 fn ease_in_out_cubic(t: f64) -> f64 {
@@ -161,7 +162,10 @@ enum AppEvent {
     ToggleMod { id: String },
     AddMod { name: String, description: String, css: String },
     EditModCss { id: String, css: String },
+    UpdateModPref { id: String, key: String, value: String },
     ResetMod { id: String },
+    ResetAllMods,
+    DeleteMod { id: String },
     ToggleUnload { id: u64 },
     ToggleMute { id: u64 },
     ToggleBookmark,
@@ -216,6 +220,12 @@ enum AppEvent {
     VoiceError { msg: String },
     SelectTtsVoice { voice_id: String },
     RemoveTtsVoice { voice_id: String },
+    PreviewTtsVoice { voice_id: String, #[serde(default)] label: String },
+    PreviewTtsAudio { data_url: Option<String>, voice_id: String, label: String },
+    SynthesizeRaChunk { req_id: u64, text: String, #[serde(default)] voice: String, #[serde(default)] rate: String },
+    RaChunkAudio { req_id: u64, data_url: Option<String> },
+    PdfViewerReady,
+    PdfDataReady { tab_id: u64, payload_json: String },
     TtsPrev,
     TtsPause,
     TtsNext,
@@ -418,12 +428,237 @@ fn serve_extension_dir(dir: &Path) -> Option<u16> {
                         "wasm" => "application/wasm",
                         _ => "application/octet-stream",
                     };
+                    let out_bytes: Vec<u8> = if ext == "html" || ext == "htm" {
+                        let html_str = String::from_utf8_lossy(&bytes);
+                        let manifest_raw = std::fs::read_to_string(root_c.join("manifest.json"))
+                            .unwrap_or_else(|_| "{}".into());
+                        let mut locale_raw = "{}".to_string();
+                        for loc in ["en", "en_US", "en_GB", "en-US", "en-GB"] {
+                            if let Ok(lr) = std::fs::read_to_string(root_c.join("_locales").join(loc).join("messages.json")) {
+                                locale_raw = lr;
+                                break;
+                            }
+                        }
+                        if locale_raw == "{}" {
+                            if let Ok(ents) = std::fs::read_dir(root_c.join("_locales")) {
+                                for ent in ents.flatten() {
+                                    if let Ok(lr) = std::fs::read_to_string(ent.path().join("messages.json")) {
+                                        locale_raw = lr;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let m_safe = manifest_raw.replace("</", "<\\/");
+                        let l_safe = locale_raw.replace("</", "<\\/");
+                        let shim = format!(
+                            r#"<script>(function(){{
+if(window.__STATRA_EXT_SHIM_DONE)return;window.__STATRA_EXT_SHIM_DONE=true;
+var MANIFEST={m_safe};
+var LOCALE={l_safe};
+var QP=new URLSearchParams(location.search||"");
+var EXT_ID=QP.get("__statra_ext")||"statra-ext";
+var TAB_URL=QP.get("__statra_tab_url")||"https://example.com";
+var TAB_TITLE=QP.get("__statra_tab_title")||"Active Tab";
+var STORE_PFX="__statra_ext_v1_"+EXT_ID+"_";
+function mkEvt(){{var ls=[];return{{addListener:function(f){{if(typeof f==="function")ls.push(f);}},removeListener:function(f){{ls=ls.filter(function(x){{return x!==f;}});}},hasListener:function(f){{return ls.indexOf(f)>=0;}},hasListeners:function(){{return ls.length>0;}},_emit:function(){{var a=arguments;ls.slice().forEach(function(f){{try{{f.apply(null,a);}}catch(_){{}}}});}}}};}}
+function mkArea(area){{
+  var pfx=STORE_PFX+area+"_";
+  var onCh=mkEvt();
+  function readAll(){{var o={{}};try{{for(var i=0;i<localStorage.length;i++){{var k=localStorage.key(i);if(k&&k.indexOf(pfx)===0){{try{{o[k.slice(pfx.length)]=JSON.parse(localStorage.getItem(k));}}catch(_){{o[k.slice(pfx.length)]=localStorage.getItem(k);}}}}}}}}catch(_){{}}return o;}}
+  return{{
+    get:function(keys,cb){{
+      var all=readAll(),res={{}};
+      if(keys===null||keys===undefined){{res=all;}}
+      else if(typeof keys==="string"){{if(keys in all)res[keys]=all[keys];}}
+      else if(Array.isArray(keys)){{keys.forEach(function(k){{if(k in all)res[k]=all[k];}});}}
+      else if(typeof keys==="object"){{Object.keys(keys).forEach(function(k){{res[k]=(k in all)?all[k]:keys[k];}});}}
+      if(typeof cb==="function")setTimeout(function(){{try{{cb(res);}}catch(_){{}}}},0);
+      return Promise.resolve(res);
+    }},
+    set:function(items,cb){{
+      var ch={{}};
+      if(items&&typeof items==="object"){{
+        Object.keys(items).forEach(function(k){{
+          var oldV;try{{oldV=JSON.parse(localStorage.getItem(pfx+k));}}catch(_){{}}
+          try{{localStorage.setItem(pfx+k,JSON.stringify(items[k]));}}catch(_){{}}
+          ch[k]={{oldValue:oldV,newValue:items[k]}};
+        }});
+      }}
+      onCh._emit(ch,area);
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    remove:function(keys,cb){{
+      var arr=Array.isArray(keys)?keys:[keys];
+      arr.forEach(function(k){{try{{localStorage.removeItem(pfx+k);}}catch(_){{}}}});
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    clear:function(cb){{
+      try{{var ks=[];for(var i=0;i<localStorage.length;i++){{var k=localStorage.key(i);if(k&&k.indexOf(pfx)===0)ks.push(k);}}ks.forEach(function(k){{localStorage.removeItem(k);}});}}catch(_){{}}
+      if(typeof cb==="function")setTimeout(function(){{try{{cb();}}catch(_){{}}}},0);
+      return Promise.resolve();
+    }},
+    getBytesInUse:function(keys,cb){{if(typeof keys==="function")cb=keys;if(typeof cb==="function")cb(0);return Promise.resolve(0);}},
+    onChanged:onCh
+  }};
+}}
+var i18nMap={{}};
+if(LOCALE&&typeof LOCALE==="object"){{Object.keys(LOCALE).forEach(function(k){{i18nMap[k.toLowerCase()]=LOCALE[k];}});}}
+function getMsg(key,subs){{
+  if(!key)return "";
+  var entry=i18nMap[String(key).toLowerCase()];
+  var msg=entry&&entry.message?String(entry.message):"";
+  if(msg&&subs!==undefined){{
+    var arr=Array.isArray(subs)?subs:[subs];
+    arr.forEach(function(s,idx){{msg=msg.split("$"+(idx+1)).join(String(s));}});
+  }}
+  return msg||String(key);
+}}
+var activeTab={{id:1,index:0,windowId:1,active:true,highlighted:true,currentWindow:true,url:TAB_URL,title:TAB_TITLE,status:"complete",incognito:false}};
+function openUrl(u){{
+  if(!u)return;
+  if(!/^https?:\/\//i.test(u)&&!/^statra:\/\//i.test(u)){{u=location.origin+"/"+String(u).replace(/^\/+/,"");}}
+  try{{window.parent.postMessage({{__statra_ext_nav:true,url:u}},"*");}}catch(_){{window.open(u,"_blank");}}
+}}
+var rtOnMsg=mkEvt(),rtOnConn=mkEvt(),stOnCh=mkEvt();
+var api={{
+  runtime:{{
+    id:EXT_ID,
+    lastError:null,
+    getManifest:function(){{return MANIFEST||{{}}; }},
+    getURL:function(p){{return location.origin+"/"+String(p||"").replace(/^\/+/,"");}},
+    sendMessage:function(a,b,c,d){{
+      var cb=typeof d==="function"?d:(typeof c==="function"?c:(typeof b==="function"?b:null));
+      if(cb)setTimeout(function(){{try{{cb({{}});}}catch(_){{}}}},0);
+      return Promise.resolve({{}});
+    }},
+    connect:function(info){{
+      var p={{name:(info&&info.name)||"",postMessage:function(){{}},disconnect:function(){{}},onMessage:mkEvt(),onDisconnect:mkEvt()}};
+      return p;
+    }},
+    onMessage:rtOnMsg,
+    onConnect:rtOnConn,
+    onInstalled:mkEvt(),
+    onStartup:mkEvt(),
+    getPlatformInfo:function(cb){{var info={{os:"win",arch:"x86-64"}};if(typeof cb==="function")cb(info);return Promise.resolve(info);}},
+    openOptionsPage:function(cb){{
+      var opt=(MANIFEST&&MANIFEST.options_page)||(MANIFEST&&MANIFEST.options_ui&&MANIFEST.options_ui.page)||"";
+      if(opt)location.href=location.origin+"/"+opt.replace(/^\/+/,"")+location.search;
+      if(typeof cb==="function")cb();
+      return Promise.resolve();
+    }}
+  }},
+  i18n:{{
+    getMessage:getMsg,
+    getUILanguage:function(){{return "en-US";}},
+    getAcceptLanguages:function(cb){{var a=["en-US","en"];if(typeof cb==="function")cb(a);return Promise.resolve(a);}}
+  }},
+  storage:{{
+    local:mkArea("local"),
+    sync:mkArea("sync"),
+    session:mkArea("session"),
+    managed:mkArea("managed"),
+    onChanged:stOnCh
+  }},
+  tabs:{{
+    query:function(q,cb){{var res=[activeTab];if(typeof cb==="function")setTimeout(function(){{try{{cb(res);}}catch(_){{}}}},0);return Promise.resolve(res);}},
+    get:function(id,cb){{if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    getCurrent:function(cb){{if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    create:function(props,cb){{if(props&&props.url)openUrl(props.url);if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    update:function(id,props,cb){{var p=typeof id==="object"?id:props;if(p&&p.url)openUrl(p.url);if(typeof cb==="function")cb(activeTab);return Promise.resolve(activeTab);}},
+    sendMessage:function(id,msg,opts,cb){{var f=typeof cb==="function"?cb:(typeof opts==="function"?opts:null);if(f)setTimeout(function(){{try{{f({{}});}}catch(_){{}}}},0);return Promise.resolve({{}});}},
+    reload:function(id,opts,cb){{if(typeof cb==="function")cb();return Promise.resolve();}},
+    onUpdated:mkEvt(),onActivated:mkEvt(),onRemoved:mkEvt(),onCreated:mkEvt()
+  }},
+  windows:{{
+    getCurrent:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w={{id:1,focused:true,type:"normal",tabs:[activeTab]}};if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    getLastFocused:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w={{id:1,focused:true,type:"normal",tabs:[activeTab]}};if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    getAll:function(opts,cb){{var f=typeof opts==="function"?opts:cb;var w=[{{id:1,focused:true,type:"normal",tabs:[activeTab]}}];if(typeof f==="function")f(w);return Promise.resolve(w);}},
+    create:function(props,cb){{if(props&&props.url)openUrl(props.url);if(typeof cb==="function")cb({{id:2}});return Promise.resolve({{id:2}});}}
+  }},
+  permissions:{{
+    contains:function(p,cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},
+    request:function(p,cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},
+    getAll:function(cb){{var r={{permissions:[],origins:["<all_urls>"]}};if(typeof cb==="function")cb(r);return Promise.resolve(r);}},
+    onAdded:mkEvt(),onRemoved:mkEvt()
+  }},
+  action:{{setIcon:function(){{return Promise.resolve();}},setBadgeText:function(){{return Promise.resolve();}},setBadgeBackgroundColor:function(){{return Promise.resolve();}},setTitle:function(){{return Promise.resolve();}},onClicked:mkEvt()}},
+  browserAction:{{setIcon:function(){{return Promise.resolve();}},setBadgeText:function(){{return Promise.resolve();}},setBadgeBackgroundColor:function(){{return Promise.resolve();}},setTitle:function(){{return Promise.resolve();}},onClicked:mkEvt()}},
+  extension:{{getURL:function(p){{return location.origin+"/"+String(p||"").replace(/^\/+/,"");}},getBackgroundPage:function(){{return window;}},isAllowedIncognitoAccess:function(cb){{if(typeof cb==="function")cb(true);return Promise.resolve(true);}},inIncognitoContext:false}},
+  alarms:{{create:function(){{}},clear:function(){{return Promise.resolve(true);}},getAll:function(cb){{if(cb)cb([]);return Promise.resolve([]);}},onAlarm:mkEvt()}},
+  contextMenus:{{create:function(){{}},removeAll:function(cb){{if(cb)cb();return Promise.resolve();}},onClicked:mkEvt()}},
+  scripting:{{executeScript:function(){{return Promise.resolve([]);}},insertCSS:function(){{return Promise.resolve();}}}},
+  webNavigation:{{onCommitted:mkEvt(),onCompleted:mkEvt(),onHistoryStateUpdated:mkEvt()}},
+  notifications:{{create:function(){{return Promise.resolve("");}},clear:function(){{return Promise.resolve(true);}}}},
+  commands:{{getAll:function(cb){{if(cb)cb([]);return Promise.resolve([]);}},onCommand:mkEvt()}},
+  management:{{getSelf:function(cb){{var s={{id:EXT_ID,name:(MANIFEST&&MANIFEST.name)||EXT_ID,version:(MANIFEST&&MANIFEST.version)||"1.0",enabled:true,type:"extension"}};if(cb)cb(s);return Promise.resolve(s);}}}}
+}};
+window.chrome=Object.assign(window.chrome||{{}},api);
+window.browser=Object.assign(window.browser||{{}},api);
+window.addEventListener("DOMContentLoaded",function(){{
+  document.addEventListener("click",function(e){{
+    var a=e.target&&e.target.closest?e.target.closest("a[href]"):null;
+    if(a&&a.href&&/^https?:\/\//i.test(a.href)&&a.origin!==location.origin){{e.preventDefault();openUrl(a.href);}}
+  }},true);
+  setTimeout(function(){{
+    var txt=(document.body&&document.body.innerText||"").trim();
+    var hasInputs=document.querySelectorAll("button,input,select,a,canvas,svg").length;
+    if(txt.length===0&&hasInputs<2){{
+      var rawN=(MANIFEST&&MANIFEST.name)||EXT_ID;
+      var mMatch=rawN.match(/^__MSG_(.+)__$/);
+      var dName=mMatch?getMsg(mMatch[1]):rawN;
+      var rawD=(MANIFEST&&MANIFEST.description)||"";
+      var dMatch=rawD.match(/^__MSG_(.+)__$/);
+      var dDesc=dMatch?getMsg(dMatch[1]):rawD;
+      var ver=(MANIFEST&&MANIFEST.version)||"1.0";
+      var opt=(MANIFEST&&MANIFEST.options_page)||(MANIFEST&&MANIFEST.options_ui&&MANIFEST.options_ui.page)||"";
+      var home=(MANIFEST&&MANIFEST.homepage_url)||"";
+      document.body.style.cssText="margin:0;padding:20px;background:#151822;color:#eef0f6;font-family:-apple-system,Segoe UI,sans-serif;";
+      var h='<div style="display:flex;flex-direction:column;gap:12px;">'
+        +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+        +'<div style="font-size:15px;font-weight:700;color:#fff;">'+dName.replace(/</g,"&lt;")+'</div>'
+        +'<span style="font-size:11px;padding:3px 8px;border-radius:99px;background:rgba(52,211,153,0.16);color:#6ee7b7;border:1px solid rgba(52,211,153,0.35);">Active · v'+ver.replace(/</g,"&lt;")+'</span></div>'
+        +(dDesc?'<div style="font-size:12.5px;line-height:1.5;color:#a1a8bc;">'+dDesc.replace(/</g,"&lt;")+'</div>':'')
+        +'<div style="font-size:11.5px;color:#8e95aa;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;">Content scripts are active automatically on matching websites.</div>'
+        +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">'
+        +(opt?'<button id="__st_opt_btn" style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid rgba(139,92,246,0.5);background:rgba(139,92,246,0.22);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;">Open Options</button>':'')
+        +(home?'<button id="__st_home_btn" style="flex:1;padding:9px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:12.5px;font-weight:600;cursor:pointer;">Extension Website</button>':'')
+        +'</div></div>';
+      document.body.innerHTML=h;
+      var ob=document.getElementById("__st_opt_btn");
+      if(ob)ob.onclick=function(){{location.href=location.origin+"/"+opt.replace(/^\/+/,"")+location.search;}};
+      var hb=document.getElementById("__st_home_btn");
+      if(hb)hb.onclick=function(){{openUrl(home);}};
+    }}
+  }},1100);
+}});
+}})();</script>"#
+                        );
+                        let injected = if let Some(pos) = html_str.to_ascii_lowercase().find("<head>") {
+                            let idx = pos + 6;
+                            format!("{}{}{}", &html_str[..idx], shim, &html_str[idx..])
+                        } else if let Some(pos) = html_str.to_ascii_lowercase().find("<head ") {
+                            if let Some(gt) = html_str[pos..].find('>') {
+                                let idx = pos + gt + 1;
+                                format!("{}{}{}", &html_str[..idx], shim, &html_str[idx..])
+                            } else {
+                                format!("{shim}{html_str}")
+                            }
+                        } else {
+                            format!("{shim}{html_str}")
+                        };
+                        injected.into_bytes()
+                    } else {
+                        bytes
+                    };
                     let hdr = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-                        bytes.len()
+                        out_bytes.len()
                     );
                     let _ = stream.write_all(hdr.as_bytes());
-                    let _ = stream.write_all(&bytes);
+                    let _ = stream.write_all(&out_bytes);
                 } else {
                     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found");
                 }
@@ -660,20 +895,26 @@ fn main() -> wry::Result<()> {
                 || trimmed.starts_with("file://")
                 || trimmed.starts_with("statra://")
             {
+                let norm = normalize_url(trimmed, "brave");
                 let title = trimmed
                     .rsplit('/')
                     .find(|s| !s.is_empty())
                     .unwrap_or(trimmed)
                     .to_string();
-                return Some((trimmed.to_string(), title));
+                return Some((norm, title));
             }
             if let Some(file_url) = state::local_path_to_file_url(trimmed) {
+                let target_url = if file_url.to_ascii_lowercase().ends_with(".pdf") {
+                    format!("statra://pdf#{file_url}")
+                } else {
+                    file_url
+                };
                 let title = std::path::Path::new(trimmed)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "Local File".to_string());
-                return Some((file_url, title));
+                return Some((target_url, title));
             }
             None
         })
@@ -785,6 +1026,36 @@ fn main() -> wry::Result<()> {
     };
 
     let mut storage = Storage::load(incognito);
+    {
+        let mut ext_names_fixed = false;
+        for ex in storage.data.extensions.iter_mut() {
+            if ex.install_dir.is_empty() {
+                continue;
+            }
+            let raw = ex.name.trim();
+            let looks_like_slug = raw.is_empty()
+                || raw.starts_with("__MSG_")
+                || (raw.len() >= 32
+                    && raw
+                        .split('_')
+                        .next()
+                        .map(|p| p.len() == 32 && p.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+                        .unwrap_or(false));
+            if looks_like_slug {
+                let resolved = mods::resolve_extension_display_name(
+                    std::path::Path::new(&ex.install_dir),
+                    &ex.name,
+                );
+                if !resolved.is_empty() && resolved != ex.name {
+                    ex.name = resolved;
+                    ext_names_fixed = true;
+                }
+            }
+        }
+        if ext_names_fixed && !incognito {
+            storage.save();
+        }
+    }
     if !incognito && !storage.data.default_migrated_v0751 {
         storage.data.tab_layout = "horizontal".into();
         storage.data.vivaldi.tab_position = "top".into();
@@ -968,7 +1239,7 @@ fn main() -> wry::Result<()> {
         let cache_proxy = proxy.clone();
         std::thread::spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_secs(900));
+                std::thread::sleep(Duration::from_secs(600));
                 if cache_proxy.send_event(AppEvent::IdleCacheCleanupTick).is_err() {
                     break;
                 }
@@ -1059,11 +1330,13 @@ fn main() -> wry::Result<()> {
      -> wry::Result<WebView> {
         let ipc_proxy = spawn_proxy.clone();
 
-        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://welcome") {
+        if url.starts_with("statra://settings") || url.starts_with("statra://newtab") || url.starts_with("statra://welcome") || url.starts_with("statra://pdf") {
             let html = if url.starts_with("statra://settings") {
                 SETTINGS_HTML
             } else if url.starts_with("statra://welcome") {
                 WELCOME_HTML
+            } else if url.starts_with("statra://pdf") {
+                PDF_VIEWER_HTML
             } else {
                 NEWTAB_HTML
             };
@@ -2032,7 +2305,7 @@ fn main() -> wry::Result<()> {
                         if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
-                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let tab = state.alloc_tab(clean.clone(), title.into(), private);
                             let cfg = SiteShieldConfig::default();
                             if let Ok(wv) = spawn_tab_view(
@@ -2270,18 +2543,89 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::Navigate { url } => {
                         let clean = normalize_url(&url, &storage.data.search_engine);
+                        let clean_lower = clean.to_ascii_lowercase();
                         let pkey = profile_key_for(&state, &state.active_workspace);
-                        if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
+                        if clean_lower.starts_with("mailto:")
+                            || clean_lower.starts_with("tel:")
+                            || clean_lower.starts_with("sms:")
+                            || clean_lower.starts_with("magnet:")
+                            || clean_lower.starts_with("geo:")
+                        {
+                            #[cfg(target_os = "windows")]
+                            {
+                                let _ = std::process::Command::new("cmd").args(["/C", "start", "", &clean]).spawn();
+                            }
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open").arg(&clean).spawn();
+                            }
+                            #[cfg(all(unix, not(target_os = "macos")))]
+                            {
+                                let _ = std::process::Command::new("xdg-open").arg(&clean).spawn();
+                            }
+                            needs_layout = false;
+                        } else if clean_lower.starts_with("data:")
+                            || clean_lower.starts_with("blob:")
+                            || clean_lower.starts_with("view-source:")
+                            || clean_lower.starts_with("ftp://")
+                            || clean_lower == "about:blank"
+                        {
+                            let cfg = SiteShieldConfig::default();
+                            if let Some(id) = state.active_tab {
+                                let was_internal = state
+                                    .tabs
+                                    .iter()
+                                    .find(|t| t.id == id)
+                                    .map(|t| (t.url.starts_with("statra://") || t.url.starts_with("zen://")) || t.unloaded)
+                                    .unwrap_or(false);
+                                if was_internal || !tab_views.contains_key(&id) {
+                                    tab_views.remove(&id);
+                                    if let Ok(wv) = spawn_tab_view(
+                                        id, &clean, false, &pkey, &profiles_dir,
+                                        &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                    ) {
+                                        tab_views.insert(id, wv);
+                                    }
+                                } else if let Some(wv) = tab_views.get(&id) {
+                                    let _ = wv.load_url(&clean);
+                                }
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.url = clean.clone();
+                                    t.title = clean.chars().take(48).collect();
+                                    t.loading = false;
+                                    t.unloaded = false;
+                                }
+                                save_session = true;
+                            }
+                        } else if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
-                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else { "New Tab" };
-                            let tab = state.alloc_tab(clean.clone(), title.into(), false);
+                            let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let cfg = SiteShieldConfig::default();
-                            if let Ok(wv) = spawn_tab_view(
-                                tab.id, &clean, false, &pkey, &profiles_dir,
-                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
-                            ) {
-                                tab_views.insert(tab.id, wv);
+                            if let Some(id) = state.active_tab {
+                                tab_views.remove(&id);
+                                if let Ok(wv) = spawn_tab_view(
+                                    id, &clean, false, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(id, wv);
+                                }
+                                if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
+                                    t.url = clean.clone();
+                                    t.title = title.into();
+                                    t.loading = false;
+                                    t.unloaded = false;
+                                }
+                                save_session = true;
+                            } else {
+                                let tab = state.alloc_tab(clean.clone(), title.into(), false);
+                                if let Ok(wv) = spawn_tab_view(
+                                    tab.id, &clean, false, &pkey, &profiles_dir,
+                                    &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                                ) {
+                                    tab_views.insert(tab.id, wv);
+                                }
+                                save_session = true;
                             }
                         } else {
                             let host = extract_host(&clean);
@@ -2671,7 +3015,10 @@ fn main() -> wry::Result<()> {
                     AppEvent::ToggleMod { id } => mod_mgr.toggle_mod(&id),
                     AppEvent::AddMod { name, description, css } => mod_mgr.add_custom_mod(name, description, css),
                     AppEvent::EditModCss { id, css } => mod_mgr.update_mod_css(&id, css),
+                    AppEvent::UpdateModPref { id, key, value } => mod_mgr.update_mod_pref(&id, &key, value),
                     AppEvent::ResetMod { id } => mod_mgr.reset_mod(&id),
+                    AppEvent::ResetAllMods => mod_mgr.reset_all_mods(),
+                    AppEvent::DeleteMod { id } => mod_mgr.delete_custom_mod(&id),
                     AppEvent::ToggleUnload { id } => {
                         let wake_info = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == id) {
                             if t.unloaded {
@@ -3339,8 +3686,7 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::DownloadStarted { tab_id, filename, url, path } => {
                         state.downloading_active = true;
-                        let fname_toast = filename.clone();
-                        let path_toast = path.clone();
+                        let dl_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
                         let url_low = url.to_ascii_lowercase();
                         let is_blank_dl_tab = tab_id != 0
                             && state.tabs.len() > 1
@@ -3377,15 +3723,11 @@ fn main() -> wry::Result<()> {
                             }
                         }
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                        storage.save_downloads();
                         let _ = sidebar.evaluate_script("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM();");
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                let info = serde_json::json!({
-                                    "state": "downloading",
-                                    "filename": fname_toast,
-                                    "path": path_toast
-                                });
-                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
                             }
                         }
                     }
@@ -3446,6 +3788,7 @@ fn main() -> wry::Result<()> {
                             });
                         } else {
                             state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
                             if let Some(aid) = state.active_tab {
                                 if let Some(wv) = tab_views.get(&aid) {
                                     let dl_path = storage.downloads.iter().find(|d| d.url == url).map(|d| d.path.clone()).unwrap_or_default();
@@ -3456,6 +3799,9 @@ fn main() -> wry::Result<()> {
                                     });
                                     let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                 }
+                            }
+                            if success {
+                                let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('download');");
                             }
                             if let Some(ext_p) = auto_ext_path {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
@@ -3510,19 +3856,25 @@ fn main() -> wry::Result<()> {
                             d.status = if success { "Completed".into() } else { "Failed".into() };
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
                         if success {
-                            let _ = proxy.send_event(AppEvent::ShowToast {
-                                title: "Download Complete".into(),
-                                msg: format!("{filename} saved to Downloads"),
-                            });
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let info = serde_json::json!({ "state": if auto_install { "installed" } else { "done" }, "filename": filename, "path": path });
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                }
+                            }
+                            let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('download');");
                             if auto_install {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path });
                             }
                         } else {
-                            let _ = proxy.send_event(AppEvent::ShowToast {
-                                title: "Download Failed".into(),
-                                msg: format!("Could not download {filename}. Site may require login cookies or blocked direct access."),
-                            });
+                            if let Some(aid) = state.active_tab {
+                                if let Some(wv) = tab_views.get(&aid) {
+                                    let info = serde_json::json!({ "state": "failed", "filename": filename, "path": "" });
+                                    let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                }
+                            }
                         }
                         needs_layout = false;
                     }
@@ -3732,14 +4084,11 @@ fn main() -> wry::Result<()> {
                                 }
                                 if let Some(aid) = state.active_tab {
                                     if let Some(wv) = tab_views.get(&aid) {
-                                        if let (Ok(t_js), Ok(m_js)) = (
-                                            serde_json::to_string("Extension Installed"),
-                                            serde_json::to_string(&format!("{name} v{version} ({source}) — reload pages to apply")),
-                                        ) {
-                                            let _ = wv.evaluate_script(&format!("window.__ZEN_SHOW_TOAST && window.__ZEN_SHOW_TOAST({t_js},{m_js});"));
-                                        }
+                                        let info = serde_json::json!({ "state": "installed", "filename": name });
+                                        let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                     }
                                 }
+                                let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('extension');");
                             }
                             Err(err) => {
                                 if let Some(aid) = state.active_tab {
@@ -3884,6 +4233,133 @@ fn main() -> wry::Result<()> {
                         storage.data.tts.installed_voices.retain(|v| v != &voice_id);
                         storage.save();
                         state.voice_status = format!("Removed voice {voice_id}.");
+                        needs_layout = false;
+                    }
+                    AppEvent::PreviewTtsVoice { voice_id, label } => {
+                        let root = storage.root.clone();
+                        let tx = proxy.clone();
+                        let vid = voice_id.clone();
+                        let lbl = label.clone();
+                        std::thread::spawn(move || {
+                            let data_url = tts_ai_sync::preview_voice_base64(&root, &vid, &lbl).ok();
+                            let _ = tx.send_event(AppEvent::PreviewTtsAudio { data_url, voice_id: vid, label: lbl });
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PreviewTtsAudio { data_url, voice_id, label } => {
+                        let payload = serde_json::json!({
+                            "data_url": data_url,
+                            "voice_id": voice_id,
+                            "label": label,
+                        });
+                        if let Ok(pj) = serde_json::to_string(&payload) {
+                            let script = format!("if(window.__STATRA_PLAY_PREVIEW_AUDIO) window.__STATRA_PLAY_PREVIEW_AUDIO({pj});");
+                            for t in &state.tabs {
+                                if t.url.starts_with("statra://settings") || t.url.starts_with("zen://settings") {
+                                    if let Some(wv) = tab_views.get(&t.id) {
+                                        let _ = wv.evaluate_script(&script);
+                                    }
+                                }
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::SynthesizeRaChunk { req_id, text, voice, rate } => {
+                        let root = storage.root.clone();
+                        let tx = proxy.clone();
+                        let chosen_voice = if voice.trim().is_empty() {
+                            storage.data.tts.edge_voice.clone()
+                        } else {
+                            voice
+                        };
+                        let chosen_rate = if rate.trim().is_empty() {
+                            storage.data.tts.rate.clone()
+                        } else {
+                            rate
+                        };
+                        std::thread::spawn(move || {
+                            let data_url = tts_ai_sync::synthesize_neural_base64(&root, &chosen_voice, &text, &chosen_rate).ok();
+                            let _ = tx.send_event(AppEvent::RaChunkAudio { req_id, data_url });
+                        });
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::RaChunkAudio { req_id, data_url } => {
+                        if let Some(id) = state.active_tab {
+                            if let Some(wv) = tab_views.get(&id) {
+                                let djson = serde_json::to_string(&data_url).unwrap_or_else(|_| "null".into());
+                                let _ = wv.evaluate_script(&format!(
+                                    "if(window.__STATRA_RA_AUDIO_READY) window.__STATRA_RA_AUDIO_READY({req_id}, {djson});"
+                                ));
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PdfViewerReady => {
+                        if let Some(tid) = state.active_tab {
+                            let tab_url = state.tabs.iter().find(|t| t.id == tid).map(|t| t.url.clone()).unwrap_or_default();
+                            let raw_src = tab_url.split('#').nth(1).unwrap_or("").trim().to_string();
+                            let title = raw_src
+                                .split('?').next().unwrap_or("")
+                                .rsplit('/').next()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Document.pdf")
+                                .replace("%20", " ");
+                            if raw_src.is_empty() {
+                                if let Some(wv) = tab_views.get(&tid) {
+                                    let _ = wv.evaluate_script("if(window.__STATRA_LOAD_PDF) window.__STATRA_LOAD_PDF({});");
+                                }
+                            } else {
+                                let tx = proxy.clone();
+                                std::thread::spawn(move || {
+                                    let mut data_b64: Option<String> = None;
+                                    if raw_src.starts_with("file://") {
+                                        let mut path_str = raw_src.trim_start_matches("file://").to_string();
+                                        if cfg!(windows) && path_str.starts_with('/') && path_str.len() > 3 && path_str.as_bytes()[2] == b':' {
+                                            path_str.remove(0);
+                                        }
+                                        path_str = path_str.replace("%20", " ");
+                                        if let Ok(bytes) = std::fs::read(&path_str) {
+                                            if !bytes.is_empty() && bytes.len() <= 80 * 1024 * 1024 {
+                                                data_b64 = Some(tts_ai_sync::encode_base64(&bytes));
+                                            }
+                                        }
+                                    } else if raw_src.starts_with("http://") || raw_src.starts_with("https://") {
+                                        let mut cmd = std::process::Command::new("curl");
+                                        #[cfg(target_os = "windows")]
+                                        {
+                                            use std::os::windows::process::CommandExt;
+                                            cmd.creation_flags(0x08000000);
+                                        }
+                                        if let Ok(out) = cmd.args(["-sSL", "--max-filesize", "67108864", &raw_src]).output() {
+                                            if out.status.success() && out.stdout.starts_with(b"%PDF") {
+                                                data_b64 = Some(tts_ai_sync::encode_base64(&out.stdout));
+                                            }
+                                        }
+                                    }
+                                    let payload = serde_json::json!({
+                                        "url": raw_src,
+                                        "title": title,
+                                        "data_base64": data_b64,
+                                    });
+                                    let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".into());
+                                    let _ = tx.send_event(AppEvent::PdfDataReady { tab_id: tid, payload_json });
+                                });
+                            }
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
+                    AppEvent::PdfDataReady { tab_id, payload_json } => {
+                        if let Some(wv) = tab_views.get(&tab_id) {
+                            let _ = wv.evaluate_script(&format!(
+                                "if(window.__STATRA_LOAD_PDF) window.__STATRA_LOAD_PDF({payload_json});"
+                            ));
+                        }
+                        needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::TtsPause => {
@@ -4490,26 +4966,45 @@ fn main() -> wry::Result<()> {
                                 let full = std::path::Path::new(&ex.install_dir).join(&pop);
                                 if full.exists() {
                                     let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
-                                    let ext_pkey = if !state.incognito && storage.data.prefs.share_extension_account_across_spaces {
-                                        "shared".to_string()
-                                    } else {
-                                        profile_key_for(&state, &state.active_workspace)
+                                    let (tab_u, tab_t) = state
+                                        .active_tab
+                                        .and_then(|aid| state.tabs.iter().find(|t| t.id == aid))
+                                        .map(|t| (t.url.clone(), t.title.clone()))
+                                        .unwrap_or_default();
+                                    let pct_enc = |s: &str| -> String {
+                                        let mut out = String::with_capacity(s.len());
+                                        for b in s.bytes() {
+                                            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                                                out.push(b as char);
+                                            } else {
+                                                out.push_str(&format!("%{:02X}", b));
+                                            }
+                                        }
+                                        out
                                     };
-                                    #[cfg(target_os = "windows")]
-                                    let native_ext_url = mods::resolve_native_extension_id(&ex.install_dir, &profiles_dir, &ext_pkey)
-                                        .map(|nid| format!("chrome-extension://{nid}/{pop_clean}"));
-                                    #[cfg(not(target_os = "windows"))]
-                                    let native_ext_url: Option<String> = None;
-
-                                    let ext_url = if let Some(u) = native_ext_url {
-                                        u
-                                    } else if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
-                                        format!("http://localhost:{port}/{pop_clean}?__statra_ext={}", ex.id)
+                                    let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
+                                        format!(
+                                            "http://127.0.0.1:{port}/{pop_clean}?__statra_ext={}&__statra_tab_url={}&__statra_tab_title={}",
+                                            pct_enc(&ex.id),
+                                            pct_enc(&tab_u),
+                                            pct_enc(&tab_t)
+                                        )
                                     } else {
                                         let raw_p = full.to_string_lossy().replace("\\", "/");
                                         if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") }
                                     };
-                                    let _ = proxy.send_event(AppEvent::NewTab { url: ext_url, private: false });
+                                    if let Some(aid) = state.active_tab {
+                                        if let Some(wv) = tab_views.get(&aid) {
+                                            let payload = serde_json::json!({
+                                                "id": ex.id,
+                                                "title": ex.name,
+                                                "url": ext_url,
+                                            });
+                                            let _ = wv.evaluate_script(&format!(
+                                                "window.__STATRA_OPEN_EXT_POPUP && window.__STATRA_OPEN_EXT_POPUP({payload});"
+                                            ));
+                                        }
+                                    }
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }
@@ -4604,19 +5099,21 @@ fn main() -> wry::Result<()> {
                             if Some(t.id) == active_id || Some(t.id) == split_id || t.unloaded || t.pinned || t.playing_audio {
                                 continue;
                             }
-                            if now_sec.saturating_sub(t.last_active_ts) >= 900 {
+                            if now_sec.saturating_sub(t.last_active_ts) >= 600 {
                                 if let Some(wv) = tab_views.get(&t.id) {
                                     let _ = wv.evaluate_script(trim_js);
                                 }
                             }
                         }
+                        edge_ram::trim_browser_tree_ram(false);
                         needs_full_ui = false;
                         needs_layout = false;
                     }
                     AppEvent::SoftRamTrimAfterLoad => {
-                        // Do not force working-set eviction or EcoQoS throttling while browsing;
-                        // idle cache cleanup runs gently every 15 minutes on inactive tabs only.
-                        let _ = last_soft_trim;
+                        if last_soft_trim.elapsed() >= Duration::from_secs(45) {
+                            last_soft_trim = Instant::now();
+                            edge_ram::trim_browser_tree_ram(false);
+                        }
                         needs_full_ui = false;
                         needs_layout = false;
                     }
@@ -5346,6 +5843,13 @@ fn sync_chrome_ui(
         *last_chrome_css = css.clone();
         if let Ok(css_json) = serde_json::to_string(&css) {
             let _ = sidebar.evaluate_script(&format!("window.__ZEN_APPLY_CSS({css_json});"));
+        }
+        let ov_css = mod_mgr.combined_overlay_css();
+        if let Ok(ov_json) = serde_json::to_string(&ov_css) {
+            let script = format!("if(window.__STATRA_SET_OVERLAY_MOD_CSS) window.__STATRA_SET_OVERLAY_MOD_CSS({ov_json});");
+            for wv in tab_views.values() {
+                let _ = wv.evaluate_script(&script);
+            }
         }
     }
 }

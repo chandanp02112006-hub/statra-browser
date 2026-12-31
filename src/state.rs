@@ -448,18 +448,45 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return "statra://flags".to_string();
     }
-    if trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("chrome-extension://")
-        || trimmed.starts_with("edge-extension://")
-        || trimmed.starts_with("moz-extension://")
-        || trimmed.starts_with("file://")
-        || trimmed.starts_with("about:")
-    {
+    if trimmed.eq_ignore_ascii_case("statra://pdf") || trimmed.starts_with("statra://pdf#") {
         return trimmed.to_string();
     }
     if let Some(file_url) = local_path_to_file_url(trimmed) {
+        if file_url.to_ascii_lowercase().ends_with(".pdf") {
+            return format!("statra://pdf#{file_url}");
+        }
         return file_url;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+        || lower.starts_with("sms:")
+        || lower.starts_with("magnet:")
+        || lower.starts_with("geo:")
+        || lower.starts_with("data:")
+        || lower.starts_with("blob:")
+        || lower.starts_with("view-source:")
+        || lower.starts_with("ftp://")
+        || lower == "about:blank"
+    {
+        return trimmed.to_string();
+    }
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+    {
+        let path_part = trimmed.split('#').next().unwrap_or(trimmed).split('?').next().unwrap_or(trimmed);
+        if path_part.to_ascii_lowercase().ends_with(".pdf") {
+            return format!("statra://pdf#{trimmed}");
+        }
+        return trimmed.to_string();
+    }
+    if trimmed.starts_with("chrome-extension://")
+        || trimmed.starts_with("edge-extension://")
+        || trimmed.starts_with("moz-extension://")
+        || trimmed.starts_with("about:")
+    {
+        return trimmed.to_string();
     }
     if !trimmed.contains(' ') {
         let low = trimmed.to_ascii_lowercase();
@@ -518,7 +545,7 @@ pub fn local_path_to_file_url(raw: &str) -> Option<String> {
         && bytes[1] == b':'
         && (bytes[2] == b'\\' || bytes[2] == b'/');
     let is_win_unc = cleaned.starts_with("\\\\");
-    let is_unix_abs = cleaned.starts_with('/') && std::path::Path::new(cleaned).exists();
+    let is_unix_abs = cleaned.starts_with('/') && (cleaned.to_ascii_lowercase().ends_with(".pdf") || std::path::Path::new(cleaned).exists());
     if !(is_win_drive || is_win_unc || is_unix_abs) {
         return None;
     }

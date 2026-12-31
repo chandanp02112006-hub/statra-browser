@@ -132,6 +132,11 @@ enum AppEvent {
     OpenSettings { #[serde(default)] section: String },
     OpenSpotlight { #[serde(default)] new_tab: bool },
     OpenIncognitoWindow,
+    OpenInNewWindow { #[serde(default)] url: Option<String>, #[serde(default)] close_tab_id: Option<u64> },
+    OpenExternalUrl { url: String, title: String },
+    NewDownloadTab { url: String },
+    SyncTabUrl { #[serde(default)] tab_id: u64, url: String, #[serde(default)] title: String },
+    VerifyTabLoad { tab_id: u64, expected_url: String },
     CycleSwitcher,
     CommitSwitcher,
     CancelSwitcher,
@@ -203,7 +208,7 @@ enum AppEvent {
     PageStarted { tab_id: u64, #[serde(default)] url: String },
     PageLoaded { tab_id: u64 },
     DownloadStarted { #[serde(default)] tab_id: u64, filename: String, url: String, path: String },
-    DownloadCompleted { url: String, success: bool },
+    DownloadCompleted { #[serde(default)] tab_id: u64, url: String, success: bool },
     OpenExtPanel,
     ToggleExtension { id: String },
     AddExtension { name: String, icon: String, color: String, css: String },
@@ -870,6 +875,98 @@ fn effective_frame_dt(cached_display_hz: u32, target_fps: u32) -> (u32, Duration
     (fps, Duration::from_micros(us))
 }
 
+fn sync_live_urls_into_state(state: &mut BrowserState, tab_views: &HashMap<u64, WebView>) {
+    for t in &mut state.tabs {
+        if t.unloaded || t.url.starts_with("statra://") || t.url.starts_with("zen://") {
+            continue;
+        }
+        if let Some(wv) = tab_views.get(&t.id) {
+            if let Ok(live) = wv.url() {
+                if (live.starts_with("http://") || live.starts_with("https://") || live.starts_with("file://"))
+                    && live != "about:blank"
+                    && live != t.url
+                {
+                    t.url = live;
+                }
+            }
+        }
+    }
+}
+
+fn try_forward_to_running_instance(root: &Path, targets: &[(String, String)]) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    let port_file = root.join("instance.port");
+    let Ok(raw) = std::fs::read_to_string(&port_file) else {
+        return false;
+    };
+    let mut parts = raw.lines();
+    let Some(port) = parts.next().and_then(|s| s.trim().parse::<u16>().ok()) else {
+        return false;
+    };
+    let Some(token) = parts.next().map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(280)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let mut payload = String::new();
+    for (u, t) in targets {
+        let safe_u = u.replace(['\r', '\n', '\t'], " ");
+        let safe_t = t.replace(['\r', '\n', '\t'], " ");
+        payload.push_str(&format!("{token}\t{safe_u}\t{safe_t}\n"));
+    }
+    if stream.write_all(payload.as_bytes()).is_err() {
+        return false;
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let mut resp = [0u8; 8];
+    matches!(stream.read(&mut resp), Ok(n) if n >= 2 && &resp[..2] == b"OK")
+}
+
+fn start_single_instance_listener(root: std::path::PathBuf, proxy: tao::event_loop::EventLoopProxy<AppEvent>) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) else {
+        return;
+    };
+    let Ok(local_addr) = listener.local_addr() else {
+        return;
+    };
+    let token = format!("st-{}-{}", std::process::id(), chrono::Utc::now().timestamp_millis());
+    let _ = std::fs::create_dir_all(&root);
+    let _ = std::fs::write(root.join("instance.port"), format!("{}\n{token}\n", local_addr.port()));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
+            let mut reader = BufReader::new(stream);
+            let mut accepted = false;
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let trimmed = line.trim_end_matches(['\r', '\n']);
+                let mut cols = trimmed.splitn(3, '\t');
+                if let (Some(tok), Some(url), Some(title)) = (cols.next(), cols.next(), cols.next()) {
+                    if tok == token && !url.is_empty() {
+                        accepted = true;
+                        let _ = proxy.send_event(AppEvent::OpenExternalUrl {
+                            url: url.to_string(),
+                            title: title.to_string(),
+                        });
+                    }
+                }
+                line.clear();
+            }
+            if accepted {
+                let mut w = reader.into_inner();
+                let _ = w.write_all(b"OK");
+            }
+        }
+    });
+}
+
 fn main() -> wry::Result<()> {
     updater::cleanup_old_binary();
     if std::env::args().any(|a| a == "--background-update") {
@@ -882,6 +979,7 @@ fn main() -> wry::Result<()> {
     }
     edge_ram::configure_engine_memory_flags();
     let incognito = std::env::args().any(|a| a == "--incognito");
+    let force_new_window = std::env::args().any(|a| a == "--new-window");
     let startup_targets: Vec<(String, String)> = std::env::args()
         .skip(1)
         .filter(|a| !a.is_empty() && !a.starts_with('-'))
@@ -921,6 +1019,9 @@ fn main() -> wry::Result<()> {
         .collect();
     let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    if !incognito && !force_new_window {
+        start_single_instance_listener(storage.root.clone(), proxy.clone());
+    }
 
     let win_title = if incognito { "statra-browser — INCOGNITO" } else { "statra-browser" };
     let window = std::rc::Rc::new(
@@ -1026,6 +1127,11 @@ fn main() -> wry::Result<()> {
     };
 
     let mut storage = Storage::load(incognito);
+    if !incognito && !force_new_window && !startup_targets.is_empty() {
+        if try_forward_to_running_instance(&storage.root, &startup_targets) {
+            return Ok(());
+        }
+    }
     {
         let mut ext_names_fixed = false;
         for ex in storage.data.extensions.iter_mut() {
@@ -1250,6 +1356,8 @@ fn main() -> wry::Result<()> {
     let mut switcher_active = false;
     let mut win_ctrl_down = false;
     let mut pending_dl_close: HashMap<String, u64> = HashMap::new();
+    let mut pending_dl_close_tabs: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut download_only_tabs: std::collections::HashSet<u64> = std::collections::HashSet::new();
     let mut last_close_tab_at = Instant::now() - Duration::from_secs(5);
     let mut last_reopen_tab_at = Instant::now() - Duration::from_secs(5);
     let mut last_spotlight_at = Instant::now() - Duration::from_secs(5);
@@ -1450,6 +1558,7 @@ fn main() -> wry::Result<()> {
                         AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
                         AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
                         AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::SyncTabUrl { tab_id: tid, .. } => *tid = tab_id,
                         _ => {}
                     }
                     let _ = ipc_proxy.send_event(ev);
@@ -1547,7 +1656,7 @@ fn main() -> wry::Result<()> {
                 true
             })
             .with_download_completed_handler(move |url, _path, success| {
-                let _ = dl_done_proxy.send_event(AppEvent::DownloadCompleted { url, success });
+                let _ = dl_done_proxy.send_event(AppEvent::DownloadCompleted { tab_id, url, success });
             })
             .with_new_window_req_handler({
                 let nw_proxy = spawn_proxy.clone();
@@ -1559,13 +1668,23 @@ fn main() -> wry::Result<()> {
                     if req_url.starts_with("http://") || req_url.starts_with("https://") {
                         let low = req_url.to_ascii_lowercase();
                         let is_dl = low.contains("clients2.google.com/service/update2/crx")
+                            || low.contains("contribution.usercontent.google.com")
+                            || low.contains("usercontent.google.com/download")
+                            || low.contains("objects.githubusercontent.com")
+                            || low.contains("release-assets.githubusercontent.com")
+                            || low.contains("export=download")
+                            || low.contains("download=1")
                             || low.contains("/download")
+                            || low.contains("/downloads/")
+                            || low.contains("response-content-disposition=attachment")
                             || low.ends_with(".crx")
                             || low.ends_with(".xpi")
                             || low.ends_with(".zip")
+                            || low.ends_with(".7z")
+                            || low.ends_with(".rar")
+                            || low.ends_with(".tar.gz")
                             || low.ends_with(".exe")
                             || low.ends_with(".msi")
-                            || low.ends_with(".pdf")
                             || low.ends_with(".dmg")
                             || low.ends_with(".appimage");
                         let is_auth = low.contains("proton.me")
@@ -1589,7 +1708,7 @@ fn main() -> wry::Result<()> {
                             return wry::NewWindowResponse::Deny;
                         }
                         if is_dl {
-                            let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                            let _ = nw_proxy.send_event(AppEvent::NewDownloadTab { url: req_url });
                         } else {
                             let _ = nw_proxy.send_event(AppEvent::OpenGlance { url: req_url });
                         }
@@ -1633,6 +1752,7 @@ fn main() -> wry::Result<()> {
                                     AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
                                     AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
                                     AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::SyncTabUrl { tab_id: tid, .. } => *tid = tab_id,
                                     _ => {}
                                 }
                                 let _ = fb_ipc.send_event(ev);
@@ -1676,6 +1796,7 @@ fn main() -> wry::Result<()> {
                                             AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
                                             AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
                                             AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::SyncTabUrl { tab_id: tid, .. } => *tid = tab_id,
                                             _ => {}
                                         }
                                         let _ = fb2_ipc.send_event(ev);
@@ -1711,6 +1832,7 @@ fn main() -> wry::Result<()> {
                                                     AppEvent::TabAudio { tab_id: tid, .. } => *tid = tab_id,
                                                     AppEvent::TabPreview { tab_id: tid, .. } => *tid = tab_id,
                                                     AppEvent::TabMetrics { tab_id: tid, .. } => *tid = tab_id,
+                        AppEvent::SyncTabUrl { tab_id: tid, .. } => *tid = tab_id,
                                                     _ => {}
                                                 }
                                                 let _ = fb3_ipc.send_event(ev);
@@ -1798,6 +1920,17 @@ fn main() -> wry::Result<()> {
                     &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
                 ) {
                     tab_views.insert(last_id, wv);
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        let verify_proxy = proxy.clone();
+                        let verify_url = url.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(1600));
+                            let _ = verify_proxy.send_event(AppEvent::VerifyTabLoad {
+                                tab_id: last_id,
+                                expected_url: verify_url,
+                            });
+                        });
+                    }
                 }
             }
         }
@@ -1888,6 +2021,7 @@ fn main() -> wry::Result<()> {
         match event {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 tts_ctrl.stop();
+                sync_live_urls_into_state(&mut state, &tab_views);
                 state.snapshot_to_storage(&mut storage);
                 storage.cleanup_incognito();
                 *control_flow = ControlFlow::Exit;
@@ -2193,6 +2327,133 @@ fn main() -> wry::Result<()> {
                         }
                         needs_full_ui = false;
                         needs_layout = false;
+                    }
+                    AppEvent::OpenInNewWindow { url, close_tab_id } => {
+                        if let Ok(exe) = std::env::current_exe() {
+                            let mut cmd = std::process::Command::new(exe);
+                            cmd.arg("--new-window");
+                            if let Some(ref u) = url {
+                                if !u.trim().is_empty() {
+                                    cmd.arg(u);
+                                }
+                            }
+                            let _ = cmd.spawn();
+                        }
+                        if let Some(cid) = close_tab_id {
+                            if state.tabs.len() > 1 && state.tabs.iter().any(|t| t.id == cid) {
+                                state.tabs.retain(|t| t.id != cid);
+                                state.mru_order.retain(|&id| id != cid);
+                                tab_views.remove(&cid);
+                                if state.split_tab == Some(cid) {
+                                    state.split_tab = None;
+                                }
+                                if state.active_tab == Some(cid) {
+                                    state.active_tab = state
+                                        .mru_order
+                                        .iter()
+                                        .copied()
+                                        .find(|&id| state.tabs.iter().any(|t| t.id == id))
+                                        .or_else(|| state.workspace_tabs().first().map(|t| t.id))
+                                        .or_else(|| state.tabs.first().map(|t| t.id));
+                                }
+                                save_session = true;
+                            } else {
+                                needs_full_ui = false;
+                                needs_layout = false;
+                            }
+                        } else {
+                            needs_full_ui = false;
+                            needs_layout = false;
+                        }
+                    }
+                    AppEvent::OpenExternalUrl { url, title } => {
+                        let active_ws = state.active_workspace.clone();
+                        let pkey = profile_key_for(&state, &active_ws);
+                        let opened = state.alloc_tab(url.clone(), title, state.incognito);
+                        let cfg = storage.shield_for(&extract_host(&url));
+                        if let Ok(wv) = spawn_tab_view(
+                            opened.id,
+                            &url,
+                            state.incognito,
+                            &pkey,
+                            &profiles_dir,
+                            &mut web_contexts,
+                            &storage.data.network,
+                            &cfg,
+                            &shields,
+                            &mod_mgr,
+                        ) {
+                            let _ = wv.focus();
+                            tab_views.insert(opened.id, wv);
+                        }
+                        state.active_tab = Some(opened.id);
+                        state.touch_mru(opened.id);
+                        window.set_minimized(false);
+                        window.set_focus();
+                        save_session = true;
+                    }
+                    AppEvent::NewDownloadTab { url } => {
+                        let prev_active = state.active_tab;
+                        let active_ws = state.active_workspace.clone();
+                        let pkey = profile_key_for(&state, &active_ws);
+                        let dl_tab = state.alloc_tab(url.clone(), "Downloading...".into(), state.incognito);
+                        download_only_tabs.insert(dl_tab.id);
+                        pending_dl_close_tabs.insert(dl_tab.id);
+                        let cfg = storage.shield_for(&extract_host(&url));
+                        if let Ok(wv) = spawn_tab_view(
+                            dl_tab.id,
+                            &url,
+                            state.incognito,
+                            &pkey,
+                            &profiles_dir,
+                            &mut web_contexts,
+                            &storage.data.network,
+                            &cfg,
+                            &shields,
+                            &mod_mgr,
+                        ) {
+                            let _ = wv.set_visible(false);
+                            tab_views.insert(dl_tab.id, wv);
+                        }
+                        if let Some(pid) = prev_active {
+                            state.active_tab = Some(pid);
+                            state.touch_mru(pid);
+                        }
+                        needs_layout = true;
+                        needs_full_ui = false;
+                    }
+                    AppEvent::SyncTabUrl { tab_id, url, title } => {
+                        if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            let mut changed = false;
+                            if (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://"))
+                                && url != "about:blank"
+                                && t.url != url
+                            {
+                                t.url = url;
+                                changed = true;
+                            }
+                            if !title.trim().is_empty() && t.title != title {
+                                t.title = title;
+                            }
+                            if changed {
+                                save_session = true;
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::VerifyTabLoad { tab_id, expected_url } => {
+                        if let Some(t) = state.tabs.iter().find(|t| t.id == tab_id) {
+                            if t.loading {
+                                if let Some(wv) = tab_views.get(&tab_id) {
+                                    let cur_u = wv.url().unwrap_or_default();
+                                    if cur_u.is_empty() || cur_u == "about:blank" {
+                                        let _ = wv.load_url(&expected_url);
+                                    }
+                                }
+                            }
+                        }
+                        needs_layout = false;
+                        needs_full_ui = false;
                     }
                     AppEvent::CycleSwitcher => {
                         if last_cycle_at.elapsed() >= Duration::from_millis(90) {
@@ -2994,7 +3255,8 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::WindowClose => {
                         tts_ctrl.stop();
-                        state.snapshot_to_storage(&mut storage);
+                        sync_live_urls_into_state(&mut state, &tab_views);
+                state.snapshot_to_storage(&mut storage);
                         storage.cleanup_incognito();
                         *control_flow = ControlFlow::Exit;
                         needs_full_ui = false;
@@ -3322,7 +3584,8 @@ fn main() -> wry::Result<()> {
                         storage.save();
                     }
                     AppEvent::SyncNow => {
-                        state.snapshot_to_storage(&mut storage);
+                        sync_live_urls_into_state(&mut state, &tab_views);
+                state.snapshot_to_storage(&mut storage);
                         let data_clone = storage.data.clone();
                         let sync_cfg = storage.data.sync.clone();
                         let tx = proxy.clone();
@@ -3359,7 +3622,8 @@ fn main() -> wry::Result<()> {
                     AppEvent::SyncLoginAndShift { sync } => {
                         storage.data.sync = sync.clone();
                         storage.save();
-                        state.snapshot_to_storage(&mut storage);
+                        sync_live_urls_into_state(&mut state, &tab_views);
+                state.snapshot_to_storage(&mut storage);
                         let data_clone = storage.data.clone();
                         let tx = proxy.clone();
                         state.sync_status = "Signing in & checking cloud backup...".into();
@@ -3687,29 +3951,55 @@ fn main() -> wry::Result<()> {
                     AppEvent::DownloadStarted { tab_id, filename, url, path } => {
                         state.downloading_active = true;
                         let dl_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
+                        if tab_id == 999_999 {
+                            glance_view = None;
+                            glance_url = None;
+                            needs_layout = true;
+                        }
                         let url_low = url.to_ascii_lowercase();
                         let is_blank_dl_tab = tab_id != 0
+                            && tab_id != 999_999
                             && state.tabs.len() > 1
-                            && state.tabs.iter().find(|t| t.id == tab_id).map(|t| {
-                                let tu = t.url.to_ascii_lowercase();
-                                t.loading
-                                    || tu.contains("contribution.usercontent.google.com")
-                                    || tu == url_low
-                                    || tu.ends_with(".zip")
-                                    || tu.ends_with(".exe")
-                                    || tu.ends_with(".msi")
-                                    || tu.ends_with(".dmg")
-                                    || tu.ends_with(".appimage")
-                            }).unwrap_or(false);
+                            && (download_only_tabs.contains(&tab_id)
+                                || state.tabs.iter().find(|t| t.id == tab_id).map(|t| {
+                                    let tu = t.url.to_ascii_lowercase();
+                                    let tt = t.title.trim().to_ascii_lowercase();
+                                    let host = extract_host(&t.url).to_ascii_lowercase();
+                                    t.loading
+                                        || tt.is_empty()
+                                        || tt == "new tab"
+                                        || tt == "about:blank"
+                                        || tt == "downloading..."
+                                        || (!host.is_empty() && tt == host)
+                                        || tu == "about:blank"
+                                        || tu.contains("contribution.usercontent.google.com")
+                                        || tu.contains("usercontent.google.com")
+                                        || tu.contains("objects.githubusercontent.com")
+                                        || tu.contains("release-assets.githubusercontent.com")
+                                        || tu.contains("export=download")
+                                        || tu.contains("download=1")
+                                        || tu == url_low
+                                        || tu.ends_with(".zip")
+                                        || tu.ends_with(".7z")
+                                        || tu.ends_with(".rar")
+                                        || tu.ends_with(".exe")
+                                        || tu.ends_with(".msi")
+                                        || tu.ends_with(".dmg")
+                                        || tu.ends_with(".appimage")
+                                }).unwrap_or(false));
                         if is_blank_dl_tab {
                             pending_dl_close.insert(url.clone(), tab_id);
+                            pending_dl_close_tabs.insert(tab_id);
+                            if let Some(wv) = tab_views.get(&tab_id) {
+                                let _ = wv.set_visible(false);
+                            }
                             if state.active_tab == Some(tab_id) {
                                 let prev_id = state
                                     .mru_order
                                     .iter()
                                     .copied()
-                                    .find(|&id| id != tab_id && state.tabs.iter().any(|t| t.id == id))
-                                    .or_else(|| state.workspace_tabs().iter().find(|t| t.id != tab_id).map(|t| t.id))
+                                    .find(|&id| id != tab_id && !download_only_tabs.contains(&id) && state.tabs.iter().any(|t| t.id == id))
+                                    .or_else(|| state.workspace_tabs().iter().find(|t| t.id != tab_id && !download_only_tabs.contains(&t.id)).map(|t| t.id))
                                     .or_else(|| state.tabs.iter().find(|t| t.id != tab_id).map(|t| t.id));
                                 if let Some(pid) = prev_id {
                                     state.active_tab = Some(pid);
@@ -3724,15 +4014,27 @@ fn main() -> wry::Result<()> {
                         }
                         storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
                         storage.save_downloads();
-                        let _ = sidebar.evaluate_script("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM();");
+                        let _ = sidebar.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
                                 let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
                             }
                         }
                     }
-                    AppEvent::DownloadCompleted { url, success } => {
-                        if let Some(dl_tab_id) = pending_dl_close.remove(&url) {
+                    AppEvent::DownloadCompleted { tab_id, url, success } => {
+                        let dl_tab_to_close = if tab_id != 0 && pending_dl_close_tabs.remove(&tab_id) {
+                            pending_dl_close.remove(&url);
+                            Some(tab_id)
+                        } else if let Some(tid) = pending_dl_close.remove(&url) {
+                            pending_dl_close_tabs.remove(&tid);
+                            Some(tid)
+                        } else if tab_id != 0 && download_only_tabs.contains(&tab_id) {
+                            Some(tab_id)
+                        } else {
+                            None
+                        };
+                        if let Some(dl_tab_id) = dl_tab_to_close {
+                            download_only_tabs.remove(&dl_tab_id);
                             if state.tabs.len() > 1 && state.tabs.iter().any(|t| t.id == dl_tab_id) {
                                 state.tabs.retain(|t| t.id != dl_tab_id);
                                 state.mru_order.retain(|&id| id != dl_tab_id);
@@ -3800,9 +4102,11 @@ fn main() -> wry::Result<()> {
                                     let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
                                 }
                             }
-                            if success {
-                                let _ = sidebar.evaluate_script("window.__STATRA_DL_COMPLETE_ANIM && window.__STATRA_DL_COMPLETE_ANIM('download');");
-                            }
+                            let sb_done = serde_json::json!({
+                                "state": if success { "done" } else { "failed" },
+                                "filename": done_name
+                            });
+                            let _ = sidebar.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({sb_done});"));
                             if let Some(ext_p) = auto_ext_path {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
                             }
@@ -3820,10 +4124,11 @@ fn main() -> wry::Result<()> {
                                 status: "Downloading (Fallback)...".into(),
                             });
                         }
+                        let fb_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
+                        let _ = sidebar.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({fb_info});"));
                         if let Some(aid) = state.active_tab {
                             if let Some(wv) = tab_views.get(&aid) {
-                                let info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
-                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({info});"));
+                                let _ = wv.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({fb_info});"));
                             }
                         }
                         let dl_proxy = proxy.clone();
@@ -4496,7 +4801,8 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::RequestQuit => {
                         tts_ctrl.stop();
-                        state.snapshot_to_storage(&mut storage);
+                        sync_live_urls_into_state(&mut state, &tab_views);
+                state.snapshot_to_storage(&mut storage);
                         storage.cleanup_incognito();
                         *control_flow = ControlFlow::Exit;
                     }
@@ -5347,7 +5653,8 @@ fn main() -> wry::Result<()> {
                 }
 
                 if save_session {
-                    state.snapshot_to_storage(&mut storage);
+                    sync_live_urls_into_state(&mut state, &tab_views);
+                state.snapshot_to_storage(&mut storage);
                 }
                 if needs_layout {
                     let show_hover_wc = !(storage.data.vivaldi.tab_position == "top" && !state.compact_mode);

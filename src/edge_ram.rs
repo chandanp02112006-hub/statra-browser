@@ -13,7 +13,6 @@ pub fn configure_engine_memory_flags() {
                  --enable-smooth-scrolling \
                  --disable-component-update \
                  --disable-domain-reliability \
-                 --disable-background-networking \
                  --disable-default-apps \
                  --disable-client-side-phishing-detection \
                  --disable-sync \
@@ -21,7 +20,7 @@ pub fn configure_engine_memory_flags() {
                  --media-cache-size=33554432 \
                  --no-pings \
                  --disable-features=msEdgeSmartScreen,msEdgeOnRamp,msEdgeCollections,Translate,OptimizationHints,MediaRouter,BackForwardCache,Prerender2,InterestFeedContentSuggestions,PrivacySandboxAdsAPIsOverride,PrivacySandboxSettings4,BrowsingTopics,BrowsingTopicsDocumentAPI,InterestGroupStorage,AdInterestGroupAPI,Fledge,AttributionReportingCrossAppWeb,TrustTokens,TopicsAPI,ConversionMeasurement \
-                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockInsecurePrivateNetworkRequests",
+                 --enable-features=QuickIntensiveWakeUpThrottlingAfterLoading,UseEcoQoSForBackgroundProcess,PartitionAllocMemoryReclaimer,ThirdPartyStoragePartitioning",
             );
         }
     }

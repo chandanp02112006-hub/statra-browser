@@ -2469,6 +2469,48 @@
   }, true);
 
 
+
+  // Pure-JS SPA route sync so YouTube Home / back-navigation always updates Rust tab.url immediately
+  (function () {
+    let lastSentUrl = location.href;
+    let lastSentTitle = document.title || '';
+    function pushUrlSync() {
+      try {
+        const u = location.href || '';
+        const t = document.title || '';
+        if (!u || (!u.startsWith('http://') && !u.startsWith('https://') && !u.startsWith('file://'))) return;
+        if (u !== lastSentUrl || (t && t !== lastSentTitle)) {
+          lastSentUrl = u;
+          lastSentTitle = t;
+          if (window.ipc && window.ipc.postMessage) {
+            window.ipc.postMessage(JSON.stringify({ cmd: 'sync_tab_url', url: u, title: t }));
+          }
+        }
+      } catch (_) {}
+    }
+    try {
+      const origPush = history.pushState;
+      history.pushState = function () {
+        const r = origPush.apply(this, arguments);
+        setTimeout(pushUrlSync, 40);
+        return r;
+      };
+      const origReplace = history.replaceState;
+      history.replaceState = function () {
+        const r = origReplace.apply(this, arguments);
+        setTimeout(pushUrlSync, 40);
+        return r;
+      };
+    } catch (_) {}
+    window.addEventListener('popstate', () => setTimeout(pushUrlSync, 40));
+    window.addEventListener('hashchange', () => setTimeout(pushUrlSync, 40));
+    window.addEventListener('yt-navigate-finish', () => setTimeout(pushUrlSync, 80));
+    window.addEventListener('yt-page-data-updated', () => setTimeout(pushUrlSync, 80));
+    window.addEventListener('pagehide', pushUrlSync);
+    window.addEventListener('beforeunload', pushUrlSync);
+    setInterval(pushUrlSync, 1500);
+  })();
+
   // Zen-Grade Pure-Visual Download & Install Orb Animation (Zero Text Clutter)
   window.__STATRA_DL_ANIM = function (info) {
     const sh = ensureShadow();
@@ -2505,7 +2547,7 @@
           box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), 0 0 22px rgba(139, 92, 246, 0.25);
           display: flex; align-items: center; justify-content: center;
           z-index: 2147483646; pointer-events: auto; cursor: pointer;
-          animation: statraOrbIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+          animation: statraOrbIn 0.36s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .statra-dl-orb .orb-ring {
           position: absolute; inset: -2px; width: 48px; height: 48px;
@@ -2534,7 +2576,7 @@
           animation: statraCheckDraw 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.05s forwards;
         }
         .statra-dl-orb.fly-out {
-          animation: statraOrbFlyOut 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+          animation: statraOrbFlyOut 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
         .statra-dl-orb.failed {
           border-color: rgba(248, 113, 113, 0.65);

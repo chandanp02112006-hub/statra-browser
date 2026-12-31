@@ -742,6 +742,119 @@
     border-color: rgba(255,255,255,0.18) !important;
     box-shadow: 0 12px 42px rgba(0,0,0,0.48) !important;
   }
+
+  /* Pure-Visual Chrome Download Animation (always visible on sidebar & top bar) */
+  @keyframes chromeDlSpin { to { transform: rotate(360deg); } }
+  @keyframes chromeDlBob { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2.5px); } }
+  @keyframes chromeDlPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(167, 139, 250, 0.55), inset 0 0 0 1.5px rgba(167, 139, 250, 0.85); }
+    50% { box-shadow: 0 0 0 6px rgba(167, 139, 250, 0), inset 0 0 0 1.5px rgba(196, 181, 253, 1); }
+  }
+  @keyframes chromeDlDoneBurst {
+    0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.85); background: rgba(52, 211, 153, 0.28); }
+    100% { box-shadow: 0 0 0 12px rgba(52, 211, 153, 0); background: transparent; }
+  }
+  @keyframes chromeDlOrbIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.72); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes chromeDlCheckDraw {
+    from { stroke-dashoffset: 32; }
+    to { stroke-dashoffset: 0; }
+  }
+  #btn-dl.dl-active, #hz-btn-dl.dl-active {
+    color: #c4b5fd !important;
+    background: rgba(139, 92, 246, 0.22) !important;
+    animation: chromeDlPulse 1.25s ease-in-out infinite !important;
+  }
+  #btn-dl.dl-active svg, #hz-btn-dl.dl-active svg {
+    animation: chromeDlBob 0.85s ease-in-out infinite !important;
+  }
+  #btn-dl.dl-done, #hz-btn-dl.dl-done {
+    color: #34d399 !important;
+    animation: chromeDlDoneBurst 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  }
+  #chrome-dl-orb {
+    position: fixed;
+    left: 12px;
+    bottom: 52px;
+    z-index: 99999;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 11px 6px 8px;
+    border-radius: 999px;
+    background: rgba(15, 18, 28, 0.94);
+    border: 1px solid rgba(167, 139, 250, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), 0 0 18px rgba(139, 92, 246, 0.28);
+    backdrop-filter: blur(16px);
+    cursor: pointer;
+    animation: chromeDlOrbIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    max-width: 210px;
+  }
+  body.layout-horizontal #chrome-dl-orb {
+    left: auto;
+    right: 16px;
+    bottom: auto;
+    top: 4px;
+  }
+  #chrome-dl-orb.show { display: flex; }
+  #chrome-dl-orb.done {
+    border-color: rgba(52, 211, 153, 0.7);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 22px rgba(52, 211, 153, 0.4);
+  }
+  #chrome-dl-orb.failed {
+    border-color: rgba(248, 113, 113, 0.7);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(248, 113, 113, 0.35);
+  }
+  #chrome-dl-orb .cdl-icon {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #chrome-dl-orb .cdl-ring {
+    position: absolute;
+    inset: 0;
+    width: 24px;
+    height: 24px;
+    animation: chromeDlSpin 0.95s linear infinite;
+  }
+  #chrome-dl-orb .cdl-arrow {
+    width: 13px;
+    height: 13px;
+    stroke: #c4b5fd;
+    fill: none;
+    stroke-width: 2.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    animation: chromeDlBob 0.85s ease-in-out infinite;
+  }
+  #chrome-dl-orb .cdl-check {
+    width: 15px;
+    height: 15px;
+    stroke: #34d399;
+    fill: none;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  #chrome-dl-orb .cdl-check path {
+    stroke-dasharray: 32;
+    stroke-dashoffset: 32;
+    animation: chromeDlCheckDraw 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  #chrome-dl-orb .cdl-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #f3f4f6;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 </style>
 <style id="zen-mods-style"></style>
 </head>
@@ -761,6 +874,7 @@
 
     <div class="nav-row">
       <button id="btn-menu" class="icon-btn" title="Statra Menu" onclick="toggleAppMenu(event)"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <button id="btn-top-settings" class="icon-btn" title="Settings (Ctrl+,)" onclick="send({cmd:'open_settings', section:'general'})"><svg class="ui-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
       <div class="hz-drag-zone" style="flex:1 1 8px;min-width:6px;height:24px" title="Drag window · Double-click to maximize" onmousedown="if(event.button===0)send({cmd:'window_drag'})" ondblclick="send({cmd:'window_toggle_maximize'})"></div>
       <button id="btn-compact" class="icon-btn" title="Compact Mode (Ctrl+Alt+C)" onclick="send({cmd:'toggle_compact'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></button>
       <button id="btn-split" class="icon-btn" title="Split View" onclick="send({cmd:'toggle_split'})"><svg class="ui-ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/></svg></button>
@@ -895,6 +1009,7 @@
   <div id="tab-ctx-menu"></div>
   <div id="space-ctx-menu"></div>
   <div id="app-menu-pop"></div>
+  <div id="chrome-dl-orb" title="Click to open Downloads" onclick="toggleDownloads()"></div>
   <div id="bm-hover-pop" onmouseenter="cancelCloseSbBmHover()" onmouseleave="scheduleCloseSbBmHover()"></div>
 
 <script>
@@ -1195,6 +1310,10 @@
     addRow(acct, "›", () => send({ cmd: "open_settings", section: "sync" }), true);
     addSep();
     addRow("＋ New Tab", "Ctrl+T", () => send({ cmd: "open_spotlight", new_tab: true }));
+    addRow("🗔 New Window", "Ctrl+N", () => send({ cmd: "open_in_new_window", url: "statra://newtab" }));
+    if (cur && cur.url) {
+      addRow("↗ Open Tab in New Window", "", () => send({ cmd: "open_in_new_window", url: cur.url, close_tab_id: cur.id }));
+    }
     addRow("🕵 New Private Window", "Ctrl+Shift+N", () => send({ cmd: "open_incognito_window" }));
     addSep();
     addRow("🕘 History", "›", () => send({ cmd: "open_settings", section: "privacy" }));
@@ -1304,6 +1423,63 @@
     f.classList.toggle("open");
     if (f.classList.contains("open")) document.getElementById("find-input").focus();
   }
+
+  let __chromeDlTimer = null;
+  window.__STATRA_DL_ANIM = function(info) {
+    try {
+      const state = (info && info.state) || "downloading";
+      const fname = (info && info.filename) || "Downloading…";
+      const b1 = document.getElementById("btn-dl");
+      const b2 = document.getElementById("hz-btn-dl");
+      const orb = document.getElementById("chrome-dl-orb");
+      if (__chromeDlTimer) { clearTimeout(__chromeDlTimer); __chromeDlTimer = null; }
+      [b1, b2].forEach(b => {
+        if (!b) return;
+        b.classList.remove("dl-active", "dl-done");
+        if (state === "downloading") b.classList.add("dl-active");
+        else if (state === "done") b.classList.add("dl-done");
+      });
+      if (!orb) return;
+      orb.classList.remove("done", "failed");
+      if (state === "downloading") {
+        orb.innerHTML =
+          '<span class="cdl-icon">' +
+          '<svg class="cdl-ring" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="rgba(167,139,250,0.22)" stroke-width="2.2"/><path d="M12 2.5 A9.5 9.5 0 0 1 21.5 12" fill="none" stroke="#a78bfa" stroke-width="2.4" stroke-linecap="round"/></svg>' +
+          '<svg class="cdl-arrow" viewBox="0 0 24 24"><path d="M12 4v12m0 0l-4.5-4.5M12 16l4.5-4.5M5 20h14"/></svg>' +
+          '</span>' +
+          '<span class="cdl-label"></span>';
+        const lbl = orb.querySelector(".cdl-label");
+        if (lbl) lbl.textContent = fname;
+        orb.classList.add("show");
+      } else if (state === "done") {
+        orb.classList.add("done");
+        orb.innerHTML =
+          '<span class="cdl-icon">' +
+          '<svg class="cdl-check" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>' +
+          '</span>' +
+          '<span class="cdl-label"></span>';
+        const lbl = orb.querySelector(".cdl-label");
+        if (lbl) lbl.textContent = fname;
+        orb.classList.add("show");
+        __chromeDlTimer = setTimeout(() => {
+          orb.classList.remove("show", "done");
+          [b1, b2].forEach(b => b && b.classList.remove("dl-done"));
+        }, 2600);
+      } else {
+        orb.classList.add("failed");
+        orb.innerHTML =
+          '<span class="cdl-icon" style="color:#f87171;font-weight:700;font-size:14px">!</span>' +
+          '<span class="cdl-label"></span>';
+        const lbl = orb.querySelector(".cdl-label");
+        if (lbl) lbl.textContent = fname;
+        orb.classList.add("show");
+        __chromeDlTimer = setTimeout(() => {
+          orb.classList.remove("show", "failed");
+        }, 2400);
+      }
+    } catch (_) {}
+  };
+
   function toggleDownloads() {
     if (document.body.classList.contains("layout-horizontal")) {
       send({ cmd: "open_downloads_panel" });
@@ -1423,6 +1599,7 @@
     add("Add to Essentials", () => send({ cmd: "add_to_essentials", id: tab.id }));
     add(tab.pinned ? "Unpin Tab" : "Pin Tab", () => send({ cmd: "toggle_pin", id: tab.id }));
     add("Duplicate Tab", () => send({ cmd: "new_tab", url: tab.url, private: tab.private }));
+    add("↗ Open in New Window", () => send({ cmd: "open_in_new_window", url: tab.url, close_tab_id: tab.id }));
     add("Reopen Closed Tab", () => send({ cmd: "reopen_closed_tab" }));
     sep();
     const folders = (LAST_STATE && LAST_STATE.folders) || [];
@@ -2074,7 +2251,7 @@
     const hzTabs = document.getElementById("hz-tabs");
     if (hzTabs) {
       hzTabs.innerHTML = "";
-      const stackInCompact = Boolean(state.compact_mode) && (viv.ui_density === "compact" || viv.ui_density === "single");
+      const stackInCompact = Boolean(state.compact_mode) && viv.ui_density === "single";
       if (stackInCompact) {
         const stackBtn = document.createElement("button");
         stackBtn.type = "button";

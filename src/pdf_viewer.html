@@ -176,6 +176,7 @@
     <button class="pbtn" id="btn-open" title="Open Local PDF">📂</button>
     <button class="pbtn" id="btn-dl" title="Download PDF">⬇</button>
     <button class="pbtn" id="btn-print" title="Print (Ctrl+P)">⎙</button>
+    <button class="pbtn" id="btn-newwin" title="Open PDF in New Window">↗</button>
   </div>
 
 <script>
@@ -474,7 +475,18 @@
 
   // Notify Rust that the PDF viewer is ready to receive its file/URL
   if (window.ipc) {
-    window.ipc.postMessage(JSON.stringify({ cmd: 'pdf_viewer_ready' }));
+    const newWinBtn = document.getElementById('btn-newwin');
+  if (newWinBtn) {
+    newWinBtn.onclick = () => {
+      const targetUrl = (location.hash && location.hash.length > 1)
+        ? ('statra://pdf' + location.hash)
+        : ((typeof currentUrl !== 'undefined' && currentUrl) ? ('statra://pdf#' + currentUrl) : 'statra://pdf');
+      if (window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify({ cmd: 'open_in_new_window', url: targetUrl }));
+      }
+    };
+  }
+  window.ipc.postMessage(JSON.stringify({ cmd: 'pdf_viewer_ready' }));
   } else {
     emptyEl.classList.add('show');
   }

@@ -2262,7 +2262,7 @@
     e.preventDefault();
     switch (matched.id) {
       case 'new_tab': ipc({ cmd: 'open_spotlight', new_tab: true }); break;
-      case 'close_tab': ipc({ cmd: 'close_active_tab' }); break;
+      case 'close_tab': e.stopPropagation(); if (!e.repeat) ipc({ cmd: 'close_active_tab' }); break;
       case 'reopen_tab': ipc({ cmd: 'reopen_closed_tab' }); break;
       case 'duplicate_tab': ipc({ cmd: 'duplicate_active_tab' }); break;
       case 'pin_tab': ipc({ cmd: 'toggle_pin_active' }); break;

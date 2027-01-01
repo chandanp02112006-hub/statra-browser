@@ -1340,7 +1340,9 @@ impl ShieldsEngine {
         const vh = window.innerHeight || 800;
         for (let i = 0; i < fixedEls.length && i < 900; i++) {{
           const el = fixedEls[i];
-          if (el.dataset.zenAdRemoved || el.id === 'statra-dl-toast') continue;
+          if (el.dataset.zenAdRemoved) continue;
+          if (el.id && (el.id === '__zen_overlay_host' || el.id.startsWith('__zen_') || el.id.startsWith('statra-') || el.id.startsWith('zen-'))) continue;
+          if (el.shadowRoot) continue;
           const st = window.getComputedStyle(el);
           if (!st || (st.position !== 'fixed' && st.position !== 'sticky')) continue;
           const rect = el.getBoundingClientRect();
@@ -1358,7 +1360,7 @@ impl ShieldsEngine {
           const op = parseFloat(st.opacity);
           const bg = st.backgroundColor || '';
           const isTransparent = op === 0 || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
-          if (zi >= 999 && rect.width >= vw * 0.65 && rect.height >= vh * 0.65 && isTransparent && txt.length === 0 && !el.querySelector('video, canvas, input, form')) {{
+          if (st.pointerEvents !== 'none' && zi >= 999 && rect.width >= vw * 0.65 && rect.height >= vh * 0.65 && isTransparent && txt.length === 0 && !el.querySelector('video, canvas, input, form')) {{
             el.dataset.zenAdRemoved = '1';
             el.remove();
             notifyBlocked();
@@ -1369,7 +1371,8 @@ impl ShieldsEngine {
         const bannerEls = document.querySelectorAll('a, div, section, aside, iframe');
         for (let i = 0; i < bannerEls.length && i < 1200; i++) {{
           const el = bannerEls[i];
-          if (el.dataset.zenAdRemoved) continue;
+          if (el.dataset.zenAdRemoved || el.shadowRoot) continue;
+          if (el.id && (el.id === '__zen_overlay_host' || el.id.startsWith('__zen_') || el.id.startsWith('statra-') || el.id.startsWith('zen-'))) continue;
           const tag = el.tagName;
           if (tag === 'A') {{
             const href = (el.getAttribute('href') || '').toLowerCase();

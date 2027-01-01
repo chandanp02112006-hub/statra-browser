@@ -2188,6 +2188,7 @@ fn main() -> wry::Result<()> {
                     KeyCode::KeyT if pressed && win_ctrl_down && !win_alt_down => {
                         let _ = proxy.send_event(AppEvent::OpenSpotlight { new_tab: true });
                     }
+                    #[cfg(not(target_os = "windows"))]
                     KeyCode::KeyW if pressed && win_ctrl_down && !win_alt_down => {
                         let _ = proxy.send_event(AppEvent::CloseActiveTab);
                     }
@@ -2432,6 +2433,20 @@ fn main() -> wry::Result<()> {
                                     let _ = wv.evaluate_script(&format!("window.__ZEN_OPEN_SPOTLIGHT && window.__ZEN_OPEN_SPOTLIGHT({json},{new_tab},{url_json},{mode_json},{ws_json});"));
                                 }
                             }
+                        } else if new_tab {
+                            let active_ws_id = state.active_workspace.clone();
+                            let pkey = profile_key_for(&state, &active_ws_id);
+                            let tab = state.alloc_tab("statra://newtab".into(), "New Tab".into(), incognito);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, "statra://newtab", incognito, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                let _ = wv.focus();
+                                tab_views.insert(tab.id, wv);
+                            }
+                            spawned_view = true;
+                            save_session = true;
                         }
                         if !spawned_view {
                             needs_full_ui = false;
@@ -2824,6 +2839,7 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                         }
+                        last_close_tab_at = Instant::now();
                         save_session = true;
                     }
                     AppEvent::ReopenClosedTab => {
@@ -5052,7 +5068,7 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::CloseActiveTab => {
-                        if last_close_tab_at.elapsed() >= Duration::from_millis(200) {
+                        if last_close_tab_at.elapsed() >= Duration::from_millis(320) {
                             last_close_tab_at = Instant::now();
                             if let Some(id) = state.active_tab {
                                 let _ = proxy.send_event(AppEvent::CloseTab { id });

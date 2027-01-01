@@ -1837,7 +1837,7 @@
     e.preventDefault();
     switch (matched.id) {
       case "new_tab": send({ cmd: "open_spotlight", new_tab: true }); break;
-      case "close_tab": send({ cmd: "close_active_tab" }); break;
+      case "close_tab": e.stopPropagation(); if (!e.repeat) send({ cmd: "close_active_tab" }); break;
       case "reopen_tab": send({ cmd: "reopen_closed_tab" }); break;
       case "duplicate_tab": send({ cmd: "duplicate_active_tab" }); break;
       case "pin_tab": send({ cmd: "toggle_pin_active" }); break;

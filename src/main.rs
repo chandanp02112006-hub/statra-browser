@@ -352,7 +352,7 @@ enum AppEvent {
     TabMetrics { tab_id: u64, js_mb: f64, dom_nodes: u32 },
     OpenTaskManager,
     TrimRamNow,
-    OpenExtensionPopup { id: String },
+    OpenExtensionPopup { id: String, #[serde(default)] open_in_tab: bool },
     OpenDownloadFile { path: String },
     RevealDownloadFolder { path: String },
     OpenDownloadsDir,
@@ -5571,63 +5571,119 @@ fn main() -> wry::Result<()> {
                         needs_full_ui = false;
                         needs_layout = false;
                     }
-                    AppEvent::OpenExtensionPopup { id } => {
+                    AppEvent::OpenExtensionPopup { id, open_in_tab } => {
                         if id == "ext-statra-origin" {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "privacy".into() });
                         } else if let Some(ex) = storage.data.extensions.iter().find(|e| e.id == id).cloned() {
+                            let manifest_val: Option<serde_json::Value> = if !ex.install_dir.is_empty() {
+                                std::fs::read_to_string(std::path::Path::new(&ex.install_dir).join("manifest.json"))
+                                    .ok()
+                                    .and_then(|s| serde_json::from_str(&s).ok())
+                            } else {
+                                None
+                            };
+                            let homepage_url: Option<String> = manifest_val
+                                .as_ref()
+                                .and_then(|v| v.get("homepage_url").and_then(|h| h.as_str()))
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| s.starts_with("http://") || s.starts_with("https://"));
+                            let options_page: Option<String> = manifest_val.as_ref().and_then(|v| {
+                                v.get("options_page")
+                                    .and_then(|o| o.as_str())
+                                    .or_else(|| v.get("options_ui").and_then(|u| u.get("page")).and_then(|p| p.as_str()))
+                                    .map(|s| s.replace("\\", "/").trim_start_matches('/').to_string())
+                                    .filter(|s| !s.is_empty())
+                            });
+                            let cws_id: Option<String> = {
+                                let is_cws = |s: &str| s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b));
+                                let dir_leaf = std::path::Path::new(&ex.install_dir)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("");
+                                if is_cws(&ex.id) {
+                                    Some(ex.id.clone())
+                                } else if is_cws(dir_leaf) {
+                                    Some(dir_leaf.to_string())
+                                } else {
+                                    ex.id.strip_prefix("ext-").filter(|s| is_cws(s)).map(|s| s.to_string())
+                                }
+                            };
+                            let known_site = || -> Option<String> {
+                                let ln = ex.name.to_ascii_lowercase();
+                                if ln.contains("proton pass") { Some("https://pass.proton.me".into()) }
+                                else if ln.contains("adguard") { Some("https://adguard.com".into()) }
+                                else if ln.contains("sponsorblock") { Some("https://sponsor.ajay.app".into()) }
+                                else if ln.contains("quillbot") { Some("https://quillbot.com".into()) }
+                                else if ln.contains("ublock") { Some("https://ublockorigin.com".into()) }
+                                else if ln.contains("dark reader") { Some("https://darkreader.org".into()) }
+                                else if ln.contains("bitwarden") { Some("https://vault.bitwarden.com".into()) }
+                                else { None }
+                            };
                             let pop = if ex.popup_file.is_empty() {
                                 mods::resolve_extension_assets(&ex.install_dir).1
                             } else {
                                 ex.popup_file.clone()
                             };
-                            if !ex.install_dir.is_empty() && !pop.is_empty() {
-                                let full = std::path::Path::new(&ex.install_dir).join(&pop);
-                                if full.exists() {
-                                    let pop_clean = pop.replace("\\", "/").trim_start_matches('/').to_string();
-                                    let (tab_u, tab_t) = state
-                                        .active_tab
-                                        .and_then(|aid| state.tabs.iter().find(|t| t.id == aid))
-                                        .map(|t| (t.url.clone(), t.title.clone()))
-                                        .unwrap_or_default();
-                                    let pct_enc = |s: &str| -> String {
-                                        let mut out = String::with_capacity(s.len());
-                                        for b in s.bytes() {
-                                            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-                                                out.push(b as char);
-                                            } else {
-                                                out.push_str(&format!("%{:02X}", b));
-                                            }
-                                        }
-                                        out
-                                    };
-                                    let ext_url = if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
-                                        format!(
-                                            "http://127.0.0.1:{port}/{pop_clean}?__statra_ext={}&__statra_tab_url={}&__statra_tab_title={}",
-                                            pct_enc(&ex.id),
-                                            pct_enc(&tab_u),
-                                            pct_enc(&tab_t)
-                                        )
-                                    } else {
-                                        let raw_p = full.to_string_lossy().replace("\\", "/");
-                                        if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") }
-                                    };
-                                    if let Some(aid) = state.active_tab {
-                                        if let Some(wv) = tab_views.get(&aid) {
-                                            let payload = serde_json::json!({
-                                                "id": ex.id,
-                                                "title": ex.name,
-                                                "url": ext_url,
-                                            });
-                                            let _ = wv.evaluate_script(&format!(
-                                                "window.__STATRA_OPEN_EXT_POPUP && window.__STATRA_OPEN_EXT_POPUP({payload});"
-                                            ));
+                            let build_served_url = |rel_path: &str| -> Option<String> {
+                                if ex.install_dir.is_empty() || rel_path.is_empty() { return None; }
+                                let clean_rel = rel_path.replace("\\", "/").trim_start_matches('/').to_string();
+                                let full = std::path::Path::new(&ex.install_dir).join(&clean_rel);
+                                if !full.exists() { return None; }
+                                let (tab_u, tab_t) = state
+                                    .active_tab
+                                    .and_then(|aid| state.tabs.iter().find(|t| t.id == aid))
+                                    .map(|t| (t.url.clone(), t.title.clone()))
+                                    .unwrap_or_default();
+                                let pct_enc = |s: &str| -> String {
+                                    let mut out = String::with_capacity(s.len());
+                                    for b in s.bytes() {
+                                        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                                            out.push(b as char);
+                                        } else {
+                                            out.push_str(&format!("%{:02X}", b));
                                         }
                                     }
+                                    out
+                                };
+                                if let Some(port) = serve_extension_dir(std::path::Path::new(&ex.install_dir)) {
+                                    Some(format!(
+                                        "http://127.0.0.1:{port}/{clean_rel}?__statra_ext={}&__statra_tab_url={}&__statra_tab_title={}",
+                                        pct_enc(&ex.id),
+                                        pct_enc(&tab_u),
+                                        pct_enc(&tab_t)
+                                    ))
+                                } else {
+                                    let raw_p = full.to_string_lossy().replace("\\", "/");
+                                    Some(if raw_p.starts_with('/') { format!("file://{raw_p}") } else { format!("file:///{raw_p}") })
+                                }
+                            };
+
+                            if open_in_tab {
+                                // ↗ button: open extension's official site, Chrome Web Store page, or options page in a real tab
+                                let target_url = homepage_url
+                                    .or_else(known_site)
+                                    .or_else(|| cws_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
+                                    .or_else(|| options_page.as_deref().and_then(&build_served_url))
+                                    .or_else(|| build_served_url(&pop));
+                                if let Some(u) = target_url {
+                                    let _ = proxy.send_event(AppEvent::NewTab { url: u, private: false });
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }
                             } else {
-                                let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
+                                // Row click: open extension popup in Glance (real WebView2, zero HTTPS Mixed-Content / CSP iframe blocking!)
+                                let glance_target = build_served_url(&pop)
+                                    .or_else(|| options_page.as_deref().and_then(&build_served_url));
+                                if let Some(ext_url) = glance_target {
+                                    let _ = proxy.send_event(AppEvent::OpenGlance { url: ext_url });
+                                } else if let Some(site_url) = homepage_url
+                                    .or_else(known_site)
+                                    .or_else(|| cws_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
+                                {
+                                    let _ = proxy.send_event(AppEvent::NewTab { url: site_url, private: false });
+                                } else {
+                                    let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
+                                }
                             }
                         }
                         needs_full_ui = false;

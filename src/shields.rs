@@ -523,6 +523,15 @@ const BLOCKED_HOSTS_JS: &[&str] = &[
     "telemetry.kagi.com",
     "analytics.you.com",
     "plausible.io/api/event",
+    // Generic ad-serving / banner-image path signatures
+    "/pagead/",
+    "/adserver/",
+    "/ads.js",
+    "/popunder",
+    "/728x90",
+    "/160x600",
+    "/468x60",
+    "/300x250",
 ];
 
 /// Critical infrastructure that must NEVER be blocked so logins, CAPTCHAs, CDNs,
@@ -602,7 +611,14 @@ iframe[src*="magsrv"], iframe[src*="a-ads"], iframe[src*="esball"],
 .dd.algo.Ad, .compTitle .ad-domain, [data-type="ad"],
 [id*="push-toast"], [class*="push-toast"], [class*="notix-"], [id*="notix-"],
 a[href*="esball"], a[href*="1xbet"], a[href*="go.nordvpn.net"], a[href*="go.surfshark.net"],
-a[href*="go.expressvpn.com"], a[href*="privateinternetaccess.com/offer"] {
+a[href*="go.expressvpn.com"], a[href*="privateinternetaccess.com/offer"],
+#ad, .ad, #ads, .ads, .ad-top, .ad-left, .ad-right, .ad-side, .ad-slot, .ad-box, .ad-wrap,
+#sky-right, #sky-left, .skyscraper, .ad728, .ad468, .ad160, .ad300,
+iframe[width="728"][height="90"], iframe[width="468"][height="60"],
+iframe[width="160"][height="600"], iframe[width="120"][height="600"],
+iframe[width="300"][height="250"], iframe[width="300"][height="600"],
+iframe[width="970"][height="90"], iframe[width="970"][height="250"],
+iframe[src*="/ads/"], iframe[src*="/ad/"], iframe[src*="banner"], iframe[src*="vpn"] {
   display: none !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -1397,6 +1413,80 @@ impl ShieldsEngine {
                 notifyBlocked();
               }}
             }}
+          }}
+        }}
+
+        // 5. Image-Only & Iframe-Only IAB Standard Ad/VPN Banner Blocker (catches pixel-baked banners with empty textContent!)
+        const isIabAdSize = (w, h) => {{
+          if (!w || !h) return false;
+          const exact = [
+            [728, 90], [468, 60], [970, 90], [970, 250], [320, 50], [320, 100],
+            [160, 600], [120, 600], [300, 600], [300, 250], [336, 280], [250, 250],
+            [600, 90], [728, 120], [160, 500], [180, 600], [200, 600]
+          ];
+          for (let k = 0; k < exact.length; k++) {{
+            if (Math.abs(w - exact[k][0]) <= 18 && Math.abs(h - exact[k][1]) <= 18) return true;
+          }}
+          // Wide leaderboard banner (e.g. 460..980 x 55..135) or tall skyscraper (100..220 x 420..820)
+          if (w >= 450 && w <= 990 && h >= 55 && h <= 135 && (w / h) >= 3.8) return true;
+          if (w >= 100 && w <= 220 && h >= 420 && h <= 850 && (h / w) >= 2.4) return true;
+          return false;
+        }};
+        const AD_ATTR_RE = /(\/ads?\/|\/banners?\/|banner|promo|sponsor|vpn|aff|click|redirect|728x90|468x60|160x600|120x600|300x250|300x600|skyscraper|leaderboard|popunder|esball|casino|hide.?ip|torrent.?vpn)/i;
+        const SAFE_MEDIA_RE = /(youtube\.com|youtu\.be|vimeo\.com|twitch\.tv|dailymotion\.com|ytimg\.com|ggpht\.com|cloudflare\.com|hcaptcha\.com|recaptcha|github\.com|githubusercontent\.com)/i;
+
+        // 5a. Ad iframes matching IAB sizes or ad attributes
+        const iframes = document.querySelectorAll('iframe:not([data-zen-ad-removed])');
+        for (let i = 0; i < iframes.length && i < 120; i++) {{
+          const fr = iframes[i];
+          if (fr.closest('#__zen_overlay_host')) continue;
+          const src = (fr.getAttribute('src') || '').toLowerCase();
+          if (src && SAFE_MEDIA_RE.test(src)) continue;
+          const r = fr.getBoundingClientRect();
+          const w = Math.round(r.width) || parseInt(fr.getAttribute('width'), 10) || 0;
+          const h = Math.round(r.height) || parseInt(fr.getAttribute('height'), 10) || 0;
+          const meta = src + ' ' + (fr.id || '') + ' ' + (fr.className || '') + ' ' + (fr.name || '');
+          if (isBlockedUrl(src) || AD_ATTR_RE.test(meta) || isIabAdSize(w, h)) {{
+            fr.dataset.zenAdRemoved = '1';
+            fr.remove();
+            notifyBlocked();
+          }}
+        }}
+
+        // 5b. Linked banner images (<a href="..."><img ...></a>) — including first-party proxy/VPN image banners
+        const linkedImgs = document.querySelectorAll('a img:not([data-zen-ad-removed])');
+        for (let i = 0; i < linkedImgs.length && i < 300; i++) {{
+          const img = linkedImgs[i];
+          const a = img.closest('a');
+          if (!a || a.dataset.zenAdRemoved || a.closest('#__zen_overlay_host')) continue;
+          const imgSrc = (img.getAttribute('src') || '').toLowerCase();
+          if (imgSrc && SAFE_MEDIA_RE.test(imgSrc)) continue;
+          const href = (a.getAttribute('href') || '').trim();
+          const r = img.getBoundingClientRect();
+          const w = Math.round(r.width) || img.naturalWidth || parseInt(img.getAttribute('width'), 10) || 0;
+          const h = Math.round(r.height) || img.naturalHeight || parseInt(img.getAttribute('height'), 10) || 0;
+          if (w < 80 || h < 45) continue;
+          let isExtLink = false;
+          try {{
+            if (href && /^https?:\/\//i.test(href)) {{
+              const uh = new URL(href).hostname.toLowerCase().replace(/^www\./, '');
+              const ch = host.replace(/^www\./, '');
+              isExtLink = uh !== ch && !uh.endsWith('.' + ch);
+            }}
+          }} catch (_) {{}}
+          const meta = href + ' ' + imgSrc + ' ' + (img.alt || '') + ' ' + (img.title || '') + ' ' + (a.className || '') + ' ' + (a.id || '');
+          const isAdSized = isIabAdSize(w, h);
+          const hasAdSig = AD_ATTR_RE.test(meta) || isBlockedUrl(href) || isBlockedUrl(imgSrc);
+          const aTxtLen = (a.textContent || '').trim().length;
+          if ((hasAdSig && (isAdSized || aTxtLen < 60)) || (isAdSized && (isExtLink || a.target === '_blank') && aTxtLen < 40)) {{
+            a.dataset.zenAdRemoved = '1';
+            img.dataset.zenAdRemoved = '1';
+            const box = a.parentElement;
+            a.remove();
+            if (box && box.children.length === 0 && (box.textContent || '').trim().length === 0 && (box.tagName === 'DIV' || box.tagName === 'ASIDE' || box.tagName === 'SECTION')) {{
+              box.remove();
+            }}
+            notifyBlocked();
           }}
         }}
       }} catch (_) {{}}

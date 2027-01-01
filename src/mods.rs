@@ -1167,7 +1167,7 @@ pub fn resolve_extension_assets(install_dir: &str) -> (String, String) {
 
     let mut icon_data = String::new();
     if !icon_rel.is_empty() {
-        let icon_path = dir.join(icon_rel.trim_start_matches('/'));
+        let icon_clean = icon_rel.replace('\\', "/"); let icon_path = dir.join(icon_clean.trim_start_matches("./").trim_start_matches('/'));
         if let Ok(bytes) = fs::read(&icon_path) {
             if bytes.len() <= 256 * 1024 {
                 let ext = icon_path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();

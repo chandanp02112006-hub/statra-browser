@@ -982,6 +982,61 @@ fn resolve_extension_native_id(ex: &ExtensionItem) -> Option<String> {
     None
 }
 
+fn clean_and_verify_ext_rel_path(install_dir: &str, raw_path: &str) -> Option<String> {
+    if install_dir.is_empty() || raw_path.trim().is_empty() {
+        return None;
+    }
+    let normalized = raw_path.trim().replace('\\', "/");
+    let mut s = normalized.as_str();
+    loop {
+        if let Some(rest) = s.strip_prefix("./") {
+            s = rest;
+        } else if let Some(rest) = s.strip_prefix('/') {
+            s = rest;
+        } else {
+            break;
+        }
+    }
+    if s.is_empty() {
+        return None;
+    }
+    let file_part = s.split(&['?', '#'][..]).next().unwrap_or("").trim();
+    if file_part.is_empty() {
+        return None;
+    }
+    if std::path::Path::new(install_dir).join(file_part).is_file() {
+        Some(s.to_string())
+    } else {
+        None
+    }
+}
+
+fn find_fallback_ext_html(install_dir: &str, prefer_options: bool) -> Option<String> {
+    if install_dir.is_empty() {
+        return None;
+    }
+    let candidates: &[&str] = if prefer_options {
+        &[
+            "options.html", "pages/options.html", "options/options.html", "options/index.html",
+            "html/options.html", "dist/options.html", "ui/options.html", "settings.html",
+            "popup.html", "pages/popup.html", "popup/popup.html", "popup/index.html",
+        ]
+    } else {
+        &[
+            "popup.html", "pages/popup.html", "popup/popup.html", "popup/index.html",
+            "html/popup.html", "dist/popup.html", "ui/popup.html", "action/popup.html",
+            "sidepanel.html", "pages/sidepanel.html", "options.html", "pages/options.html",
+        ]
+    };
+    let root = std::path::Path::new(install_dir);
+    for c in candidates {
+        if root.join(c).is_file() {
+            return Some((*c).to_string());
+        }
+    }
+    None
+}
+
 #[cfg(target_os = "windows")]
 fn wv2_profile7(wv: &WebView) -> Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7> {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
@@ -1040,6 +1095,7 @@ fn wv2_add_extension_and_open(
     wv: &WebView,
     install_dir: &str,
     rel_path: &str,
+    open_in_tab: bool,
     fallback_url: Option<String>,
     proxy: &EventLoopProxy<AppEvent>,
 ) {
@@ -1060,9 +1116,21 @@ fn wv2_add_extension_and_open(
         }
         return;
     };
-    let clean_rel = rel_path.replace("\\", "/").trim_start_matches('/').to_string();
+    use webview2_com::ProfileGetBrowserExtensionsCompletedHandler;
+    let clean_rel = clean_and_verify_ext_rel_path(install_dir, rel_path).unwrap_or_else(|| rel_path.replace("\\", "/").trim_start_matches("./").trim_start_matches('/').to_string());
+    let manifest_name = std::fs::read_to_string(std::path::Path::new(install_dir).join("manifest.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(|s| s.to_ascii_lowercase()))
+        .unwrap_or_default();
+    let dir_leaf = std::path::Path::new(install_dir)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let wide: Vec<u16> = install_dir.encode_utf16().chain(std::iter::once(0)).collect();
     let px = proxy.clone();
+    let profile_fallback = profile7.clone();
     let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
         let mut opened = false;
         if res.is_ok() {
@@ -1081,15 +1149,75 @@ fn wv2_add_extension_and_open(
                     });
                     if !clean_rel.is_empty() {
                         let url = format!("chrome-extension://{ext_id}/{clean_rel}");
-                        let _ = px.send_event(AppEvent::NewTab { url, private: false });
+                        if open_in_tab {
+                            let _ = px.send_event(AppEvent::NewTab { url, private: false });
+                        } else {
+                            let _ = px.send_event(AppEvent::OpenGlance { url });
+                        }
                         opened = true;
                     }
                 }
             }
         }
         if !opened {
-            if let Some(fb) = fallback_url {
-                let _ = px.send_event(AppEvent::NewTab { url: fb, private: false });
+            // Extension may already be loaded in WebView2 under a live ID -> query GetBrowserExtensions before falling back
+            let px2 = px.clone();
+            let rel2 = clean_rel.clone();
+            let fb2 = fallback_url.clone();
+            let get_cb = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |gres, list| {
+                let mut found_id = String::new();
+                let mut entries: Vec<(String, String)> = Vec::new();
+                if gres.is_ok() {
+                    if let Some(list) = list {
+                        let mut count: u32 = 0;
+                        if unsafe { list.Count(&mut count) }.is_ok() {
+                            for i in 0..count {
+                                if let Ok(ext) = unsafe { list.GetValueAtIndex(i) } {
+                                    let mut id_p = PWSTR::null();
+                                    let mut name_p = PWSTR::null();
+                                    let eid = unsafe { if ext.Id(&mut id_p).is_ok() { take_pwstr(id_p) } else { String::new() } };
+                                    let enm = unsafe { if ext.Name(&mut name_p).is_ok() { take_pwstr(name_p) } else { String::new() } };
+                                    if !eid.is_empty() {
+                                        let low_eid = eid.to_ascii_lowercase();
+                                        let low_enm = enm.to_ascii_lowercase();
+                                        if found_id.is_empty() && (
+                                            low_eid == dir_leaf
+                                                || (!manifest_name.is_empty() && !manifest_name.starts_with("__msg_") && (low_enm == manifest_name || low_enm.contains(&manifest_name) || manifest_name.contains(&low_enm)))
+                                        ) {
+                                            found_id = low_eid;
+                                        }
+                                        entries.push((eid, enm));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !entries.is_empty() {
+                    let _ = px2.send_event(AppEvent::NativeExtensionsSynced { entries });
+                }
+                if !found_id.is_empty() && !rel2.is_empty() {
+                    let url = format!("chrome-extension://{found_id}/{rel2}");
+                    if open_in_tab {
+                        let _ = px2.send_event(AppEvent::NewTab { url, private: false });
+                    } else {
+                        let _ = px2.send_event(AppEvent::OpenGlance { url });
+                    }
+                } else if let Some(fb) = fb2 {
+                    if open_in_tab || fb.starts_with("http://") || fb.starts_with("https://") {
+                        if !open_in_tab && fb.starts_with("http://127.0.0.1:") {
+                            let _ = px2.send_event(AppEvent::OpenGlance { url: fb });
+                        } else {
+                            let _ = px2.send_event(AppEvent::NewTab { url: fb, private: false });
+                        }
+                    } else {
+                        let _ = px2.send_event(AppEvent::OpenGlance { url: fb });
+                    }
+                }
+                Ok(())
+            }));
+            unsafe {
+                let _ = profile_fallback.GetBrowserExtensions(&get_cb);
             }
         }
         Ok(())
@@ -1106,11 +1234,16 @@ fn wv2_add_extension_and_open(
     _wv: &WebView,
     _install_dir: &str,
     _rel_path: &str,
+    open_in_tab: bool,
     fallback_url: Option<String>,
     proxy: &EventLoopProxy<AppEvent>,
 ) {
     if let Some(fb) = fallback_url {
-        let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
+        if open_in_tab {
+            let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
+        } else {
+            let _ = proxy.send_event(AppEvent::OpenGlance { url: fb });
+        }
     }
 }
 
@@ -1858,6 +1991,7 @@ fn main() -> wry::Result<()> {
     let mut last_chrome_css = String::new();
     let mut last_sidebar_json = String::new();
     let mut loaded_native_ext_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut synced_wv2_profiles: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut last_soft_trim = Instant::now();
     let detected_browsers = importer::detect_installed_browsers();
     {
@@ -1910,11 +2044,7 @@ fn main() -> wry::Result<()> {
         #[cfg(target_os = "windows")]
         let b = {
             use wry::WebViewBuilderExtWindows;
-            let has_valid_ext = std::fs::read_dir(&ext_root_dir)
-                .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.path().join("manifest.json").exists()))
-                .unwrap_or(false);
-            let b = b.with_browser_extensions_enabled(true).with_additional_browser_args(WV2_BROWSER_ARGS);
-            if has_valid_ext { b.with_extensions_path(ext_root_dir.clone()) } else { b }
+            b.with_browser_extensions_enabled(true).with_additional_browser_args(WV2_BROWSER_ARGS)
         };
         #[cfg(target_os = "linux")]
         let b = b.with_transparent(true);
@@ -2058,21 +2188,7 @@ fn main() -> wry::Result<()> {
         {
             use wry::WebViewBuilderExtWindows;
             builder = builder.with_browser_extensions_enabled(true).with_additional_browser_args(WV2_BROWSER_ARGS);
-            if !(private || incognito) || allow_ext_incog_spawn.load(std::sync::atomic::Ordering::Relaxed) {
-                let should_load_ext = ext_loaded_spawn
-                    .lock()
-                    .map(|mut s| s.insert(profile_key.to_string()))
-                    .unwrap_or(false);
-                if should_load_ext {
-                    let ext_dir = profiles_root.parent().unwrap_or(profiles_root).join("extensions");
-                    let has_valid_ext = std::fs::read_dir(&ext_dir)
-                        .map(|rd| rd.flatten().any(|e| e.path().is_dir() && e.path().join("manifest.json").exists()))
-                        .unwrap_or(false);
-                    if has_valid_ext {
-                        builder = builder.with_extensions_path(ext_dir);
-                    }
-                }
-            }
+            let _ = (&ext_loaded_spawn, &allow_ext_incog_spawn);
         }
         if !init_js.is_empty() {
             builder = builder.with_initialization_script(&init_js);
@@ -2559,7 +2675,7 @@ fn main() -> wry::Result<()> {
     let mut cached_display_hz: u32 = detect_display_hz(&window);
     let mut last_anim_w: f64 = init_w;
 
-    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
     sync_chrome_ui(&sidebar, &state, &tab_views, &mod_mgr, &shields, &storage, &mut last_chrome_css, &mut last_sidebar_json, &detected_browsers);
 
     event_loop.run(move |event, _, control_flow| {
@@ -2579,11 +2695,11 @@ fn main() -> wry::Result<()> {
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::ScaleFactorChanged { .. }, .. } => {
                 cached_display_hz = detect_display_hz(&window);
-                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
             }
             Event::WindowEvent { event: WindowEvent::Focused(focused), .. } => {
                 if focused {
@@ -2655,7 +2771,7 @@ fn main() -> wry::Result<()> {
                         if float_zen_anim && !(window_fullscreen || page_fullscreen) {
                             sync_floating_sidebar_only(&window, &sidebar, sidebar_hwnd, current_sb_w, &storage.data.vivaldi);
                         } else {
-                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                         }
                         let _ = sidebar.evaluate_script(&format!(
                             "window.__ZEN_ANIM_FRAME({open_ratio:.4});"
@@ -2685,6 +2801,7 @@ fn main() -> wry::Result<()> {
 
                 match ev {
                     AppEvent::ChromeReady => {
+                        synced_wv2_profiles.insert("shared".to_string());
                         wv2_sync_all_extensions(&sidebar, &storage.data.extensions, &proxy);
                         if let Some(aid) = state.active_tab {
                             if !tab_views.contains_key(&aid) {
@@ -3787,7 +3904,7 @@ fn main() -> wry::Result<()> {
                         let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                         let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                         if state.compact_mode {
-                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                            sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                         }
                         anim_from_w = current_sb_w;
                         anim_to_w = desired_w;
@@ -3807,7 +3924,7 @@ fn main() -> wry::Result<()> {
                             let expanded_sz = if storage.data.vivaldi.tab_position == "top" || storage.data.vivaldi.tab_position == "bottom" { horiz_bar_height(&storage.data.vivaldi) } else { effective_sidebar_width(&storage.data.vivaldi) };
                             let desired_w = if state.compact_mode { COMPACT_HANDLE_WIDTH } else { expanded_sz };
                             if state.compact_mode {
-                                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                                sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                             }
                             anim_from_w = current_sb_w;
                             anim_to_w = desired_w;
@@ -4506,6 +4623,11 @@ fn main() -> wry::Result<()> {
                     AppEvent::PageLoaded { tab_id } => {
                         if let (Some(wv), Some(t)) = (tab_views.get(&tab_id), state.tabs.iter().find(|t| t.id == tab_id)) {
                             wv2_purge_search_engine_cookies(wv, &t.url);
+                            let pkey = profile_key_for(&state, &t.workspace_id);
+                            let allow_this_profile = (!t.private && !state.incognito) || storage.data.prefs.allow_extensions_in_incognito;
+                            if allow_this_profile && synced_wv2_profiles.insert(pkey) {
+                                wv2_sync_all_extensions(wv, &storage.data.extensions, &proxy);
+                            }
                         }
                         let host = if let Some(t) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
                             t.loading = false;
@@ -5758,7 +5880,7 @@ fn main() -> wry::Result<()> {
                         anim_from_w = current_sb_w;
                         anim_to_w = current_sb_w;
                         let fully_collapsed = state.compact_mode && !state.compact_peek;
-                        sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                        sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                         let _ = sidebar.evaluate_script(&format!("window.__ZEN_SET_COMPACT({},{},{});", state.compact_mode, state.compact_peek, fully_collapsed));
                         last_sidebar_json.clear();
                         if let Ok(viv_json) = serde_json::to_string(&storage.data.vivaldi) {
@@ -5875,11 +5997,22 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::OpenGlance { url } => {
                         let clean = normalize_url(&url, &storage.data.search_engine);
+                        let is_ext_glance = clean.starts_with("chrome-extension://")
+                            || clean.starts_with("edge-extension://")
+                            || clean.contains("__statra_ext=");
                         let host = extract_host(&clean);
                         let cfg = storage.shield_for(&host);
-                        let (stripped_url, _) = shields.strip_tracking_params(&clean, &cfg);
-                        let final_url = shields.maybe_upgrade_https(&stripped_url, &cfg);
-                        let pkey = profile_key_for(&state, &state.active_workspace);
+                        let final_url = if is_ext_glance {
+                            clean.clone()
+                        } else {
+                            let (stripped_url, _) = shields.strip_tracking_params(&clean, &cfg);
+                            shields.maybe_upgrade_https(&stripped_url, &cfg)
+                        };
+                        let pkey = if is_ext_glance && !state.incognito && storage.data.prefs.share_extension_account_across_spaces {
+                            "shared".to_string()
+                        } else {
+                            profile_key_for(&state, &state.active_workspace)
+                        };
                         glance_view = None;
                         glance_url = Some(final_url.clone());
                         if let Ok(wv) = spawn_tab_view(
@@ -6133,15 +6266,19 @@ fn main() -> wry::Result<()> {
                                 v.get("options_page")
                                     .and_then(|o| o.as_str())
                                     .or_else(|| v.get("options_ui").and_then(|u| u.get("page")).and_then(|p| p.as_str()))
-                                    .map(|s| s.replace("\\", "/").trim_start_matches('/').to_string())
-                                    .filter(|s| !s.is_empty())
-                            });
+                                    .and_then(|s| clean_and_verify_ext_rel_path(&ex.install_dir, s))
+                            }).or_else(|| find_fallback_ext_html(&ex.install_dir, true));
                             let side_panel_page: Option<String> = manifest_val.as_ref().and_then(|v| {
                                 v.get("side_panel")
                                     .and_then(|sp| sp.get("default_path"))
                                     .and_then(|p| p.as_str())
-                                    .map(|s| s.replace("\\", "/").trim_start_matches('/').to_string())
-                                    .filter(|s| !s.is_empty())
+                                    .and_then(|s| clean_and_verify_ext_rel_path(&ex.install_dir, s))
+                            });
+                            let manifest_popup: Option<String> = manifest_val.as_ref().and_then(|v| {
+                                v.get("action").and_then(|a| a.get("default_popup")).and_then(|p| p.as_str())
+                                    .or_else(|| v.get("browser_action").and_then(|a| a.get("default_popup")).and_then(|p| p.as_str()))
+                                    .or_else(|| v.get("page_action").and_then(|a| a.get("default_popup")).and_then(|p| p.as_str()))
+                                    .and_then(|s| clean_and_verify_ext_rel_path(&ex.install_dir, s))
                             });
                             let native_id = resolve_extension_native_id(&ex);
                             let known_site = || -> Option<String> {
@@ -6155,17 +6292,14 @@ fn main() -> wry::Result<()> {
                                 else if ln.contains("bitwarden") { Some("https://vault.bitwarden.com".into()) }
                                 else { None }
                             };
-                            let pop_raw = if ex.popup_file.is_empty() {
-                                mods::resolve_extension_assets(&ex.install_dir).1
-                            } else {
-                                ex.popup_file.clone()
-                            };
-                            let pop_clean = pop_raw.replace("\\", "/").trim_start_matches('/').to_string();
-                            let popup_page: Option<String> = if !pop_clean.is_empty() {
-                                Some(pop_clean)
-                            } else {
-                                side_panel_page.clone()
-                            };
+                            let popup_page: Option<String> = manifest_popup
+                                .or_else(|| clean_and_verify_ext_rel_path(&ex.install_dir, &ex.popup_file))
+                                .or_else(|| {
+                                    let resolved = mods::resolve_extension_assets(&ex.install_dir).1;
+                                    clean_and_verify_ext_rel_path(&ex.install_dir, &resolved)
+                                })
+                                .or_else(|| side_panel_page.clone())
+                                .or_else(|| find_fallback_ext_html(&ex.install_dir, false));
 
                             let build_native_ext_url = |rel_path: &str| -> Option<String> {
                                 #[cfg(target_os = "windows")]
@@ -6221,10 +6355,11 @@ fn main() -> wry::Result<()> {
                                 .unwrap_or(false);
 
                             if open_in_tab {
-                                // ↗ / Options button: prefer native extension Options page in a real Extension Tab, then homepage/store
-                                let fallback_opt = homepage_url.clone()
+                                // ↗ / Options button: intentionally open extension website or full Options tab
+                                let site_target = homepage_url.clone()
                                     .or_else(known_site)
-                                    .or_else(|| native_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
+                                    .or_else(|| native_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")));
+                                let fallback_opt = site_target.clone()
                                     .or_else(|| options_page.as_deref().and_then(&build_served_url))
                                     .or_else(|| popup_page.as_deref().and_then(&build_served_url));
                                 if let Some(ref opt_rel) = options_page {
@@ -6235,7 +6370,7 @@ fn main() -> wry::Result<()> {
                                             let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
                                         }
                                     } else if !ex.install_dir.is_empty() {
-                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, opt_rel, fallback_opt, &proxy);
+                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, opt_rel, true, fallback_opt, &proxy);
                                     } else if let Some(fb) = fallback_opt {
                                         let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
                                     }
@@ -6245,7 +6380,8 @@ fn main() -> wry::Result<()> {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }
                             } else {
-                                // Extension click: ensure loaded in WebView2 FIRST, then open REAL chrome-extension://<id>/<popup> tab!
+                                // Row click: open floating Zen/Chrome-style extension popup over the current website!
+                                // Only falls back to extension website if the extension truly has no popup/options UI.
                                 let preferred_rel = popup_page.clone().or_else(|| options_page.clone());
                                 let fallback_pop = popup_page.as_deref().and_then(&build_served_url)
                                     .or_else(|| options_page.as_deref().and_then(&build_served_url))
@@ -6255,16 +6391,17 @@ fn main() -> wry::Result<()> {
                                 if let Some(ref rel) = preferred_rel {
                                     if is_confirmed_loaded {
                                         if let Some(u) = build_native_ext_url(rel) {
-                                            let _ = proxy.send_event(AppEvent::NewTab { url: u, private: false });
+                                            let _ = proxy.send_event(AppEvent::OpenGlance { url: u });
                                         } else if let Some(fb) = fallback_pop {
-                                            let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
+                                            let _ = proxy.send_event(AppEvent::OpenGlance { url: fb });
                                         }
                                     } else if !ex.install_dir.is_empty() {
-                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, rel, fallback_pop, &proxy);
+                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, rel, false, fallback_pop, &proxy);
                                     } else if let Some(fb) = fallback_pop {
-                                        let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
+                                        let _ = proxy.send_event(AppEvent::OpenGlance { url: fb });
                                     }
                                 } else if let Some(fb) = fallback_pop {
+                                    // No popup/options interface exists -> open extension's website in a tab
                                     let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
@@ -6623,7 +6760,7 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     enforce_memory_budget(&mut state, &mut tab_views, &storage.data.vivaldi);
-                    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
+                    sync_layout_width(&window, &sidebar, sidebar_hwnd, &state, &tab_views, &glance_view, glance_url.as_deref().map(|u| u.starts_with("chrome-extension://") || u.starts_with("edge-extension://") || u.contains("__statra_ext=")).unwrap_or(false), current_sb_w, &storage.data.vivaldi, window_fullscreen || page_fullscreen);
                     if let Some(gv) = &glance_view {
                         let _ = gv.focus();
                     } else if let Some(aid) = state.active_tab {
@@ -6659,12 +6796,21 @@ fn make_rect(x: f64, y: f64, w: f64, h: f64, scale: f64) -> Rect {
     }
 }
 
-fn position_glance(size: LogicalSize<f64>, scale: f64, content_x: f64, content_y: f64, content_w: f64, content_h: f64, glance_view: &Option<WebView>) {
+fn position_glance(size: LogicalSize<f64>, scale: f64, content_x: f64, content_y: f64, content_w: f64, content_h: f64, glance_view: &Option<WebView>, is_ext_popup: bool) {
     if let Some(gv) = glance_view {
-        let gw = (content_w * 0.82).clamp(360.0, content_w - 32.0);
-        let gh = (content_h * 0.80).clamp(280.0, content_h - 68.0);
-        let gx = content_x + ((content_w - gw) / 2.0).max(16.0);
-        let gy = content_y + ((content_h - gh) / 2.0).max(52.0).min(size.height - gh - 12.0);
+        let (gx, gy, gw, gh) = if is_ext_popup {
+            let w = 390.0_f64.min((content_w - 24.0).max(320.0));
+            let h = 580.0_f64.min((content_h - 60.0).max(340.0));
+            let x = content_x + 12.0;
+            let y = (content_y + 46.0).min((size.height - h - 12.0).max(12.0));
+            (x, y, w, h)
+        } else {
+            let w = (content_w * 0.82).clamp(360.0, content_w - 32.0);
+            let h = (content_h * 0.80).clamp(280.0, content_h - 68.0);
+            let x = content_x + ((content_w - w) / 2.0).max(16.0);
+            let y = content_y + ((content_h - h) / 2.0).max(52.0).min(size.height - h - 12.0);
+            (x, y, w, h)
+        };
         let _ = gv.set_visible(true);
         let _ = gv.set_bounds(make_rect(gx, gy, gw, gh, scale));
     }
@@ -6774,6 +6920,7 @@ fn sync_layout_width(
     state: &BrowserState,
     tab_views: &HashMap<u64, WebView>,
     glance_view: &Option<WebView>,
+    glance_is_ext: bool,
     sb_w: f64,
     vivaldi: &VivaldiConfig,
     is_fullscreen: bool,
@@ -6822,7 +6969,7 @@ fn sync_layout_width(
             use tao::platform::unix::WindowExtUnix;
             window.gtk_window().queue_draw();
         }
-        position_glance(size, scale, 0.0, 0.0, content_w, content_h, glance_view);
+        position_glance(size, scale, 0.0, 0.0, content_w, content_h, glance_view, glance_is_ext);
         return;
     }
 
@@ -6877,7 +7024,7 @@ fn sync_layout_width(
         if float_zen {
             edge_ram::raise_child_hwnd(sidebar_hwnd);
         }
-        position_glance(size, scale, 0.0, content_y, content_w, content_h, glance_view);
+        position_glance(size, scale, 0.0, content_y, content_w, content_h, glance_view, glance_is_ext);
         return;
     }
 
@@ -6928,7 +7075,7 @@ fn sync_layout_width(
     if float_zen {
         edge_ram::raise_child_hwnd(sidebar_hwnd);
     }
-    position_glance(size, scale, content_x, 0.0, content_w, size.height, glance_view);
+    position_glance(size, scale, content_x, 0.0, content_w, size.height, glance_view, glance_is_ext);
 }
 
 

@@ -3627,6 +3627,27 @@
           background: rgba(12, 14, 22, 0.35);
           animation: __glanceCardPop 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
+        #__zen_glance_backdrop.__glance_ext_mode {
+          background: rgba(0, 0, 0, 0.14) !important;
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+          align-items: flex-start !important;
+        }
+        #__zen_glance_backdrop.__glance_ext_mode #__zen_glance_bar {
+          margin-top: 8px; margin-left: 12px; width: 390px; box-sizing: border-box;
+          justify-content: space-between; border-radius: 12px 12px 0 0;
+          padding: 7px 10px 7px 12px;
+        }
+        #__zen_glance_backdrop.__glance_ext_mode #__zen_glance_url {
+          max-width: 210px;
+        }
+        #__zen_glance_backdrop.__glance_ext_mode #__zen_glance_frame {
+          top: 46px; left: 12px; right: auto; bottom: auto;
+          width: 390px; height: min(580px, calc(100vh - 60px));
+          border-radius: 0 0 14px 14px;
+          background: rgba(16, 18, 26, 0.96);
+          box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.12);
+        }
       `;
       (document.head || document.documentElement).appendChild(st);
     }
@@ -3659,6 +3680,8 @@
       document.documentElement.appendChild(bd);
     }
     bd.classList.remove('__glance_closing');
+    const isExtPop = typeof url === 'string' && (url.startsWith('chrome-extension://') || url.startsWith('edge-extension://') || url.includes('__statra_ext='));
+    bd.classList.toggle('__glance_ext_mode', isExtPop);
     const sp = document.getElementById('__zen_glance_url');
     if (sp) {
       const info = formatGlanceUrl(url || '');

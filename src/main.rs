@@ -209,6 +209,14 @@ enum AppEvent {
     PageLoaded { tab_id: u64 },
     DownloadStarted { #[serde(default)] tab_id: u64, filename: String, url: String, path: String },
     DownloadCompleted { #[serde(default)] tab_id: u64, url: String, success: bool },
+    DownloadProgress {
+        url: String,
+        downloaded_bytes: u64,
+        total_bytes: u64,
+        speed_bps: u64,
+        eta_secs: u64,
+        method: String,
+    },
     PauseDownload { url: String },
     ResumeDownload { url: String },
     CancelDownload { url: String },
@@ -759,6 +767,96 @@ fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) ->
 
     let _ = std::fs::remove_file(out_path);
     false
+}
+
+fn probe_remote_content_length(url: &str) -> u64 {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return 0;
+    }
+    const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.55 Safari/537.36";
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-s", "-I", "-L", "--max-time", "6", "--max-redirs", "6", "-A", CHROME_UA, url]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let Ok(out) = cmd.output() else { return 0; };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut len: u64 = 0;
+    for line in text.lines() {
+        let low = line.trim().to_ascii_lowercase();
+        if let Some(rest) = low.strip_prefix("content-length:") {
+            if let Ok(v) = rest.trim().parse::<u64>() {
+                if v > 0 {
+                    len = v;
+                }
+            }
+        }
+    }
+    len
+}
+
+fn spawn_download_monitor(
+    url: String,
+    path: String,
+    method: String,
+    proxy: EventLoopProxy<AppEvent>,
+    stop_flag: Arc<std::sync::atomic::AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let total_bytes = probe_remote_content_length(&url);
+        let p_main = std::path::PathBuf::from(&path);
+        let p_cr = std::path::PathBuf::from(format!("{path}.crdownload"));
+        let p_part = std::path::PathBuf::from(format!("{path}.part"));
+        let mut last_bytes: u64 = 0;
+        let mut last_t = Instant::now();
+        let mut ewma_bps: u64 = 0;
+
+        for _ in 0..4000 {
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(450));
+            if stop_flag.load(Ordering::Relaxed) {
+                break;
+            }
+            let sz_main = std::fs::metadata(&p_main).map(|m| m.len()).unwrap_or(0);
+            let sz_cr = std::fs::metadata(&p_cr).map(|m| m.len()).unwrap_or(0);
+            let sz_part = std::fs::metadata(&p_part).map(|m| m.len()).unwrap_or(0);
+            let cur_bytes = sz_main.max(sz_cr).max(sz_part);
+            let now = Instant::now();
+            let dt = now.duration_since(last_t).as_secs_f64().max(0.1);
+            if cur_bytes >= last_bytes {
+                let delta = cur_bytes - last_bytes;
+                let inst_bps = (delta as f64 / dt) as u64;
+                ewma_bps = if ewma_bps == 0 {
+                    inst_bps
+                } else {
+                    (ewma_bps * 6 + inst_bps * 4) / 10
+                };
+            }
+            last_bytes = cur_bytes;
+            last_t = now;
+
+            let eff_total = if total_bytes >= cur_bytes { total_bytes } else { 0 };
+            let remaining = eff_total.saturating_sub(cur_bytes);
+            let eta_secs = if eff_total > cur_bytes && ewma_bps > 0 {
+                remaining / ewma_bps
+            } else {
+                0
+            };
+
+            let _ = proxy.send_event(AppEvent::DownloadProgress {
+                url: url.clone(),
+                downloaded_bytes: cur_bytes,
+                total_bytes: eff_total,
+                speed_bps: ewma_bps,
+                eta_secs,
+                method: method.clone(),
+            });
+        }
+    });
 }
 
 
@@ -1360,6 +1458,7 @@ fn main() -> wry::Result<()> {
     let mut win_ctrl_down = false;
     let mut pending_dl_close: HashMap<String, u64> = HashMap::new();
     let mut pending_dl_close_tabs: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut dl_monitors: HashMap<String, Arc<std::sync::atomic::AtomicBool>> = HashMap::new();
     let mut download_only_tabs: std::collections::HashSet<u64> = std::collections::HashSet::new();
     let mut last_close_tab_at = Instant::now() - Duration::from_secs(5);
     let mut last_reopen_tab_at = Instant::now() - Duration::from_secs(5);
@@ -1661,11 +1760,27 @@ fn main() -> wry::Result<()> {
             .with_download_completed_handler(move |url, _path, success| {
                 let _ = dl_done_proxy.send_event(AppEvent::DownloadCompleted { tab_id, url, success });
             })
+            .with_navigation_handler({
+                let nav_proxy = spawn_proxy.clone();
+                let shield_nav_on = eff_shield.enabled && eff_shield.block_ads_trackers;
+                move |nav_url| {
+                    if shield_nav_on && shields::is_blocked_popup_or_ad_url(&nav_url) {
+                        let _ = nav_proxy.send_event(AppEvent::ShieldBlocked { tab_id });
+                        return false;
+                    }
+                    true
+                }
+            })
             .with_new_window_req_handler({
                 let nw_proxy = spawn_proxy.clone();
+                let shield_nw_on = eff_shield.enabled && eff_shield.block_ads_trackers;
                 move |req_url, _features| {
                     if req_url.starts_with("chrome-extension://") || req_url.starts_with("edge-extension://") {
                         let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                        return wry::NewWindowResponse::Deny;
+                    }
+                    if shield_nw_on && shields::is_blocked_popup_or_ad_url(&req_url) {
+                        let _ = nw_proxy.send_event(AppEvent::ShieldBlocked { tab_id });
                         return wry::NewWindowResponse::Deny;
                     }
                     if req_url.starts_with("http://") || req_url.starts_with("https://") {
@@ -4022,7 +4137,31 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                         }
-                        storage.downloads.insert(0, DownloadItem { filename, url, path, status: "Downloading...".into() });
+                        let method_str = if path.to_ascii_lowercase().ends_with(".crx")
+                            || path.to_ascii_lowercase().ends_with(".xpi")
+                            || path.to_ascii_lowercase().ends_with(".user.js")
+                        {
+                            "Extension Auto-Install".to_string()
+                        } else {
+                            "WebView2 Stream".to_string()
+                        };
+                        if let Some(old_flag) = dl_monitors.remove(&url) {
+                            old_flag.store(true, Ordering::Relaxed);
+                        }
+                        let mon_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        dl_monitors.insert(url.clone(), mon_stop.clone());
+                        spawn_download_monitor(url.clone(), path.clone(), method_str.clone(), proxy.clone(), mon_stop);
+                        storage.downloads.insert(0, DownloadItem {
+                            filename,
+                            url,
+                            path,
+                            status: "Downloading...".into(),
+                            downloaded_bytes: 0,
+                            total_bytes: 0,
+                            speed_bps: 0,
+                            eta_secs: 0,
+                            method: method_str,
+                        });
                         storage.save_downloads();
                         let _ = sidebar.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({dl_info});"));
                         if let Some(aid) = state.active_tab {
@@ -4031,7 +4170,44 @@ fn main() -> wry::Result<()> {
                             }
                         }
                     }
+                    AppEvent::DownloadProgress { url, downloaded_bytes, total_bytes, speed_bps, eta_secs, method } => {
+                        let mut live_payload: Option<serde_json::Value> = None;
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            if d.status.contains("Downloading") || d.status.contains("Retrying") {
+                                d.downloaded_bytes = downloaded_bytes;
+                                if total_bytes > 0 {
+                                    d.total_bytes = total_bytes;
+                                }
+                                d.speed_bps = speed_bps;
+                                d.eta_secs = eta_secs;
+                                if !method.is_empty() {
+                                    d.method = method.clone();
+                                }
+                                live_payload = Some(serde_json::json!({
+                                    "state": "downloading",
+                                    "url": d.url,
+                                    "filename": d.filename,
+                                    "status": d.status,
+                                    "downloaded_bytes": d.downloaded_bytes,
+                                    "total_bytes": d.total_bytes,
+                                    "speed_bps": d.speed_bps,
+                                    "eta_secs": d.eta_secs,
+                                    "method": d.method,
+                                }));
+                            }
+                        }
+                        if let Some(payload) = live_payload {
+                            let _ = sidebar.evaluate_script(&format!(
+                                "window.__STATRA_DL_PROGRESS && window.__STATRA_DL_PROGRESS({payload});"
+                            ));
+                        }
+                        needs_layout = false;
+                        needs_full_ui = false;
+                    }
                     AppEvent::DownloadCompleted { tab_id, url, success } => {
+                        if let Some(flag) = dl_monitors.remove(&url) {
+                            flag.store(true, Ordering::Relaxed);
+                        }
                         let dl_tab_to_close = if tab_id != 0 && pending_dl_close_tabs.remove(&tab_id) {
                             pending_dl_close.remove(&url);
                             Some(tab_id)
@@ -4081,6 +4257,12 @@ fn main() -> wry::Result<()> {
                             let is_ext = low.ends_with(".crx") || low.ends_with(".xpi") || low.ends_with(".user.js");
                             if success {
                                 d.status = "Completed".into();
+                                if let Ok(meta) = std::fs::metadata(&d.path) {
+                                    d.downloaded_bytes = meta.len();
+                                    d.total_bytes = meta.len().max(d.total_bytes);
+                                }
+                                d.speed_bps = 0;
+                                d.eta_secs = 0;
                                 if is_ext {
                                     auto_ext_path = Some(d.path.clone());
                                 }
@@ -4123,9 +4305,14 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::PauseDownload { url } => {
+                        if let Some(flag) = dl_monitors.remove(&url) {
+                            flag.store(true, Ordering::Relaxed);
+                        }
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
                             if d.status.contains("Downloading") || d.status.contains("Retrying") {
                                 d.status = "Paused".into();
+                                d.speed_bps = 0;
+                                d.eta_secs = 0;
                             }
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
@@ -4154,10 +4341,15 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::CancelDownload { url } => {
+                        if let Some(flag) = dl_monitors.remove(&url) {
+                            flag.store(true, Ordering::Relaxed);
+                        }
                         let mut cancel_name = String::from("Download");
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
                             cancel_name = d.filename.clone();
                             d.status = "Canceled".into();
+                            d.speed_bps = 0;
+                            d.eta_secs = 0;
                         }
                         if let Some(dl_tab_id) = pending_dl_close.remove(&url) {
                             pending_dl_close_tabs.remove(&dl_tab_id);
@@ -4184,14 +4376,31 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::RustFallbackDownload { url, filename, path, auto_install } => {
                         state.downloading_active = true;
+                        let fb_method = if auto_install {
+                            "Extension Auto-Install".to_string()
+                        } else {
+                            "Rust Direct (curl)".to_string()
+                        };
+                        if let Some(old_flag) = dl_monitors.remove(&url) {
+                            old_flag.store(true, Ordering::Relaxed);
+                        }
+                        let mon_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                        dl_monitors.insert(url.clone(), mon_stop.clone());
+                        spawn_download_monitor(url.clone(), path.clone(), fb_method.clone(), proxy.clone(), mon_stop);
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
                             d.status = "Downloading (Fallback)...".into();
+                            d.method = fb_method;
                         } else {
                             storage.downloads.insert(0, DownloadItem {
                                 filename: filename.clone(),
                                 url: url.clone(),
                                 path: path.clone(),
                                 status: "Downloading (Fallback)...".into(),
+                                downloaded_bytes: 0,
+                                total_bytes: 0,
+                                speed_bps: 0,
+                                eta_secs: 0,
+                                method: fb_method,
                             });
                         }
                         let fb_info = serde_json::json!({ "state": "downloading", "filename": filename, "path": path });
@@ -4227,8 +4436,19 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::FallbackDownloadDone { url, path, filename, success, auto_install } => {
+                        if let Some(flag) = dl_monitors.remove(&url) {
+                            flag.store(true, Ordering::Relaxed);
+                        }
                         if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
                             d.status = if success { "Completed".into() } else { "Failed".into() };
+                            if success {
+                                if let Ok(meta) = std::fs::metadata(&d.path) {
+                                    d.downloaded_bytes = meta.len();
+                                    d.total_bytes = meta.len().max(d.total_bytes);
+                                }
+                            }
+                            d.speed_bps = 0;
+                            d.eta_secs = 0;
                         }
                         state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
                         storage.save_downloads();
@@ -5308,11 +5528,17 @@ fn main() -> wry::Result<()> {
                             disk_files.sort_by(|a, b| b.0.cmp(&a.0));
                             for (_, fname, fpath) in disk_files.into_iter().take(15) {
                                 if !combined.iter().any(|d| d.path.eq_ignore_ascii_case(&fpath) || d.filename.eq_ignore_ascii_case(&fname)) {
+                                    let disk_sz = std::fs::metadata(&fpath).map(|m| m.len()).unwrap_or(0);
                                     combined.push(DownloadItem {
                                         filename: fname,
                                         url: String::new(),
                                         path: fpath,
                                         status: "In Downloads".into(),
+                                        downloaded_bytes: disk_sz,
+                                        total_bytes: disk_sz,
+                                        speed_bps: 0,
+                                        eta_secs: 0,
+                                        method: "Local File".into(),
                                     });
                                 }
                             }
@@ -5598,11 +5824,17 @@ fn main() -> wry::Result<()> {
                         let out_path = dl_dir.join(&fname);
                         let ok = std::fs::write(&out_path, content).is_ok();
                         if ok {
+                            let exp_sz = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
                             storage.downloads.insert(0, DownloadItem {
                                 filename: fname.clone(),
                                 url: format!("statra://export/{kind}"),
                                 path: out_path.to_string_lossy().to_string(),
                                 status: "Completed".into(),
+                                downloaded_bytes: exp_sz,
+                                total_bytes: exp_sz,
+                                speed_bps: 0,
+                                eta_secs: 0,
+                                method: "Statra Export".into(),
                             });
                             let _ = sidebar.evaluate_script("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM();");
                             if let Some(aid) = state.active_tab {

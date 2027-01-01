@@ -35,6 +35,16 @@ pub struct DownloadItem {
     pub url: String,
     pub path: String,
     pub status: String,
+    #[serde(default)]
+    pub downloaded_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
+    #[serde(default)]
+    pub speed_bps: u64,
+    #[serde(default)]
+    pub eta_secs: u64,
+    #[serde(default)]
+    pub method: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

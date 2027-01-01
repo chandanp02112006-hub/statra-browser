@@ -178,6 +178,86 @@ const BUILTIN_RULES: &[&str] = &[
     "||maxmind.com/js/device.js^",
     "||iovation.com^",
     "||h.online-metrix.net^",
+    // --- Pop-under / Torrent / Casino / Push-Spam / VPN Affiliate Networks ---
+    "||popads.net^",
+    "||popcash.net^",
+    "||propellerads.com^",
+    "||propu.sh^",
+    "||monetag.com^",
+    "||adsterra.com^",
+    "||highperformanceformat.com^",
+    "||effectivegatecpm.com^",
+    "||hilltopads.net^",
+    "||exoclick.com^",
+    "||exosrv.com^",
+    "||realsrv.com^",
+    "||juicyads.com^",
+    "||trafficjunky.net^",
+    "||trafficfactory.biz^",
+    "||adcash.com^",
+    "||acscdn.com^",
+    "||onclickads.net^",
+    "||onclickalgo.com^",
+    "||onclickperformance.com^",
+    "||pushame.com^",
+    "||pushwelcome.com^",
+    "||notix.io^",
+    "||alwingulla.com^",
+    "||esball.eu^",
+    "||mgid.com^",
+    "||revcontent.com^",
+    "||adskeeper.com^",
+    "||a-ads.com^",
+    "||coinzilla.com^",
+    "||bitmedia.io^",
+    "||admaven.com^",
+    "||ad-maven.com^",
+    "||ero-advertising.com^",
+    "||plugrush.com^",
+    "||tsyndicate.com^",
+    "||magsrv.com^",
+    "||go.nordvpn.net^",
+    "||go.surfshark.net^",
+    "||go.expressvpn.com^",
+    // --- Non-AI Search Engine Ads & Trackers ---
+    "||googleadservices.com^",
+    "||googlesyndication.com^",
+    "||doubleclick.net^",
+    "||adservice.google.com^",
+    "||bing.com/aclick^",
+    "||bing.com/fd/ls/GLinkPing.aspx^",
+    "||r.bing.com^",
+    "||improving.duckduckgo.com^",
+    "||duckduckgo.com/t/^",
+    "||geo.yahoo.com^",
+    "||udc.yahoo.com^",
+    "||mc.yandex.ru^",
+    "||ads.brave.com^",
+    // --- AI Search Engine Trackers & Telemetry ---
+    "||r.perplexity.ai^",
+    "||api.segment.io^",
+    "||cdn.segment.com^",
+    "||cdn.rudderlabs.com^",
+    "||us.i.posthog.com^",
+    "||eu.i.posthog.com^",
+    "||app.posthog.com^",
+    "||statsigapi.net^",
+    "||featuregates.org^",
+    "||browser-intake-datadoghq.com^",
+    "||rum.browser-intake-datadoghq.com^",
+    "||ab.chatgpt.com^",
+    "||ingest.sentry.io^",
+    "||browser.events.data.msn.com^",
+    "||events.data.microsoft.com^",
+    "||self.events.data.microsoft.com^",
+    "||clarity.ms^",
+    "||mixpanel.com^",
+    "||amplitude.com^",
+    "||heapanalytics.com^",
+    "||fullstory.com^",
+    "||logrocket.io^",
+    "||telemetry.kagi.com^",
+    "||analytics.you.com^",
 ];
 
 /// Host / URL-substring patterns intercepted in JS (`fetch`, `XHR`, `sendBeacon`, `Image`, `<script>`).
@@ -347,6 +427,102 @@ const BLOCKED_HOSTS_JS: &[&str] = &[
     "maxmind.com/js/device.js",
     "iovation.com",
     "h.online-metrix.net",
+    // Pop-under / Torrent / Casino / Push-Spam / VPN Affiliate Networks
+    "popads.net",
+    "popcash.net",
+    "propellerads.com",
+    "propu.sh",
+    "monetag.com",
+    "adsterra.com",
+    "highperformanceformat.com",
+    "effectivegatecpm.com",
+    "hilltopads.net",
+    "exoclick.com",
+    "exosrv.com",
+    "realsrv.com",
+    "juicyads.com",
+    "trafficjunky.net",
+    "trafficfactory.biz",
+    "adcash.com",
+    "acscdn.com",
+    "onclickads.net",
+    "onclickalgo.com",
+    "onclickperformance.com",
+    "pushame.com",
+    "pushwelcome.com",
+    "notix.io",
+    "alwingulla.com",
+    "esball.eu",
+    "esball.",
+    "1xbet.",
+    "mostbet.",
+    "melbet.",
+    "betwinner.",
+    "mgid.com",
+    "revcontent.com",
+    "adskeeper.com",
+    "a-ads.com",
+    "coinzilla.com",
+    "bitmedia.io",
+    "admaven.com",
+    "ad-maven.com",
+    "ero-advertising.com",
+    "plugrush.com",
+    "tsyndicate.com",
+    "magsrv.com",
+    "go.nordvpn.net",
+    "go.surfshark.net",
+    "go.expressvpn.com",
+    "nordvpn.com/special",
+    "privateinternetaccess.com/offer",
+    "cyberghostvpn.com/offer",
+    // Non-AI Search Engine Ads & Trackers
+    "googleadservices.com",
+    "googlesyndication.com",
+    "doubleclick.net",
+    "adservice.google.",
+    "google.com/pagead/",
+    "google.com/aclk",
+    "google.com/csi",
+    "bing.com/aclick",
+    "bing.com/fd/ls/glinkping",
+    "bing.com/th?id=oad",
+    "r.bing.com",
+    "improving.duckduckgo.com",
+    "duckduckgo.com/t/",
+    "yahoo.com/p.gif",
+    "geo.yahoo.com",
+    "udc.yahoo.com",
+    "search.yahoo.com/yhs/",
+    "yandex.ru/clck/",
+    "mc.yandex.ru",
+    "ads.brave.com",
+    // AI Search Engine Trackers & Telemetry (Perplexity, ChatGPT, Copilot, You, Kagi, Phind)
+    "r.perplexity.ai",
+    "api.segment.io",
+    "cdn.segment.com",
+    "cdn.rudderlabs.com",
+    "us.i.posthog.com",
+    "eu.i.posthog.com",
+    "app.posthog.com",
+    "statsigapi.net",
+    "featuregates.org",
+    "browser-intake-datadoghq.com",
+    "rum.browser-intake-datadoghq.com",
+    "ab.chatgpt.com",
+    "ingest.sentry.io",
+    "browser.events.data.msn.com",
+    "events.data.microsoft.com",
+    "self.events.data.microsoft.com",
+    "clarity.ms",
+    "mixpanel.com",
+    "amplitude.com",
+    "heapanalytics.com",
+    "fullstory.com",
+    "logrocket.io",
+    "telemetry.kagi.com",
+    "analytics.you.com",
+    "plausible.io/api/event",
 ];
 
 /// Critical infrastructure that must NEVER be blocked so logins, CAPTCHAs, CDNs,
@@ -372,6 +548,10 @@ const SAFE_ALLOWLIST_JS: &[&str] = &[
     "googlevideo.com",
     "ytimg.com",
     "ggpht.com",
+    "returnyoutubedislikeapi.com",
+    "youtube.com/api/stats/atr",
+    "youtube.com/api/stats/qoe",
+    "youtube.com/ptracking",
 ];
 
 /// Global ClearURLs / Brave query-string tracking parameters stripped on navigation.
@@ -387,6 +567,7 @@ const GLOBAL_TRACKING_PARAMS: &[&str] = &[
     "pk_campaign", "pk_kwd", "pk_source", "pk_medium", "pk_content",
     "mtm_campaign", "mtm_source", "mtm_medium", "mtm_kwd", "mtm_content",
     "__twitter_impression", "s_cid", "cmpid", "ncid", "sr_share", "wprov",
+    "srsltid", "copilot", "showconv", "ref_campaign", "ai_ref",
 ];
 
 /// Search-engine specific tracking parameters (only stripped on Google / Bing hosts).
@@ -407,8 +588,24 @@ const COSMETIC_AD_CSS: &str = r#"
 [id*="google_ads"], [class*="ad-container"], [class*="ad-banner"], [class*="sponsored-ad"],
 .ytp-ad-overlay-container, .ytp-ad-message-container, ytd-ad-slot-renderer,
 ytd-promoted-sparkles-web-renderer, #masthead-ad, ytd-banner-promo-renderer,
-iframe[src*="doubleclick"], iframe[src*="googlesyndication"], ins.adsbygoogle {
+iframe[src*="doubleclick"], iframe[src*="googlesyndication"], ins.adsbygoogle,
+iframe[src*="exoclick"], iframe[src*="exosrv"], iframe[src*="realsrv"],
+iframe[src*="popads"], iframe[src*="adsterra"], iframe[src*="propeller"],
+iframe[src*="trafficjunky"], iframe[src*="juicyads"], iframe[src*="mgid"],
+iframe[src*="magsrv"], iframe[src*="a-ads"], iframe[src*="esball"],
+#tads, #tadsb, #bottomads, #tvcap, [data-text-ad], .commercial-unit-desktop-top,
+.commercial-unit-desktop-rhs, .cu-container, .pla-unit, #topstuff .ads-ad,
+#b_results li.b_ad, .b_ad, .b_adTop, .b_adBottom, .b_adLastChild, .sb_add, .b_adSlug,
+#b_notificationContainer, .b_bingAppPromo, .b_edgePromo, .b_prom,
+.results--ads, #ads, [data-testid="ad"], .badge--ad,
+.js-onboarding, .js-badge-link, .ddg-extension-hide, [class*="atb-banner"],
+.dd.algo.Ad, .compTitle .ad-domain, [data-type="ad"],
+[id*="push-toast"], [class*="push-toast"], [class*="notix-"], [id*="notix-"],
+a[href*="esball"], a[href*="1xbet"], a[href*="go.nordvpn.net"], a[href*="go.surfshark.net"],
+a[href*="go.expressvpn.com"], a[href*="privateinternetaccess.com/offer"] {
   display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 "#;
 
@@ -992,10 +1189,83 @@ impl ShieldsEngine {
       return origSend.apply(this, arguments);
     }};
 
-    // Continuous DOM Sponsored-card scrubber + YouTube video ad instant skipper
+    // Inject cosmetic ad & upsell CSS immediately at document-start so ads never flash
+    try {{ addCss({ad_css}); }} catch (_) {{}}
+
+    // Intercept <iframe> src, Element.setAttribute, window.open pop-unders, and fake Notification spam
+    try {{
+      const ifrDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+      if (ifrDesc && ifrDesc.set) {{
+        Object.defineProperty(HTMLIFrameElement.prototype, 'src', {{
+          set(v) {{
+            if (isBlockedUrl(String(v))) {{ notifyBlocked(); return; }}
+            return ifrDesc.set.call(this, v);
+          }},
+          get: ifrDesc.get,
+          configurable: true
+        }});
+      }}
+      const origSetAttr = Element.prototype.setAttribute;
+      Element.prototype.setAttribute = function(name, value) {{
+        const ln = String(name || '').toLowerCase();
+        if ((ln === 'src' || ln === 'data-src') && (this.tagName === 'SCRIPT' || this.tagName === 'IFRAME' || this.tagName === 'IMG')) {{
+          if (isBlockedUrl(String(value))) {{ notifyBlocked(); return; }}
+        }}
+        return origSetAttr.apply(this, arguments);
+      }};
+      const origOpenWin = window.open;
+      window.open = function(url) {{
+        const u = String(url || '');
+        const lowU = u.toLowerCase();
+        const isPopAd = isBlockedUrl(u)
+          || /(esball|1xbet|mostbet|melbet|betwinner|popads|popcash|propeller|monetag|adsterra|exoclick|onclick|casino|free.?spins|welcome.?bonus|vpn.?offer)/i.test(lowU);
+        const noUserAct = navigator.userActivation && !navigator.userActivation.isActive;
+        if (isPopAd || (noUserAct && u && !lowU.startsWith('about:'))) {{
+          notifyBlocked();
+          return null;
+        }}
+        return origOpenWin.apply(this, arguments);
+      }};
+      if (typeof window.Notification !== 'undefined') {{
+        try {{
+          Object.defineProperty(Notification, 'permission', {{ get: () => 'denied', configurable: true }});
+          Notification.requestPermission = () => Promise.resolve('denied');
+        }} catch (_) {{}}
+      }}
+    }} catch (_) {{}}
+
+    // Document-start node interceptor: kill blocked scripts/iframes/images before they execute
+    try {{
+      const preMo = new MutationObserver(muts => {{
+        for (let i = 0; i < muts.length; i++) {{
+          const added = muts[i].addedNodes;
+          for (let j = 0; j < added.length; j++) {{
+            const n = added[j];
+            if (!n || n.nodeType !== 1) continue;
+            const tag = n.tagName;
+            if (tag === 'SCRIPT' || tag === 'IFRAME' || tag === 'IMG') {{
+              const s = n.getAttribute && (n.getAttribute('src') || n.getAttribute('data-src')) || '';
+              if (s && isBlockedUrl(s)) {{
+                if (tag === 'SCRIPT') n.type = 'javascript/blocked';
+                try {{ n.remove(); }} catch (_) {{}}
+                notifyBlocked();
+              }}
+            }}
+          }}
+        }}
+      }});
+      preMo.observe(document.documentElement, {{ childList: true, subtree: true }});
+    }} catch (_) {{}}
+
+    const SEARCH_ENGINE_RE = /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|search\.brave\.com|startpage\.com|ecosia\.org|yandex\.[a-z]+|perplexity\.ai|chatgpt\.com|copilot\.microsoft\.com|you\.com|phind\.com|kagi\.com)$/i;
+    const BROWSER_UPSELL_RE = /(switch to chrome|try microsoft edge|download chrome|download edge|download brave|download opera|download firefox|download duckduckgo|make (google|bing|duckduckgo|yahoo|brave|ecosia|yandex) your default|set as (your )?default (browser|search)|add .+ to (chrome|edge)|install the .+ extension|get the (chrome|edge|bing|google|duckduckgo|perplexity|chatgpt) app|browse faster with|try the new .+ browser|try chrome|stay signed out|download desktop app)/i;
+    const CASINO_PUSH_RE = /(welcome bonus|casino bonus|free 250|free spins|claim bonus|via web app|sign up and claim|esball|1xbet|bet now|claim your bonus|deposit bonus)/i;
+    const VPN_BANNER_RE = /(get a vpn now|hide my ip|hide your ip|stop isps and hackers|torrenting without a vpn|torrent anonymously|your ip is exposed|download anonymously|hide your ip now|isps and hackers from tracking)/i;
+
+    // Continuous DOM Sponsored-card + Search Upsell + Casino/Push-Toast + VPN Banner + Click-Trap Scrubber
     function scrubSponsored() {{
       try {{
-        const adSel = 'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-search-pyv-renderer, ad-avatar-lockup-view-model, #tads, #bottomads, [data-text-ad], shreddit-ad-post';
+        const adSel = 'ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-promoted-video-renderer, ytd-display-ad-renderer, ytd-search-pyv-renderer, ad-avatar-lockup-view-model, #tads, #tadsb, #bottomads, #tvcap, [data-text-ad], .b_ad, .b_adTop, .b_adBottom, .results--ads, [data-testid="ad"], .dd.algo.Ad, shreddit-ad-post, ins.adsbygoogle';
         document.querySelectorAll(adSel).forEach(el => {{
           if (el.dataset.zenAdRemoved) return;
           el.dataset.zenAdRemoved = '1';
@@ -1005,7 +1275,9 @@ impl ShieldsEngine {
           notifyBlocked();
         }});
 
-        const host = location.hostname || '';
+        const host = (location.hostname || '').toLowerCase();
+
+        // 1. YouTube sponsored cards & video ad auto-skipper
         if (host.includes('youtube.com')) {{
           const cards = document.querySelectorAll('ytd-video-renderer:not([data-zen-checked]), ytd-rich-item-renderer:not([data-zen-checked]), ytd-compact-video-renderer:not([data-zen-checked]), yt-lockup-view-model:not([data-zen-checked])');
           for (let i = 0; i < cards.length; i++) {{
@@ -1031,6 +1303,99 @@ impl ShieldsEngine {
             if (skip) {{ skip.click(); notifyBlocked(); }}
           }}
         }}
+
+        // 2. Search-Engine Ads + Browser/Search Download Upsell Removal (AI & Non-AI Search Engines)
+        if (SEARCH_ENGINE_RE.test(host)) {{
+          const promoCandidates = document.querySelectorAll('div[role="dialog"], [role="banner"], [class*="promo"], [id*="promo"], [class*="upsell"], [class*="callout"], [class*="banner"], [class*="notification"], mobile-promo, g-snackbar, .b_pole, #b_notificationContainer, .js-onboarding');
+          for (let i = 0; i < promoCandidates.length; i++) {{
+            const el = promoCandidates[i];
+            if (el.dataset.zenAdRemoved) continue;
+            const txt = (el.textContent || '').trim();
+            if (txt.length > 0 && txt.length < 420 && BROWSER_UPSELL_RE.test(txt)) {{
+              el.dataset.zenAdRemoved = '1';
+              el.remove();
+              notifyBlocked();
+            }}
+          }}
+          // Catch Google/Bing/DDG sponsored result blocks labeled "Sponsored" or "Ad"
+          const badges = document.querySelectorAll('span, div');
+          for (let i = 0; i < badges.length && i < 1200; i++) {{
+            const b = badges[i];
+            if (b.children.length > 0) continue;
+            const t = (b.textContent || '').trim();
+            if (t === 'Sponsored' || t === 'Ad' || t === 'Promoted') {{
+              const box = b.closest('li.b_algo, li.b_ad, div[data-hveid], article[data-testid="result"], div.g, div.uEierd');
+              if (box && !box.dataset.zenAdRemoved && (box.textContent || '').length < 1800) {{
+                box.dataset.zenAdRemoved = '1';
+                box.remove();
+                notifyBlocked();
+              }}
+            }}
+          }}
+        }}
+
+        // 3. Casino / Fake Web-App Push-Toast Killer + Invisible Full-Screen Click-Jacking Trap Killer
+        const fixedEls = document.querySelectorAll('div, aside, section, a, iframe');
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        for (let i = 0; i < fixedEls.length && i < 900; i++) {{
+          const el = fixedEls[i];
+          if (el.dataset.zenAdRemoved || el.id === 'statra-dl-toast') continue;
+          const st = window.getComputedStyle(el);
+          if (!st || (st.position !== 'fixed' && st.position !== 'sticky')) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 40 || rect.height < 24) continue;
+          const txt = (el.textContent || '').trim();
+          // Fake casino / push-notification toast (e.g. "Welcome Bonus ₹200 + 30K Point ... via Web App")
+          if (txt.length > 0 && txt.length < 360 && CASINO_PUSH_RE.test(txt)) {{
+            el.dataset.zenAdRemoved = '1';
+            el.remove();
+            notifyBlocked();
+            continue;
+          }}
+          // Invisible full-screen pop-under / click-jacking overlay trap
+          const zi = parseInt(st.zIndex, 10) || 0;
+          const op = parseFloat(st.opacity);
+          const bg = st.backgroundColor || '';
+          const isTransparent = op === 0 || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent';
+          if (zi >= 999 && rect.width >= vw * 0.65 && rect.height >= vh * 0.65 && isTransparent && txt.length === 0 && !el.querySelector('video, canvas, input, form')) {{
+            el.dataset.zenAdRemoved = '1';
+            el.remove();
+            notifyBlocked();
+          }}
+        }}
+
+        // 4. First-Party Torrent / VPN / Casino Promo Banners (top/mid/left/right-rail banners)
+        const bannerEls = document.querySelectorAll('a, div, section, aside, iframe');
+        for (let i = 0; i < bannerEls.length && i < 1200; i++) {{
+          const el = bannerEls[i];
+          if (el.dataset.zenAdRemoved) continue;
+          const tag = el.tagName;
+          if (tag === 'A') {{
+            const href = (el.getAttribute('href') || '').toLowerCase();
+            if (href && (isBlockedUrl(href) || /(esball|1xbet|mostbet|melbet|nordvpn|surfshark|expressvpn|privateinternetaccess|cyberghost|vpn.*aff|aff.*vpn)/i.test(href))) {{
+              if (!host.includes('vpn') && !host.includes('nord') && !host.includes('surfshark') && !host.includes('expressvpn')) {{
+                const wrap = el.closest('div[class*="ad"], div[id*="ad"], aside, .banner, #banner') || el;
+                if (wrap && (wrap.textContent || '').length < 300) {{
+                  wrap.dataset.zenAdRemoved = '1';
+                  wrap.remove();
+                  notifyBlocked();
+                  continue;
+                }}
+              }}
+            }}
+          }}
+          if (el.children.length <= 6) {{
+            const txt = (el.textContent || '').trim();
+            if (txt.length >= 10 && txt.length <= 220 && (VPN_BANNER_RE.test(txt) || CASINO_PUSH_RE.test(txt))) {{
+              if (!host.includes('vpn')) {{
+                el.dataset.zenAdRemoved = '1';
+                el.remove();
+                notifyBlocked();
+              }}
+            }}
+          }}
+        }}
       }} catch (_) {{}}
     }}
 
@@ -1050,7 +1415,7 @@ impl ShieldsEngine {
       adMo.observe(document.documentElement, {{ childList: true, subtree: true }});
       document.addEventListener('visibilitychange', () => {{ if (!document.hidden) scheduleScrub(); }});
       const isYt = /(^|\.)(youtube\.com|youtu\.be)$/i.test(location.hostname);
-      setInterval(() => {{ if (!document.hidden) scrubSponsored(); }}, isYt ? 1200 : 2800);
+      setInterval(() => {{ if (!document.hidden) scrubSponsored(); }}, isYt ? 1200 : 2200);
     }});
   }}
 
@@ -1171,6 +1536,26 @@ impl ShieldsEngine {
         if !shorts_js.is_empty() { js.push('\n'); js.push_str(&shorts_js); }
         js
     }
+}
+
+/// Fast, lock-free URL check used by `with_navigation_handler` and `with_new_window_req_handler`
+/// to kill ad/pop-under/casino/push-spam/tracker navigations before a single byte loads.
+pub fn is_blocked_popup_or_ad_url(url: &str) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    if !(low.starts_with("http://") || low.starts_with("https://")) {
+        return false;
+    }
+    for safe in SAFE_ALLOWLIST_JS {
+        if low.contains(safe) {
+            return false;
+        }
+    }
+    for host in BLOCKED_HOSTS_JS {
+        if low.contains(host) {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn extract_host(url: &str) -> String {

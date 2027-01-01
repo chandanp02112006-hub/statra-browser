@@ -411,6 +411,20 @@
     animation: dlSlide 1.15s ease-in-out infinite;
   }
   .dl-bar-fill.paused { animation: none; width: 48%; background: #fbbf24; opacity: 0.8; }
+  .dl-bar-fill.det { animation: none; transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+  .dl-meta-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px;
+    font-size: 10px; line-height: 1.25; color: rgba(228, 228, 231, 0.78);
+  }
+  .dl-pill {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1.5px 5.5px; border-radius: 6px;
+    background: rgba(255, 255, 255, 0.065); border: 1px solid rgba(255, 255, 255, 0.07);
+    color: #d4d4d8; font-weight: 500; white-space: nowrap;
+  }
+  .dl-pill.speed { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.24); background: rgba(52, 211, 153, 0.1); }
+  .dl-pill.eta { color: #c4b5fd; border-color: rgba(167, 139, 250, 0.24); background: rgba(139, 92, 246, 0.12); }
+  .dl-pill.method { color: #93c5fd; border-color: rgba(147, 197, 253, 0.2); background: rgba(59, 130, 246, 0.1); }
 
   /* Zen Tab Right-Click Menu (matches image_00186f.png) */
   
@@ -1525,6 +1539,109 @@
     } catch (_) {}
   };
 
+  function fmtBytes(b) {
+    const n = Number(b) || 0;
+    if (n <= 0) return "0 B";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+  }
+
+  function fmtEta(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    if (s <= 0) return "";
+    if (s < 60) return "~" + s + "s left";
+    const m = Math.floor(s / 60);
+    const rs = s % 60;
+    if (m < 60) return "~" + m + "m " + (rs < 10 ? "0" : "") + rs + "s left";
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return "~" + h + "h " + rm + "m left";
+  }
+
+  function buildDlTelemetry(d) {
+    const stLow = String(d.status || "").toLowerCase();
+    const isRunning = stLow.includes("downloading") || stLow.includes("retrying");
+    const isPaused = stLow.includes("paused");
+    const dl = Number(d.downloaded_bytes) || 0;
+    const tot = Number(d.total_bytes) || 0;
+    const spd = Number(d.speed_bps) || 0;
+    const eta = Number(d.eta_secs) || 0;
+    const method = String(d.method || "").trim();
+    const pct = tot > 0 ? Math.min(100, Math.round((dl * 100) / tot)) : 0;
+    const left = tot > dl ? tot - dl : 0;
+
+    let sub = d.status || "";
+    if (isRunning) {
+      if (tot > 0) {
+        sub = fmtBytes(dl) + " / " + fmtBytes(tot) + " (" + pct + "%) · " + fmtBytes(left) + " left";
+      } else if (dl > 0) {
+        sub = "Downloaded " + fmtBytes(dl);
+      }
+    } else if (isPaused) {
+      if (tot > 0) {
+        sub = "Paused · " + fmtBytes(dl) + " / " + fmtBytes(tot) + " (" + pct + "%) · " + fmtBytes(left) + " left";
+      } else if (dl > 0) {
+        sub = "Paused · " + fmtBytes(dl) + " downloaded";
+      }
+    } else if (stLow.includes("completed") || stLow.includes("in downloads")) {
+      const sz = dl || tot;
+      if (sz > 0) sub = (d.status || "Completed") + " · " + fmtBytes(sz);
+    }
+
+    const pills = [];
+    if (isRunning && spd > 0) pills.push({ cls: "speed", text: fmtBytes(spd) + "/s" });
+    if (isRunning && eta > 0) pills.push({ cls: "eta", text: fmtEta(eta) });
+    if (method) pills.push({ cls: "method", text: method });
+
+    return { sub, pct, tot, dl, spd, eta, pills, isRunning, isPaused };
+  }
+
+  window.__STATRA_DL_PROGRESS = function(item) {
+    try {
+      if (!item || !item.url) return;
+      const t = buildDlTelemetry(item);
+      // 1. Live-update floating chrome download orb
+      const orb = document.getElementById("chrome-dl-orb");
+      if (orb && orb.classList.contains("show") && !orb.classList.contains("done") && !orb.classList.contains("failed")) {
+        const lbl = orb.querySelector(".cdl-label");
+        if (lbl) {
+          const parts = [item.filename || "Downloading"];
+          if (t.tot > 0) parts.push(t.pct + "%");
+          else if (t.dl > 0) parts.push(fmtBytes(t.dl));
+          if (t.spd > 0) parts.push(fmtBytes(t.spd) + "/s");
+          lbl.textContent = parts.join(" · ");
+        }
+      }
+      // 2. Live-update matching card inside #dl-popover without re-rendering full chrome
+      const dlPop = document.getElementById("dl-popover");
+      if (!dlPop) return;
+      const rows = dlPop.querySelectorAll(".dl-row");
+      for (const r of rows) {
+        if (r.dataset.dlUrl !== item.url) continue;
+        const subEl = r.querySelector(".card-sub");
+        if (subEl) subEl.textContent = t.sub;
+        const barEl = r.querySelector(".dl-bar-fill");
+        if (barEl && t.tot > 0) {
+          barEl.classList.add("det");
+          barEl.style.width = Math.max(3, t.pct) + "%";
+        }
+        const metaEl = r.querySelector(".dl-meta-row");
+        if (metaEl) {
+          metaEl.innerHTML = "";
+          for (const p of t.pills) {
+            const sp = document.createElement("span");
+            sp.className = "dl-pill " + p.cls;
+            sp.textContent = p.text;
+            metaEl.appendChild(sp);
+          }
+        }
+        break;
+      }
+    } catch (_) {}
+  };
+
   function toggleDownloads() {
     if (document.body.classList.contains("layout-horizontal")) {
       send({ cmd: "open_downloads_panel" });
@@ -2443,17 +2560,30 @@
           : isErr
           ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
           : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
+        r.dataset.dlUrl = d.url || "";
+        const tel = buildDlTelemetry(d);
+        const detCls = tel.tot > 0 ? " det" : "";
+        const detStyle = tel.tot > 0 ? (' style="width:' + Math.max(3, tel.pct) + '%"') : "";
         const barHtml = isRunning
-          ? '<div class="dl-bar-wrap"><div class="dl-bar-fill"></div></div>'
+          ? '<div class="dl-bar-wrap"><div class="dl-bar-fill' + detCls + '"' + detStyle + '></div></div>'
           : isPaused
-          ? '<div class="dl-bar-wrap"><div class="dl-bar-fill paused"></div></div>'
+          ? '<div class="dl-bar-wrap"><div class="dl-bar-fill paused' + detCls + '"' + detStyle + '></div></div>'
           : '';
         r.innerHTML =
           '<div class="dl-icon ' + badgeCls + '">' + badgeSvg + '</div>' +
-          '<div style="min-width:0;flex:1"><div class="card-title"></div><div class="card-sub"></div>' + barHtml + '</div>' +
+          '<div style="min-width:0;flex:1"><div class="card-title"></div><div class="card-sub"></div><div class="dl-meta-row"></div>' + barHtml + '</div>' +
           '<div class="dl-acts"></div>';
         r.querySelector(".card-title").textContent = d.filename;
-        r.querySelector(".card-sub").textContent = d.status;
+        r.querySelector(".card-sub").textContent = tel.sub;
+        const metaRow = r.querySelector(".dl-meta-row");
+        if (metaRow) {
+          for (const p of tel.pills) {
+            const sp = document.createElement("span");
+            sp.className = "dl-pill " + p.cls;
+            sp.textContent = p.text;
+            metaRow.appendChild(sp);
+          }
+        }
         const acts = r.querySelector(".dl-acts");
         if (isRunning || isPaused) {
           const pBtn = document.createElement("button");

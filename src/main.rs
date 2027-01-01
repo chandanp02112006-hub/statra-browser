@@ -209,6 +209,9 @@ enum AppEvent {
     PageLoaded { tab_id: u64 },
     DownloadStarted { #[serde(default)] tab_id: u64, filename: String, url: String, path: String },
     DownloadCompleted { #[serde(default)] tab_id: u64, url: String, success: bool },
+    PauseDownload { url: String },
+    ResumeDownload { url: String },
+    CancelDownload { url: String },
     OpenExtPanel,
     ToggleExtension { id: String },
     AddExtension { name: String, icon: String, color: String, css: String },
@@ -1069,7 +1072,7 @@ fn main() -> wry::Result<()> {
                 let l = edge_ram::is_vk_down(0x4C);
                 let tab = edge_ram::is_vk_down(0x09);
 
-                if prev_ctrl && !ctrl {
+                if prev_ctrl && !ctrl && !alt {
                     let _ = hk_proxy.send_event(AppEvent::CommitSwitcher);
                 }
                 if ctrl && !alt {
@@ -2467,7 +2470,8 @@ fn main() -> wry::Result<()> {
                                 let target_id = mru[1].id;
                                 let _ = proxy.send_event(AppEvent::SwitchTab { id: target_id });
                             } else {
-                                if !switcher_active {
+                                let first_open = !switcher_active;
+                                if first_open {
                                     switcher_active = true;
                                     switcher_index = 1;
                                     switcher_ids = mru.iter().map(|t| t.id).collect();
@@ -2476,8 +2480,10 @@ fn main() -> wry::Result<()> {
                                 }
                                 if let Some(active_id) = state.active_tab {
                                     if let Some(wv) = tab_views.get(&active_id) {
-                                        capture_native_tab_preview(active_id, wv, &proxy);
-                                        let _ = wv.focus();
+                                        if first_open {
+                                            capture_native_tab_preview(active_id, wv, &proxy);
+                                            let _ = wv.focus();
+                                        }
                                         if let Ok(json) = serde_json::to_string(&mru) {
                                             let _ = wv.evaluate_script(&format!(
                                                 "window.__ZEN_SHOW_SWITCHER({json},{switcher_index});"
@@ -2492,7 +2498,11 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     AppEvent::CommitSwitcher => {
-                        if switcher_active {
+                        #[cfg(target_os = "windows")]
+                        let modifier_still_held = edge_ram::is_vk_down(0x11) || edge_ram::is_vk_down(0x12);
+                        #[cfg(not(target_os = "windows"))]
+                        let modifier_still_held = false;
+                        if switcher_active && !modifier_still_held {
                             switcher_active = false;
                             if let Some(active_id) = state.active_tab {
                                 if let Some(wv) = tab_views.get(&active_id) {
@@ -4111,6 +4121,66 @@ fn main() -> wry::Result<()> {
                                 let _ = proxy.send_event(AppEvent::InstallExtension { path: ext_p });
                             }
                         }
+                    }
+                    AppEvent::PauseDownload { url } => {
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            if d.status.contains("Downloading") || d.status.contains("Retrying") {
+                                d.status = "Paused".into();
+                            }
+                        }
+                        state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
+                        needs_layout = false;
+                    }
+                    AppEvent::ResumeDownload { url } => {
+                        let mut resume_job: Option<(String, String, bool)> = None;
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            d.status = "Downloading...".into();
+                            let low = d.path.to_ascii_lowercase();
+                            let is_ext = low.ends_with(".crx") || low.ends_with(".xpi") || low.ends_with(".user.js");
+                            resume_job = Some((d.filename.clone(), d.path.clone(), is_ext));
+                        }
+                        storage.save_downloads();
+                        if let Some((fname, fpath, is_ext)) = resume_job {
+                            if url.starts_with("http://") || url.starts_with("https://") {
+                                let _ = proxy.send_event(AppEvent::RustFallbackDownload {
+                                    url,
+                                    filename: fname,
+                                    path: fpath,
+                                    auto_install: is_ext,
+                                });
+                            }
+                        }
+                        needs_layout = false;
+                    }
+                    AppEvent::CancelDownload { url } => {
+                        let mut cancel_name = String::from("Download");
+                        if let Some(d) = storage.downloads.iter_mut().find(|d| d.url == url) {
+                            cancel_name = d.filename.clone();
+                            d.status = "Canceled".into();
+                        }
+                        if let Some(dl_tab_id) = pending_dl_close.remove(&url) {
+                            pending_dl_close_tabs.remove(&dl_tab_id);
+                            download_only_tabs.remove(&dl_tab_id);
+                            if state.tabs.len() > 1 && state.tabs.iter().any(|t| t.id == dl_tab_id) {
+                                state.tabs.retain(|t| t.id != dl_tab_id);
+                                state.mru_order.retain(|&id| id != dl_tab_id);
+                                tab_views.remove(&dl_tab_id);
+                                if state.split_tab == Some(dl_tab_id) {
+                                    state.split_tab = None;
+                                }
+                                if state.active_tab == Some(dl_tab_id) {
+                                    state.active_tab = state.mru_order.iter().copied()
+                                        .find(|&id| state.tabs.iter().any(|t| t.id == id))
+                                        .or_else(|| state.tabs.first().map(|t| t.id));
+                                }
+                                needs_layout = true;
+                            }
+                        }
+                        state.downloading_active = storage.downloads.iter().any(|d| d.status.contains("Downloading") || d.status.contains("Retrying"));
+                        storage.save_downloads();
+                        let cancel_info = serde_json::json!({ "state": "failed", "filename": format!("Canceled: {cancel_name}") });
+                        let _ = sidebar.evaluate_script(&format!("window.__STATRA_DL_ANIM && window.__STATRA_DL_ANIM({cancel_info});"));
                     }
                     AppEvent::RustFallbackDownload { url, filename, path, auto_install } => {
                         state.downloading_active = true;

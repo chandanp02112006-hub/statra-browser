@@ -2297,7 +2297,7 @@
     }
   }, true);
   window.addEventListener('blur', function () {
-    if (switcherOpen) { switcherOpen = false; clearOverlay('sw-bar'); ipc({ cmd: 'commit_switcher' }); }
+    // Do NOT commit_switcher on blur while navigating with Ctrl+Tab; Rust handles release cleanly
   });
 
   // 8. Statra App Menu Popover (Trusted-Types-safe: zero innerHTML so it works on YouTube/Google/Gmail)

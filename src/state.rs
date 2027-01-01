@@ -508,14 +508,14 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     }
     let query = encode_query_component(trimmed);
     match engine {
-        // Without AI (Clean Web Results — Zero AI Overviews)
-        "google_noai" => format!("https://www.google.com/search?q={query}&udm=14"),
+        // Without AI (Clean Web Results — Zero AI Overviews, SafeSearch & safety defaults preserved)
+        "google_noai" => format!("https://www.google.com/search?q={query}&udm=14&pws=0"),
         "ddg_noai" => format!("https://noai.duckduckgo.com/?q={query}"),
         "brave_noai" => format!("https://search.brave.com/search?q={query}&summary=0"),
         "bing_noai" => format!("https://www.bing.com/search?q={query}+-ai"),
         "startpage" => format!("https://www.startpage.com/do/search?q={query}"),
-        // With AI (AI Overviews / AI Answers)
-        "google" => format!("https://www.google.com/search?q={query}"),
+        // With AI (AI Overviews / AI Answers — SafeSearch & safety defaults preserved)
+        "google" => format!("https://www.google.com/search?q={query}&pws=0"),
         "ddg" | "duckduckgo" => format!("https://duckduckgo.com/?q={query}"),
         "bing" => format!("https://www.bing.com/search?q={query}"),
         "perplexity" => format!("https://www.perplexity.ai/search?q={query}"),

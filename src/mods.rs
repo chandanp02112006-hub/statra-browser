@@ -346,6 +346,7 @@ impl ModManager {
                 }
             }
         }
+        sanitize_unpacked_extension_dir(&dest_dir);
         normalize_firefox_extension_for_chromium(&dest_dir, ext_lower == "xpi");
         ensure_extension_popup_accessible(&dest_dir);
         let raw_manifest = fs::read_to_string(&manifest_path).unwrap_or(raw_manifest);
@@ -1498,8 +1499,8 @@ fn inject_polyfill_into_html(ext_dir: &Path, rel_html: &str) {
     if clean.is_empty() { return; }
     let p = ext_dir.join(clean);
     let Ok(html) = fs::read_to_string(&p) else { return; };
-    if html.contains("__statra_browser_polyfill.js") { return; }
-    let tag = "<script src=\"/__statra_browser_polyfill.js\"></script>";
+    if html.contains("statra_browser_polyfill.js") { return; }
+    let tag = "<script src=\"/statra_browser_polyfill.js\"></script>";
     let updated = if let Some(idx) = html.to_ascii_lowercase().find("<head>") {
         format!("{}{tag}{}", &html[..idx + 6], &html[idx + 6..])
     } else if let Some(idx) = html.to_ascii_lowercase().find("<head ") {
@@ -1537,7 +1538,7 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
     let mut changed = false;
 
     // 1. Write browser -> chrome polyfill script
-    let poly_path = ext_dir.join("__statra_browser_polyfill.js");
+    let poly_path = ext_dir.join("statra_browser_polyfill.js");
     if !poly_path.exists() {
         let _ = fs::write(&poly_path, STATRA_BROWSER_POLYFILL_JS);
     }
@@ -1579,9 +1580,9 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
                     loader.push_str(&format!("importScripts(\"/{esc}\");\n"));
                 }
             }
-            let _ = fs::write(ext_dir.join("__statra_sw_loader.js"), loader);
+            let _ = fs::write(ext_dir.join("statra_sw_loader.js"), loader);
             let mut new_bg = serde_json::Map::new();
-            new_bg.insert("service_worker".to_string(), serde_json::Value::String("__statra_sw_loader.js".to_string()));
+            new_bg.insert("service_worker".to_string(), serde_json::Value::String("statra_sw_loader.js".to_string()));
             if is_module {
                 new_bg.insert("type".to_string(), serde_json::Value::String("module".to_string()));
             }
@@ -1590,9 +1591,9 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
         }
     } else if let Some(bg) = obj.get_mut("background").and_then(|v| v.as_object_mut()) {
         if let Some(arr) = bg.get_mut("scripts").and_then(|v| v.as_array_mut()) {
-            let has_poly = arr.iter().any(|x| x.as_str() == Some("__statra_browser_polyfill.js"));
+            let has_poly = arr.iter().any(|x| x.as_str() == Some("statra_browser_polyfill.js"));
             if !has_poly {
-                arr.insert(0, serde_json::Value::String("__statra_browser_polyfill.js".to_string()));
+                arr.insert(0, serde_json::Value::String("statra_browser_polyfill.js".to_string()));
                 changed = true;
             }
         }
@@ -1695,8 +1696,8 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
     if let Some(cs_arr) = obj.get_mut("content_scripts").and_then(|v| v.as_array_mut()) {
         for cs in cs_arr.iter_mut() {
             if let Some(js_arr) = cs.get_mut("js").and_then(|v| v.as_array_mut()) {
-                if !js_arr.is_empty() && !js_arr.iter().any(|x| x.as_str() == Some("__statra_browser_polyfill.js")) {
-                    js_arr.insert(0, serde_json::Value::String("__statra_browser_polyfill.js".to_string()));
+                if !js_arr.is_empty() && !js_arr.iter().any(|x| x.as_str() == Some("statra_browser_polyfill.js")) {
+                    js_arr.insert(0, serde_json::Value::String("statra_browser_polyfill.js".to_string()));
                     changed = true;
                 }
             }
@@ -1726,6 +1727,70 @@ pub fn normalize_firefox_extension_for_chromium(ext_dir: &Path, force_firefox: b
     }
 }
 
+
+
+/// WebView2 / Chromium AddBrowserExtension strictly rejects (E_ACCESSDENIED) any unpacked
+/// extension containing a top-level file or folder starting with `_` except `_locales`
+/// (most notably `_metadata/`, which every Chrome Web Store .crx archive includes).
+pub fn sanitize_unpacked_extension_dir(ext_dir: &Path) {
+    if !ext_dir.is_dir() {
+        return;
+    }
+    // Migrate any legacy __statra_* helper scripts from older Statra versions
+    let mut migrated_legacy = false;
+    for (old_n, new_n) in [
+        ("__statra_browser_polyfill.js", "statra_browser_polyfill.js"),
+        ("__statra_sw_loader.js", "statra_sw_loader.js"),
+    ] {
+        let old_p = ext_dir.join(old_n);
+        let new_p = ext_dir.join(new_n);
+        if old_p.exists() {
+            if !new_p.exists() {
+                let _ = fs::rename(&old_p, &new_p);
+            } else {
+                let _ = fs::remove_file(&old_p);
+            }
+            migrated_legacy = true;
+        }
+    }
+    if migrated_legacy {
+        let manifest_path = ext_dir.join("manifest.json");
+        if let Ok(raw) = fs::read_to_string(&manifest_path) {
+            let fixed = raw
+                .replace("__statra_browser_polyfill.js", "statra_browser_polyfill.js")
+                .replace("__statra_sw_loader.js", "statra_sw_loader.js");
+            if fixed != raw {
+                let _ = fs::write(&manifest_path, fixed);
+            }
+        }
+    }
+    // Remove all reserved underscore-prefixed top-level entries except `_locales`
+    if let Ok(rd) = fs::read_dir(ext_dir) {
+        for entry in rd.flatten() {
+            let fname = entry.file_name();
+            let name = fname.to_string_lossy();
+            if name.starts_with('_') && !name.eq_ignore_ascii_case("_locales") {
+                let p = entry.path();
+                if p.is_dir() {
+                    let _ = fs::remove_dir_all(&p);
+                } else {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+}
+
+pub fn sanitize_all_installed_extensions(ext_root: &Path) {
+    let Ok(rd) = fs::read_dir(ext_root) else { return; };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() && p.join("manifest.json").exists() {
+            sanitize_unpacked_extension_dir(&p);
+            ensure_extension_popup_accessible(&p);
+        }
+    }
+}
 
 pub fn ensure_extension_popup_accessible(ext_dir: &Path) {
     let manifest_path = ext_dir.join("manifest.json");

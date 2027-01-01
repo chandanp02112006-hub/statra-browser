@@ -1626,6 +1626,119 @@ impl ShieldsEngine {
 })();
 "#,
         );
+        js.push_str(
+            r#"(function() {
+  try {
+    const h = (location.hostname || '').toLowerCase();
+    const p = (location.pathname || '/').toLowerCase();
+    const isGoogleSearch = /(^|\.)google\.[a-z.]+$/i.test(h) && (p === '/' || p.startsWith('/search') || p.startsWith('/webhp') || p.startsWith('/imghp'));
+    const isPureSearch =
+      h === 'bing.com' || h.endsWith('.bing.com') ||
+      h === 'duckduckgo.com' || h.endsWith('.duckduckgo.com') ||
+      h === 'search.brave.com' ||
+      h === 'search.yahoo.com' || h.endsWith('.search.yahoo.com') ||
+      h === 'ecosia.org' || h.endsWith('.ecosia.org') ||
+      h === 'startpage.com' || h.endsWith('.startpage.com') ||
+      h === 'qwant.com' || h.endsWith('.qwant.com') ||
+      h === 'yandex.com' || h === 'yandex.ru' || h.endsWith('.yandex.com') || h.endsWith('.yandex.ru') ||
+      h === 'baidu.com' || h.endsWith('.baidu.com') ||
+      h === 'ask.com' || h.endsWith('.ask.com') ||
+      h === 'search.aol.com';
+    if (!isGoogleSearch && !isPureSearch) return;
+
+    // 1. Block & wipe search-engine cookies (preserving Gmail/Drive/YouTube auth on Google!)
+    const expireCookie = (name) => {
+      const parts = h.split('.');
+      const domains = ['', '; domain=' + h];
+      if (parts.length >= 2) domains.push('; domain=.' + parts.slice(-2).join('.'));
+      for (const d of domains) {
+        try { document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/' + d; } catch (_) {}
+      }
+    };
+    const rawCookies = (document.cookie || '').split(';');
+    if (isPureSearch) {
+      for (const c of rawCookies) {
+        const k = c.split('=')[0].trim();
+        if (k) expireCookie(k);
+      }
+      try { localStorage.clear(); } catch (_) {}
+      try { sessionStorage.clear(); } catch (_) {}
+    } else if (isGoogleSearch) {
+      const gTrack = new Set(['NID', 'AEC', 'SOCS', 'CONSENT', 'DV', 'OTZ', 'SEARCH_SAMESITE', '_ga', '_gid', '_gat', 'UULE']);
+      for (const c of rawCookies) {
+        const k = c.split('=')[0].trim();
+        if (k && gTrack.has(k)) expireCookie(k);
+      }
+    }
+    try {
+      Object.defineProperty(document, 'cookie', {
+        get: () => '',
+        set: () => true,
+        configurable: true,
+      });
+    } catch (_) {}
+    try {
+      if (window.cookieStore) {
+        window.cookieStore.set = () => Promise.resolve();
+        window.cookieStore.get = () => Promise.resolve(null);
+        window.cookieStore.getAll = () => Promise.resolve([]);
+      }
+    } catch (_) {}
+
+    // 2. Block search-engine telemetry beacons & tracking pings
+    try {
+      navigator.sendBeacon = () => true;
+    } catch (_) {}
+
+    // 3. Remove search-engine restrictions, consent walls, browser nudges, anti-extension gates & click-tracking redirects
+    const cleanSearchPage = () => {
+      try {
+        // Strip click-tracking ping attributes & unwrap /url?q= redirects
+        document.querySelectorAll('a[href]').forEach((a) => {
+          if (a.hasAttribute('ping')) a.removeAttribute('ping');
+          if (a.hasAttribute('data-ved')) a.removeAttribute('data-ved');
+          const href = a.getAttribute('href') || '';
+          if (href.startsWith('/url?') || href.includes('google.com/url?')) {
+            try {
+              const u = new URL(href, location.origin);
+              const dest = u.searchParams.get('q') || u.searchParams.get('url');
+              if (dest && (dest.startsWith('http://') || dest.startsWith('https://'))) {
+                a.setAttribute('href', dest);
+              }
+            } catch (_) {}
+          }
+        });
+        // Remove consent / sign-in / browser-download / anti-extension modal walls & restore scrolling
+        const wallSels = [
+          '#consent-bump', 'div[aria-label="Before you continue to Google"]',
+          '.b_bingAppPromo', '.b_edgePromo', '#b_notificationContainer', '#bnp_container',
+          '.js-badge-link', '.ddg-extension-hide', '#consent-page',
+          '[id*="consent" i][role="dialog"]', '[class*="consent-wall" i]',
+          '[class*="adblock-wall" i]', '[id*="adblock-modal" i]'
+        ];
+        for (const sel of wallSels) {
+          document.querySelectorAll(sel).forEach((el) => { el.remove(); });
+        }
+        if (document.documentElement && getComputedStyle(document.documentElement).overflow === 'hidden') {
+          document.documentElement.style.setProperty('overflow', 'auto', 'important');
+        }
+        if (document.body && getComputedStyle(document.body).overflow === 'hidden') {
+          document.body.style.setProperty('overflow', 'auto', 'important');
+        }
+      } catch (_) {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', cleanSearchPage, { once: true });
+    } else {
+      cleanSearchPage();
+    }
+    const mo = new MutationObserver(cleanSearchPage);
+    mo.observe(document.documentElement || document, { childList: true, subtree: true });
+    setTimeout(() => { try { mo.disconnect(); } catch (_) {} }, 12000);
+  } catch (_) {}
+})();
+"#,
+        );
         if !shorts_js.is_empty() { js.push('\n'); js.push_str(&shorts_js); }
         js
     }

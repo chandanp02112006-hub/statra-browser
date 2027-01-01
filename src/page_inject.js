@@ -1908,6 +1908,7 @@
         meta.style.cssText = 'font-size:10.5px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
         meta.textContent = (e.source || 'WebExtension') + (e.version ? ' · v' + e.version : '');
         mid.appendChild(nm); mid.appendChild(meta);
+        mid.title = e.id === 'ext-statra-origin' ? 'Open Shields Settings' : 'Open Extension Tab';
         mid.onclick = () => { ipc({ cmd: 'open_extension_popup', id: e.id, open_in_tab: false }); p.remove(); };
 
         const acts = document.createElement('div');
@@ -1915,7 +1916,7 @@
 
         const openBtn = document.createElement('button');
         openBtn.type = 'button';
-        openBtn.title = e.id === 'ext-statra-origin' ? 'Open Shields Settings' : 'Open Extension Site / Options in New Tab';
+        openBtn.title = e.id === 'ext-statra-origin' ? 'Open Shields Settings' : 'Open Extension Options / Website';
         openBtn.style.cssText = 'width:24px;height:24px;border-radius:7px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.06);color:#e5e7eb;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;';
         openBtn.textContent = '↗';
         openBtn.onclick = (ev) => { ev.stopPropagation(); ipc({ cmd: 'open_extension_popup', id: e.id, open_in_tab: true }); p.remove(); };

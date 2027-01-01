@@ -353,6 +353,7 @@ enum AppEvent {
     OpenTaskManager,
     TrimRamNow,
     OpenExtensionPopup { id: String, #[serde(default)] open_in_tab: bool },
+    NativeExtensionsSynced { entries: Vec<(String, String)> },
     OpenDownloadFile { path: String },
     RevealDownloadFolder { path: String },
     OpenDownloadsDir,
@@ -949,6 +950,299 @@ fn capture_native_tab_preview(tab_id: u64, wv: &WebView, proxy: &EventLoopProxy<
 
 #[cfg(not(target_os = "windows"))]
 fn capture_native_tab_preview(_tab_id: u64, _wv: &WebView, _proxy: &EventLoopProxy<AppEvent>) {}
+
+fn is_chromium_ext_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b))
+}
+
+fn resolve_extension_native_id(ex: &ExtensionItem) -> Option<String> {
+    if is_chromium_ext_id(&ex.native_id) {
+        return Some(ex.native_id.to_ascii_lowercase());
+    }
+    if is_chromium_ext_id(&ex.source_id) {
+        return Some(ex.source_id.to_ascii_lowercase());
+    }
+    let dir_leaf = std::path::Path::new(&ex.install_dir)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    if is_chromium_ext_id(dir_leaf) {
+        return Some(dir_leaf.to_ascii_lowercase());
+    }
+    if is_chromium_ext_id(&ex.id) {
+        return Some(ex.id.to_ascii_lowercase());
+    }
+    if let Some(stripped) = ex.id.strip_prefix("ext-") {
+        if is_chromium_ext_id(stripped) {
+            return Some(stripped.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn wv2_profile7(wv: &WebView) -> Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
+    use windows::core::Interface;
+    use wry::WebViewExtWindows;
+
+    let ctrl = wv.controller();
+    let core = unsafe { ctrl.CoreWebView2() }.ok()?;
+    let core13: ICoreWebView2_13 = core.cast().ok()?;
+    let profile = unsafe { core13.Profile() }.ok()?;
+    profile.cast::<ICoreWebView2Profile7>().ok()
+}
+
+#[cfg(target_os = "windows")]
+fn wv2_add_extension(wv: &WebView, install_dir: &str, proxy: &EventLoopProxy<AppEvent>) {
+    use webview2_com::{ProfileAddBrowserExtensionCompletedHandler, take_pwstr};
+    use windows::core::{PCWSTR, PWSTR};
+
+    if install_dir.is_empty() || !std::path::Path::new(install_dir).join("manifest.json").exists() {
+        return;
+    }
+    let Some(profile7) = wv2_profile7(wv) else { return; };
+    let wide: Vec<u16> = install_dir.encode_utf16().chain(std::iter::once(0)).collect();
+    let px = proxy.clone();
+    let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
+        if res.is_ok() {
+            if let Some(ext) = ext {
+                let mut id_p = PWSTR::null();
+                let mut name_p = PWSTR::null();
+                let ext_id = unsafe {
+                    if ext.Id(&mut id_p).is_ok() { take_pwstr(id_p) } else { String::new() }
+                };
+                let ext_name = unsafe {
+                    if ext.Name(&mut name_p).is_ok() { take_pwstr(name_p) } else { String::new() }
+                };
+                if !ext_id.is_empty() {
+                    let _ = px.send_event(AppEvent::NativeExtensionsSynced {
+                        entries: vec![(ext_id, ext_name)],
+                    });
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile7.AddBrowserExtension(PCWSTR(wide.as_ptr()), &handler);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wv2_add_extension(_wv: &WebView, _install_dir: &str, _proxy: &EventLoopProxy<AppEvent>) {}
+
+#[cfg(target_os = "windows")]
+fn wv2_sync_all_extensions(wv: &WebView, exts: &[ExtensionItem], proxy: &EventLoopProxy<AppEvent>) {
+    use webview2_com::{
+        BrowserExtensionEnableCompletedHandler,
+        ProfileAddBrowserExtensionCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+        take_pwstr,
+    };
+    use windows::core::{PCWSTR, PWSTR};
+
+    let Some(profile7) = wv2_profile7(wv) else { return; };
+    let profile_for_cb = profile7.clone();
+    let disk_exts: Vec<(String, String, String, String, bool)> = exts
+        .iter()
+        .filter(|e| e.id != "ext-statra-origin" && !e.install_dir.is_empty())
+        .map(|e| (
+            e.native_id.to_ascii_lowercase(),
+            e.source_id.to_ascii_lowercase(),
+            e.name.clone(),
+            e.install_dir.clone(),
+            e.enabled,
+        ))
+        .collect();
+    let px = proxy.clone();
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        if res.is_ok() {
+            let mut entries: Vec<(String, String)> = Vec::new();
+            let mut loaded_ids: Vec<String> = Vec::new();
+            let mut loaded_names: Vec<String> = Vec::new();
+            if let Some(list) = list {
+                let mut count: u32 = 0;
+                if unsafe { list.Count(&mut count) }.is_ok() {
+                    for i in 0..count {
+                        if let Ok(ext) = unsafe { list.GetValueAtIndex(i) } {
+                            let mut id_p = PWSTR::null();
+                            let mut name_p = PWSTR::null();
+                            let ext_id = unsafe {
+                                if ext.Id(&mut id_p).is_ok() { take_pwstr(id_p) } else { String::new() }
+                            };
+                            let ext_name = unsafe {
+                                if ext.Name(&mut name_p).is_ok() { take_pwstr(name_p) } else { String::new() }
+                            };
+                            if !ext_id.is_empty() {
+                                let low_id = ext_id.to_ascii_lowercase();
+                                let low_name = ext_name.to_ascii_lowercase();
+                                // Sync enabled state from Statra storage
+                                if let Some((_, _, _, _, want_enabled)) = disk_exts.iter().find(|(nid, sid, nm, _, _)| {
+                                    (!nid.is_empty() && *nid == low_id)
+                                        || (!sid.is_empty() && *sid == low_id)
+                                        || (!low_name.is_empty() && nm.eq_ignore_ascii_case(&ext_name))
+                                }) {
+                                    let en_cb = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| Ok(())));
+                                    unsafe { let _ = ext.Enable(*want_enabled, &en_cb); }
+                                }
+                                loaded_ids.push(low_id);
+                                loaded_names.push(low_name);
+                                entries.push((ext_id, ext_name));
+                            }
+                        }
+                    }
+                }
+            }
+            if !entries.is_empty() {
+                let _ = px.send_event(AppEvent::NativeExtensionsSynced { entries });
+            }
+            // Hot-load any enabled disk extension not yet registered in this WebView2 profile
+            for (nid, sid, nm, install_dir, want_enabled) in &disk_exts {
+                if !*want_enabled { continue; }
+                if !std::path::Path::new(install_dir).join("manifest.json").exists() { continue; }
+                let low_nm = nm.to_ascii_lowercase();
+                let already_loaded = (!nid.is_empty() && loaded_ids.iter().any(|x| x == nid))
+                    || (!sid.is_empty() && loaded_ids.iter().any(|x| x == sid))
+                    || (!low_nm.is_empty() && loaded_names.iter().any(|x| x == &low_nm));
+                if !already_loaded {
+                    let wide: Vec<u16> = install_dir.encode_utf16().chain(std::iter::once(0)).collect();
+                    let px_add = px.clone();
+                    let add_cb = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |ares, aext| {
+                        if ares.is_ok() {
+                            if let Some(aext) = aext {
+                                let mut id_p = PWSTR::null();
+                                let mut name_p = PWSTR::null();
+                                let ext_id = unsafe {
+                                    if aext.Id(&mut id_p).is_ok() { take_pwstr(id_p) } else { String::new() }
+                                };
+                                let ext_name = unsafe {
+                                    if aext.Name(&mut name_p).is_ok() { take_pwstr(name_p) } else { String::new() }
+                                };
+                                if !ext_id.is_empty() {
+                                    let _ = px_add.send_event(AppEvent::NativeExtensionsSynced {
+                                        entries: vec![(ext_id, ext_name)],
+                                    });
+                                }
+                            }
+                        }
+                        Ok(())
+                    }));
+                    unsafe {
+                        let _ = profile_for_cb.AddBrowserExtension(PCWSTR(wide.as_ptr()), &add_cb);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile7.GetBrowserExtensions(&handler);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wv2_sync_all_extensions(_wv: &WebView, _exts: &[ExtensionItem], _proxy: &EventLoopProxy<AppEvent>) {}
+
+#[cfg(target_os = "windows")]
+fn wv2_set_extension_enabled(wv: &WebView, native_id: &str, source_id: &str, name: &str, enabled: bool) {
+    use webview2_com::{
+        BrowserExtensionEnableCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+        take_pwstr,
+    };
+    use windows::core::PWSTR;
+
+    let Some(profile7) = wv2_profile7(wv) else { return; };
+    let nid = native_id.to_ascii_lowercase();
+    let sid = source_id.to_ascii_lowercase();
+    let nm = name.to_ascii_lowercase();
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        if res.is_ok() {
+            if let Some(list) = list {
+                let mut count: u32 = 0;
+                if unsafe { list.Count(&mut count) }.is_ok() {
+                    for i in 0..count {
+                        if let Ok(ext) = unsafe { list.GetValueAtIndex(i) } {
+                            let mut id_p = PWSTR::null();
+                            let mut name_p = PWSTR::null();
+                            let ext_id = unsafe {
+                                if ext.Id(&mut id_p).is_ok() { take_pwstr(id_p).to_ascii_lowercase() } else { String::new() }
+                            };
+                            let ext_name = unsafe {
+                                if ext.Name(&mut name_p).is_ok() { take_pwstr(name_p).to_ascii_lowercase() } else { String::new() }
+                            };
+                            let matched = (!nid.is_empty() && ext_id == nid)
+                                || (!sid.is_empty() && ext_id == sid)
+                                || (!nm.is_empty() && ext_name == nm);
+                            if matched {
+                                let cb = BrowserExtensionEnableCompletedHandler::create(Box::new(move |_| Ok(())));
+                                unsafe { let _ = ext.Enable(enabled, &cb); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile7.GetBrowserExtensions(&handler);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wv2_set_extension_enabled(_wv: &WebView, _native_id: &str, _source_id: &str, _name: &str, _enabled: bool) {}
+
+#[cfg(target_os = "windows")]
+fn wv2_remove_extension(wv: &WebView, native_id: &str, source_id: &str, name: &str) {
+    use webview2_com::{
+        BrowserExtensionRemoveCompletedHandler,
+        ProfileGetBrowserExtensionsCompletedHandler,
+        take_pwstr,
+    };
+    use windows::core::PWSTR;
+
+    let Some(profile7) = wv2_profile7(wv) else { return; };
+    let nid = native_id.to_ascii_lowercase();
+    let sid = source_id.to_ascii_lowercase();
+    let nm = name.to_ascii_lowercase();
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |res, list| {
+        if res.is_ok() {
+            if let Some(list) = list {
+                let mut count: u32 = 0;
+                if unsafe { list.Count(&mut count) }.is_ok() {
+                    for i in 0..count {
+                        if let Ok(ext) = unsafe { list.GetValueAtIndex(i) } {
+                            let mut id_p = PWSTR::null();
+                            let mut name_p = PWSTR::null();
+                            let ext_id = unsafe {
+                                if ext.Id(&mut id_p).is_ok() { take_pwstr(id_p).to_ascii_lowercase() } else { String::new() }
+                            };
+                            let ext_name = unsafe {
+                                if ext.Name(&mut name_p).is_ok() { take_pwstr(name_p).to_ascii_lowercase() } else { String::new() }
+                            };
+                            let matched = (!nid.is_empty() && ext_id == nid)
+                                || (!sid.is_empty() && ext_id == sid)
+                                || (!nm.is_empty() && ext_name == nm);
+                            if matched {
+                                let cb = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |_| Ok(())));
+                                unsafe { let _ = ext.Remove(&cb); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile7.GetBrowserExtensions(&handler);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wv2_remove_extension(_wv: &WebView, _native_id: &str, _source_id: &str, _name: &str) {}
 
 
 fn detect_display_hz(window: &tao::window::Window) -> u32 {
@@ -1774,8 +2068,13 @@ fn main() -> wry::Result<()> {
             .with_new_window_req_handler({
                 let nw_proxy = spawn_proxy.clone();
                 let shield_nw_on = eff_shield.enabled && eff_shield.block_ads_trackers;
+                let from_ext_tab = is_native_ext_page;
                 move |req_url, _features| {
                     if req_url.starts_with("chrome-extension://") || req_url.starts_with("edge-extension://") {
+                        let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
+                        return wry::NewWindowResponse::Deny;
+                    }
+                    if from_ext_tab && (req_url.starts_with("http://") || req_url.starts_with("https://")) {
                         let _ = nw_proxy.send_event(AppEvent::NewTab { url: req_url, private: false });
                         return wry::NewWindowResponse::Deny;
                     }
@@ -2251,6 +2550,7 @@ fn main() -> wry::Result<()> {
 
                 match ev {
                     AppEvent::ChromeReady => {
+                        wv2_sync_all_extensions(&sidebar, &storage.data.extensions, &proxy);
                         if let Some(aid) = state.active_tab {
                             if !tab_views.contains_key(&aid) {
                                 let wake = state.tabs.iter_mut().find(|t| t.id == aid).map(|t| {
@@ -2705,6 +3005,34 @@ fn main() -> wry::Result<()> {
                         };
                         if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
+                        } else if clean.starts_with("statra://extensions") || clean.starts_with("zen://extensions") {
+                            let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
+                        } else if clean.starts_with("chrome-extension://") || clean.starts_with("edge-extension://") {
+                            let ext_host = clean
+                                .split("://")
+                                .nth(1)
+                                .and_then(|rest| rest.split('/').next())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let title = storage
+                                .data
+                                .extensions
+                                .iter()
+                                .find(|e| {
+                                    resolve_extension_native_id(e)
+                                        .map(|nid| nid == ext_host)
+                                        .unwrap_or(false)
+                                })
+                                .map(|e| e.name.clone())
+                                .unwrap_or_else(|| "Extension".to_string());
+                            let tab = state.alloc_tab(clean.clone(), title, private);
+                            let cfg = SiteShieldConfig::default();
+                            if let Ok(wv) = spawn_tab_view(
+                                tab.id, &clean, private, &pkey, &profiles_dir,
+                                &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
+                            ) {
+                                tab_views.insert(tab.id, wv);
+                            }
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
                             let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let tab = state.alloc_tab(clean.clone(), title.into(), private);
@@ -3001,6 +3329,8 @@ fn main() -> wry::Result<()> {
                             }
                         } else if clean.starts_with("statra://flags") || clean.starts_with("zen://flags") {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "advanced".into() });
+                        } else if clean.starts_with("statra://extensions") || clean.starts_with("zen://extensions") {
+                            let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                         } else if clean.starts_with("statra://") || clean.starts_with("zen://") {
                             let title = if clean.starts_with("statra://settings") || clean.starts_with("zen://settings") { "Statra Settings" } else if clean.starts_with("statra://pdf") { clean.split('#').nth(1).and_then(|u| u.split('?').next()).and_then(|u| u.rsplit('/').next()).filter(|s| !s.is_empty()).unwrap_or("Statra PDF") } else { "New Tab" };
                             let cfg = SiteShieldConfig::default();
@@ -4640,10 +4970,29 @@ fn main() -> wry::Result<()> {
                         if id == "ext-statra-origin" {
                             let _ = proxy.send_event(AppEvent::ToggleAdblockGlobal);
                         } else {
+                            let mut toggle_info: Option<(String, String, String, String, bool)> = None;
                             if let Some(ex) = storage.data.extensions.iter_mut().find(|e| e.id == id) {
                                 ex.enabled = !ex.enabled;
+                                toggle_info = Some((
+                                    ex.native_id.clone(),
+                                    ex.source_id.clone(),
+                                    ex.name.clone(),
+                                    ex.install_dir.clone(),
+                                    ex.enabled,
+                                ));
                             }
                             storage.save();
+                            if let Some((nid, sid, nm, idir, en)) = toggle_info {
+                                wv2_set_extension_enabled(&sidebar, &nid, &sid, &nm, en);
+                                if en && !idir.is_empty() && nid.is_empty() {
+                                    wv2_add_extension(&sidebar, &idir, &proxy);
+                                }
+                                if let Some(aid) = state.active_tab {
+                                    if let Some(awv) = tab_views.get(&aid) {
+                                        wv2_set_extension_enabled(awv, &nid, &sid, &nm, en);
+                                    }
+                                }
+                            }
                             if let Some(t) = state.active_tab_ref() {
                                 let host = extract_host(&t.url);
                                 let css = storage.combined_extensions_css(&host);
@@ -4660,6 +5009,7 @@ fn main() -> wry::Result<()> {
                             id, name, icon, color, enabled: true, badge: String::new(), css,
                             version: "1.0".into(), source: "Custom".into(), install_dir: String::new(),
                             icon_data: String::new(), popup_file: String::new(), source_id: String::new(),
+                            native_id: String::new(),
                         });
                         storage.save();
                         needs_layout = false;
@@ -4672,6 +5022,12 @@ fn main() -> wry::Result<()> {
                                 let source_id = extract_chrome_ext_id("", &path)
                                     .or_else(|| std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()))
                                     .unwrap_or_default();
+                                let install_dir_for_wv2 = install_dir.clone();
+                                let initial_native_id = if is_chromium_ext_id(&source_id) {
+                                    source_id.clone()
+                                } else {
+                                    String::new()
+                                };
                                 storage.data.extensions.push(ExtensionItem {
                                     id,
                                     name: name.clone(),
@@ -4686,8 +5042,10 @@ fn main() -> wry::Result<()> {
                                     icon_data,
                                     popup_file,
                                     source_id,
+                                    native_id: initial_native_id,
                                 });
                                 storage.save();
+                                wv2_add_extension(&sidebar, &install_dir_for_wv2, &proxy);
                                 if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
                                     for wv in tab_views.values() {
                                         let _ = wv.evaluate_script(&format!("window.__STATRA_SET_INSTALLED_EXTS && window.__STATRA_SET_INSTALLED_EXTS({ex_json});"));
@@ -4719,6 +5077,12 @@ fn main() -> wry::Result<()> {
                     AppEvent::RemoveExtension { id } => {
                         if let Some(pos) = storage.data.extensions.iter().position(|e| e.id == id) {
                             let removed = storage.data.extensions.remove(pos);
+                            wv2_remove_extension(&sidebar, &removed.native_id, &removed.source_id, &removed.name);
+                            if let Some(aid) = state.active_tab {
+                                if let Some(awv) = tab_views.get(&aid) {
+                                    wv2_remove_extension(awv, &removed.native_id, &removed.source_id, &removed.name);
+                                }
+                            }
                             mod_mgr.remove_installed_extension(&removed.install_dir);
                             storage.save();
                             if let Ok(ex_json) = serde_json::to_string(&storage.data.extensions) {
@@ -5571,10 +5935,49 @@ fn main() -> wry::Result<()> {
                         needs_full_ui = false;
                         needs_layout = false;
                     }
+                    AppEvent::NativeExtensionsSynced { entries } => {
+                        let mut changed = false;
+                        for (ext_id, ext_name) in entries {
+                            let low_id = ext_id.to_ascii_lowercase();
+                            let low_name = ext_name.to_ascii_lowercase();
+                            if low_id.is_empty() { continue; }
+                            let target_idx = storage.data.extensions.iter().position(|e| {
+                                e.id != "ext-statra-origin" && (
+                                    e.native_id.eq_ignore_ascii_case(&low_id)
+                                        || e.source_id.eq_ignore_ascii_case(&low_id)
+                                        || resolve_extension_native_id(e).map(|nid| nid == low_id).unwrap_or(false)
+                                        || (!low_name.is_empty() && e.name.eq_ignore_ascii_case(&ext_name))
+                                )
+                            }).or_else(|| {
+                                if low_name.is_empty() { return None; }
+                                storage.data.extensions.iter().position(|e| {
+                                    e.id != "ext-statra-origin" && e.native_id.is_empty() && {
+                                        let en = e.name.to_ascii_lowercase();
+                                        !en.is_empty() && (en.contains(&low_name) || low_name.contains(&en))
+                                    }
+                                })
+                            });
+                            if let Some(idx) = target_idx {
+                                if storage.data.extensions[idx].native_id != low_id {
+                                    storage.data.extensions[idx].native_id = low_id;
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if changed {
+                            storage.save();
+                        }
+                        needs_full_ui = false;
+                        needs_layout = false;
+                    }
                     AppEvent::OpenExtensionPopup { id, open_in_tab } => {
                         if id == "ext-statra-origin" {
                             let _ = proxy.send_event(AppEvent::OpenSettings { section: "privacy".into() });
                         } else if let Some(ex) = storage.data.extensions.iter().find(|e| e.id == id).cloned() {
+                            // Keep native WebView2 profile synced so newly added extensions are active immediately
+                            if ex.native_id.is_empty() && !ex.install_dir.is_empty() {
+                                wv2_sync_all_extensions(&sidebar, &storage.data.extensions, &proxy);
+                            }
                             let manifest_val: Option<serde_json::Value> = if !ex.install_dir.is_empty() {
                                 std::fs::read_to_string(std::path::Path::new(&ex.install_dir).join("manifest.json"))
                                     .ok()
@@ -5594,20 +5997,14 @@ fn main() -> wry::Result<()> {
                                     .map(|s| s.replace("\\", "/").trim_start_matches('/').to_string())
                                     .filter(|s| !s.is_empty())
                             });
-                            let cws_id: Option<String> = {
-                                let is_cws = |s: &str| s.len() == 32 && s.bytes().all(|b| (b'a'..=b'p').contains(&b));
-                                let dir_leaf = std::path::Path::new(&ex.install_dir)
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or("");
-                                if is_cws(&ex.id) {
-                                    Some(ex.id.clone())
-                                } else if is_cws(dir_leaf) {
-                                    Some(dir_leaf.to_string())
-                                } else {
-                                    ex.id.strip_prefix("ext-").filter(|s| is_cws(s)).map(|s| s.to_string())
-                                }
-                            };
+                            let side_panel_page: Option<String> = manifest_val.as_ref().and_then(|v| {
+                                v.get("side_panel")
+                                    .and_then(|sp| sp.get("default_path"))
+                                    .and_then(|p| p.as_str())
+                                    .map(|s| s.replace("\\", "/").trim_start_matches('/').to_string())
+                                    .filter(|s| !s.is_empty())
+                            });
+                            let native_id = resolve_extension_native_id(&ex);
                             let known_site = || -> Option<String> {
                                 let ln = ex.name.to_ascii_lowercase();
                                 if ln.contains("proton pass") { Some("https://pass.proton.me".into()) }
@@ -5619,10 +6016,31 @@ fn main() -> wry::Result<()> {
                                 else if ln.contains("bitwarden") { Some("https://vault.bitwarden.com".into()) }
                                 else { None }
                             };
-                            let pop = if ex.popup_file.is_empty() {
+                            let pop_raw = if ex.popup_file.is_empty() {
                                 mods::resolve_extension_assets(&ex.install_dir).1
                             } else {
                                 ex.popup_file.clone()
+                            };
+                            let pop_clean = pop_raw.replace("\\", "/").trim_start_matches('/').to_string();
+                            let popup_page: Option<String> = if !pop_clean.is_empty() {
+                                Some(pop_clean)
+                            } else {
+                                side_panel_page.clone()
+                            };
+
+                            let build_native_ext_url = |rel_path: &str| -> Option<String> {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    let nid = native_id.as_ref()?;
+                                    let clean_rel = rel_path.replace("\\", "/").trim_start_matches('/').to_string();
+                                    if clean_rel.is_empty() { return None; }
+                                    Some(format!("chrome-extension://{nid}/{clean_rel}"))
+                                }
+                                #[cfg(not(target_os = "windows"))]
+                                {
+                                    let _ = rel_path;
+                                    None
+                                }
                             };
                             let build_served_url = |rel_path: &str| -> Option<String> {
                                 if ex.install_dir.is_empty() || rel_path.is_empty() { return None; }
@@ -5659,28 +6077,30 @@ fn main() -> wry::Result<()> {
                             };
 
                             if open_in_tab {
-                                // ↗ button: open extension's official site, Chrome Web Store page, or options page in a real tab
-                                let target_url = homepage_url
+                                // ↗ / Options button: prefer native extension Options page in a real Extension Tab, then homepage/store
+                                let target_url = options_page.as_deref().and_then(&build_native_ext_url)
+                                    .or_else(|| homepage_url.clone())
                                     .or_else(known_site)
-                                    .or_else(|| cws_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
+                                    .or_else(|| popup_page.as_deref().and_then(&build_native_ext_url))
+                                    .or_else(|| native_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
                                     .or_else(|| options_page.as_deref().and_then(&build_served_url))
-                                    .or_else(|| build_served_url(&pop));
+                                    .or_else(|| popup_page.as_deref().and_then(&build_served_url));
                                 if let Some(u) = target_url {
                                     let _ = proxy.send_event(AppEvent::NewTab { url: u, private: false });
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }
                             } else {
-                                // Row click: open extension popup in Glance (real WebView2, zero HTTPS Mixed-Content / CSP iframe blocking!)
-                                let glance_target = build_served_url(&pop)
-                                    .or_else(|| options_page.as_deref().and_then(&build_served_url));
-                                if let Some(ext_url) = glance_target {
-                                    let _ = proxy.send_event(AppEvent::OpenGlance { url: ext_url });
-                                } else if let Some(site_url) = homepage_url
+                                // Extension click: open REAL native chrome-extension://<id>/<popup> tab (full chrome.runtime/storage/tabs/DNR!)
+                                let target_url = popup_page.as_deref().and_then(&build_native_ext_url)
+                                    .or_else(|| options_page.as_deref().and_then(&build_native_ext_url))
+                                    .or_else(|| popup_page.as_deref().and_then(&build_served_url))
+                                    .or_else(|| options_page.as_deref().and_then(&build_served_url))
+                                    .or_else(|| homepage_url.clone())
                                     .or_else(known_site)
-                                    .or_else(|| cws_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")))
-                                {
-                                    let _ = proxy.send_event(AppEvent::NewTab { url: site_url, private: false });
+                                    .or_else(|| native_id.as_ref().map(|cid| format!("https://chromewebstore.google.com/detail/{cid}")));
+                                if let Some(u) = target_url {
+                                    let _ = proxy.send_event(AppEvent::NewTab { url: u, private: false });
                                 } else {
                                     let _ = proxy.send_event(AppEvent::OpenSettings { section: "ai_ext".into() });
                                 }

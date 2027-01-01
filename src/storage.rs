@@ -331,6 +331,8 @@ pub struct ExtensionItem {
     pub popup_file: String,
     #[serde(default)]
     pub source_id: String,
+    #[serde(default)]
+    pub native_id: String,
 }
 
 pub fn default_extensions() -> Vec<ExtensionItem> {
@@ -873,6 +875,7 @@ impl Storage {
                 icon_data: String::new(),
                 popup_file: String::new(),
                 source_id: "ext-statra-origin".into(),
+                native_id: String::new(),
             });
         }
         // Check if managed Edge TTS runtime already exists

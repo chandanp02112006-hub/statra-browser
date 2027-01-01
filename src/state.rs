@@ -448,6 +448,13 @@ pub fn normalize_url(input: &str, engine: &str) -> String {
     {
         return "statra://flags".to_string();
     }
+    if trimmed.eq_ignore_ascii_case("statra://extensions") || trimmed.eq_ignore_ascii_case("zen://extensions")
+        || trimmed.eq_ignore_ascii_case("chrome://extensions")
+        || trimmed.eq_ignore_ascii_case("edge://extensions")
+        || trimmed.eq_ignore_ascii_case("about:addons")
+    {
+        return "statra://extensions".to_string();
+    }
     if trimmed.eq_ignore_ascii_case("statra://pdf") || trimmed.starts_with("statra://pdf#") {
         return trimmed.to_string();
     }

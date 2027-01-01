@@ -2740,7 +2740,9 @@ window.__ZEN_SETTINGS_RENDER = function (snap) {
           <div class="row-sub">${ex.source || 'WebExtension'} · ${ex.enabled ? 'Enabled' : 'Disabled'}</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button class="btn sm" onclick="send({cmd:'remove_extension',id:'${ex.id}'})">Remove</button>
+          <button class="btn sm" onclick="send({cmd:'open_extension_popup',id:'${ex.id}',open_in_tab:false})">Open</button>
+          ${ex.id !== 'ext-statra-origin' ? `<button class="btn sm" onclick="send({cmd:'open_extension_popup',id:'${ex.id}',open_in_tab:true})">Options</button>` : ''}
+          ${ex.id !== 'ext-statra-origin' ? `<button class="btn sm" onclick="send({cmd:'remove_extension',id:'${ex.id}'})">Remove</button>` : ''}
           <label class="switch"><input type="checkbox" ${ex.enabled ? 'checked' : ''} onchange="send({cmd:'toggle_extension',id:'${ex.id}'})" /><span class="slider"></span></label>
         </div>
       </div>`).join('');

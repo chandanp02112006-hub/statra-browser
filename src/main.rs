@@ -4260,10 +4260,27 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::Zoom { delta } => {
                         if let Some(t) = state.active_tab_mut() {
-                            t.zoom = if delta < -10.0 { 1.0 } else { (t.zoom + delta).clamp(0.5, 2.5) };
+                            t.zoom = if delta < -10.0 {
+                                1.0
+                            } else {
+                                (((t.zoom + delta) * 100.0).round() / 100.0).clamp(0.25, 4.0)
+                            };
                             let z = t.zoom;
                             let id = t.id;
-                            if let Some(wv) = tab_views.get(&id) { let _ = wv.zoom(z); }
+                            let is_pdf = t.url.starts_with("statra://pdf");
+                            if let Some(wv) = tab_views.get(&id) {
+                                if is_pdf {
+                                    let _ = wv.zoom(1.0);
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__STATRA_PDF_ZOOM && window.__STATRA_PDF_ZOOM({delta});"
+                                    ));
+                                } else {
+                                    let _ = wv.zoom(z);
+                                    let _ = wv.evaluate_script(&format!(
+                                        "window.__STATRA_SHOW_ZOOM_HUD && window.__STATRA_SHOW_ZOOM_HUD({z:.2});"
+                                    ));
+                                }
+                            }
                         }
                     }
                     AppEvent::SetWorkspaceColor { color } => {

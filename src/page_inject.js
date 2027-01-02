@@ -2364,21 +2364,40 @@
     zLbl.style.color = '#d1d5db';
     zLbl.textContent = 'Zoom';
     const zCtrl = document.createElement('div');
-    zCtrl.style.cssText = 'display:flex;align-items:center;gap:8px';
+    zCtrl.style.cssText = 'display:flex;align-items:center;gap:6px';
     const zMinus = document.createElement('button');
     zMinus.className = 'am-zbtn';
     zMinus.textContent = '−';
+    zMinus.title = 'Zoom Out (Ctrl+-)';
     const zPct = document.createElement('span');
-    zPct.style.cssText = 'min-width:40px;text-align:center;font-size:12px';
+    zPct.style.cssText = 'min-width:42px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer;border-radius:6px;padding:2px 4px';
+    zPct.title = 'Click to reset to 100%';
     zPct.textContent = Math.round(zoomVal * 100) + '%';
     const zPlus = document.createElement('button');
     zPlus.className = 'am-zbtn';
     zPlus.textContent = '+';
-    zMinus.onclick = () => { zoomVal = Math.max(0.5, +(zoomVal - 0.1).toFixed(2)); zPct.textContent = Math.round(zoomVal * 100) + '%'; ipc({ cmd: 'zoom', delta: -0.1 }); };
-    zPlus.onclick = () => { zoomVal = Math.min(2.5, +(zoomVal + 0.1).toFixed(2)); zPct.textContent = Math.round(zoomVal * 100) + '%'; ipc({ cmd: 'zoom', delta: 0.1 }); };
+    zPlus.title = 'Zoom In (Ctrl++)';
+    const zReset = document.createElement('button');
+    zReset.className = 'am-zbtn';
+    zReset.style.cssText = 'width:auto;padding:0 7px;font-size:11px;font-weight:600';
+    zReset.textContent = '100%';
+    zReset.title = 'Reset Zoom to 100% (Ctrl+0)';
+    const syncZ = () => {
+      const pct = Math.round(zoomVal * 100);
+      zPct.textContent = pct + '%';
+      zReset.style.background = pct !== 100 ? 'rgba(139,92,246,0.32)' : '';
+      zReset.style.color = pct !== 100 ? '#ede9fe' : '';
+    };
+    const doResetZ = () => { zoomVal = 1.0; syncZ(); ipc({ cmd: 'zoom', delta: -99 }); };
+    zMinus.onclick = () => { zoomVal = Math.max(0.25, +(zoomVal - 0.1).toFixed(2)); syncZ(); ipc({ cmd: 'zoom', delta: -0.1 }); };
+    zPlus.onclick = () => { zoomVal = Math.min(4.0, +(zoomVal + 0.1).toFixed(2)); syncZ(); ipc({ cmd: 'zoom', delta: 0.1 }); };
+    zPct.onclick = doResetZ;
+    zReset.onclick = doResetZ;
+    syncZ();
     zCtrl.appendChild(zMinus);
     zCtrl.appendChild(zPct);
     zCtrl.appendChild(zPlus);
+    zCtrl.appendChild(zReset);
     zRow.appendChild(zLbl);
     zRow.appendChild(zCtrl);
     m.appendChild(zRow);
@@ -3431,15 +3450,99 @@
   }, { passive: true });
   window.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || !GEST.pinch_zoom) return;
+    if (window.__STATRA_PDF_ZOOM) return;
     if (Math.abs(e.deltaY) >= 4) {
       e.preventDefault();
       const now = Date.now();
-      if (now - tpCooldown > 140) {
+      if (now - tpCooldown > 120) {
         tpCooldown = now;
-        ipc({ cmd: 'zoom', delta: e.deltaY < 0 ? 1 : -1 });
+        ipc({ cmd: 'zoom', delta: e.deltaY < 0 ? 0.1 : -0.1 });
       }
     }
   }, { passive: false });
+
+  // Floating Browser Zoom HUD pill (shows on Ctrl++/Ctrl+-/Ctrl+0/Ctrl+Wheel with 1-click 100% reset)
+  let zoomHudTimer = null;
+  window.__STATRA_SHOW_ZOOM_HUD = function(zoomVal) {
+    try {
+      if (window.__STATRA_PDF_ZOOM) return;
+      const sh = ensureShadow();
+      let hud = sh.querySelector('.statra-zoom-hud');
+      const pct = Math.round((typeof zoomVal === 'number' ? zoomVal : 1) * 100);
+      if (!hud) {
+        hud = document.createElement('div');
+        hud.className = 'statra-zoom-hud';
+        hud.style.cssText = [
+          'position:fixed;top:16px;right:18px;z-index:2147483646;pointer-events:auto;',
+          'display:flex;align-items:center;gap:4px;padding:5px 8px;border-radius:999px;',
+          'background:rgba(18,20,28,0.92);backdrop-filter:blur(20px) saturate(160%);',
+          'border:1px solid rgba(255,255,255,0.14);',
+          'box-shadow:inset 0 1px 0 rgba(255,255,255,0.08),0 12px 34px rgba(0,0,0,0.52);',
+          'color:#f1f3f9;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;',
+          'font-size:12px;transition:opacity 0.18s ease,transform 0.18s ease;'
+        ].join('');
+        const mkBtn = (txt, title, fn, extra) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = txt;
+          b.title = title;
+          b.style.cssText = 'height:26px;min-width:26px;padding:0 6px;border-radius:999px;border:1px solid transparent;background:transparent;color:#f1f3f9;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;' + (extra || '');
+          b.onmouseenter = () => { if (!b.dataset.hi) b.style.background = 'rgba(255,255,255,0.12)'; };
+          b.onmouseleave = () => { if (!b.dataset.hi) b.style.background = b.dataset.baseBg || 'transparent'; };
+          b.onclick = (ev) => { ev.stopPropagation(); fn(); };
+          return b;
+        };
+        const bOut = mkBtn('−', 'Zoom Out (Ctrl+-)', () => ipc({ cmd: 'zoom', delta: -0.1 }));
+        const lbl = document.createElement('span');
+        lbl.className = 'sz-pct';
+        lbl.title = 'Click to reset to 100% (Ctrl+0)';
+        lbl.style.cssText = 'min-width:44px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;padding:2px 4px;border-radius:6px;';
+        lbl.onclick = (ev) => { ev.stopPropagation(); ipc({ cmd: 'zoom', delta: -99 }); };
+        const bIn = mkBtn('+', 'Zoom In (Ctrl++)', () => ipc({ cmd: 'zoom', delta: 0.1 }));
+        const sep = document.createElement('span');
+        sep.style.cssText = 'width:1px;height:16px;background:rgba(255,255,255,0.13);margin:0 3px;';
+        const bReset = mkBtn('100%', 'Reset to 100% (Ctrl+0)', () => ipc({ cmd: 'zoom', delta: -99 }), 'font-size:11.5px;padding:0 9px;background:rgba(255,255,255,0.07);border-color:rgba(255,255,255,0.12);');
+        bReset.className = 'sz-reset';
+        bReset.dataset.baseBg = 'rgba(255,255,255,0.07)';
+        hud.appendChild(bOut);
+        hud.appendChild(lbl);
+        hud.appendChild(bIn);
+        hud.appendChild(sep);
+        hud.appendChild(bReset);
+        hud.onmouseenter = () => { if (zoomHudTimer) clearTimeout(zoomHudTimer); };
+        hud.onmouseleave = () => {
+          if (zoomHudTimer) clearTimeout(zoomHudTimer);
+          zoomHudTimer = setTimeout(() => { if (hud) hud.style.opacity = '0'; setTimeout(() => { if (hud && hud.style.opacity === '0') hud.remove(); }, 200); }, 1800);
+        };
+        sh.appendChild(hud);
+      }
+      const lbl = hud.querySelector('.sz-pct');
+      const bReset = hud.querySelector('.sz-reset');
+      if (lbl) lbl.textContent = pct + '%';
+      if (bReset) {
+        if (pct !== 100) {
+          bReset.dataset.hi = '1';
+          bReset.style.background = 'rgba(139,92,246,0.32)';
+          bReset.style.borderColor = 'rgba(167,139,250,0.5)';
+          bReset.style.color = '#ede9fe';
+        } else {
+          delete bReset.dataset.hi;
+          bReset.style.background = 'rgba(255,255,255,0.07)';
+          bReset.style.borderColor = 'rgba(255,255,255,0.12)';
+          bReset.style.color = '#9ca3af';
+        }
+      }
+      hud.style.opacity = '1';
+      hud.style.transform = 'translateY(0)';
+      if (zoomHudTimer) clearTimeout(zoomHudTimer);
+      zoomHudTimer = setTimeout(() => {
+        if (!hud) return;
+        hud.style.opacity = '0';
+        hud.style.transform = 'translateY(-4px)';
+        setTimeout(() => { if (hud && hud.style.opacity === '0') hud.remove(); }, 200);
+      }, 2600);
+    } catch (_) {}
+  };
 
   // Floating Quick Notes Scratchpad (Alt+N)
   window.__STATRA_TOGGLE_NOTES = function(initialText) {

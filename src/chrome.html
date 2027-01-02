@@ -996,7 +996,7 @@
 
     <div class="tabs-list" id="tabs-list"></div>
 
-    <div id="vivaldi-status-bar"><span id="vsb-tabs">1 tab</span><span id="vsb-zoom">100%</span><span id="vsb-shield">🛡 0</span></div>
+    <div id="vivaldi-status-bar"><span id="vsb-tabs">1 tab</span><span id="vsb-zoom" title="Click to reset zoom to 100% (Ctrl+0)" style="cursor:pointer" onclick="send({cmd:'zoom',delta:-99})">100%</span><span id="vsb-shield">🛡 0</span></div>
     <div class="bottom-bar">
       <div class="bottom-left">
         <button id="btn-bm-lib" class="icon-btn" title="Bookmarks Library" onmouseenter="openSbBmHover()" onmouseleave="scheduleCloseSbBmHover()" onclick="openSbBmHover()"><svg class="ui-ic" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg></button>
@@ -1383,13 +1383,19 @@
     addRow("🔊 Read Page Aloud", "Ctrl+Shift+U", () => send({ cmd: "read_active_page" }));
     const zRow = document.createElement("div"); zRow.className = "amp-zoom";
     const zLbl = document.createElement("span"); zLbl.textContent = "Zoom";
-    const zBox = document.createElement("div"); zBox.style.cssText = "display:flex;align-items:center;gap:6px";
-    const zm = document.createElement("button"); zm.className = "amp-zbtn"; zm.textContent = "−";
-    const zp = document.createElement("span"); zp.style.cssText = "min-width:38px;text-align:center;font-size:11.5px"; zp.textContent = Math.round(zoomVal * 100) + "%";
-    const zpl = document.createElement("button"); zpl.className = "amp-zbtn"; zpl.textContent = "+";
-    zm.onclick = (e) => { e.stopPropagation(); zoomVal = Math.max(0.5, +(zoomVal - 0.1).toFixed(2)); zp.textContent = Math.round(zoomVal * 100) + "%"; send({ cmd: "zoom", delta: -0.1 }); };
-    zpl.onclick = (e) => { e.stopPropagation(); zoomVal = Math.min(2.5, +(zoomVal + 0.1).toFixed(2)); zp.textContent = Math.round(zoomVal * 100) + "%"; send({ cmd: "zoom", delta: 0.1 }); };
-    zBox.appendChild(zm); zBox.appendChild(zp); zBox.appendChild(zpl);
+    const zBox = document.createElement("div"); zBox.style.cssText = "display:flex;align-items:center;gap:5px";
+    const zm = document.createElement("button"); zm.className = "amp-zbtn"; zm.textContent = "−"; zm.title = "Zoom Out (Ctrl+-)";
+    const zp = document.createElement("span"); zp.style.cssText = "min-width:38px;text-align:center;font-size:11.5px;font-variant-numeric:tabular-nums;cursor:pointer"; zp.title = "Click to reset to 100%"; zp.textContent = Math.round(zoomVal * 100) + "%";
+    const zpl = document.createElement("button"); zpl.className = "amp-zbtn"; zpl.textContent = "+"; zpl.title = "Zoom In (Ctrl++)";
+    const zr = document.createElement("button"); zr.className = "amp-zbtn"; zr.style.cssText = "width:auto;padding:0 6px;font-size:10.5px;font-weight:600"; zr.textContent = "100%"; zr.title = "Reset Zoom to 100% (Ctrl+0)";
+    const syncCZ = () => { const pct = Math.round(zoomVal * 100); zp.textContent = pct + "%"; zr.style.background = pct !== 100 ? "rgba(139,92,246,0.32)" : ""; };
+    const resetCZ = (e) => { e.stopPropagation(); zoomVal = 1.0; syncCZ(); send({ cmd: "zoom", delta: -99 }); };
+    zm.onclick = (e) => { e.stopPropagation(); zoomVal = Math.max(0.25, +(zoomVal - 0.1).toFixed(2)); syncCZ(); send({ cmd: "zoom", delta: -0.1 }); };
+    zpl.onclick = (e) => { e.stopPropagation(); zoomVal = Math.min(4.0, +(zoomVal + 0.1).toFixed(2)); syncCZ(); send({ cmd: "zoom", delta: 0.1 }); };
+    zp.onclick = resetCZ;
+    zr.onclick = resetCZ;
+    syncCZ();
+    zBox.appendChild(zm); zBox.appendChild(zp); zBox.appendChild(zpl); zBox.appendChild(zr);
     zRow.appendChild(zLbl); zRow.appendChild(zBox);
     pop.appendChild(zRow);
     addSep();

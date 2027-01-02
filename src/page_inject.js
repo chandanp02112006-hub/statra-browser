@@ -4226,25 +4226,8 @@
     else start();
   })();
 
-  // Smooth tab-switch entrance animation (GPU-composited, cleans up transform after 170ms)
-  window.__STATRA_TAB_ENTER = function () {
-    try {
-      const root = document.documentElement;
-      if (!root) return;
-      root.style.transition = 'none';
-      root.style.opacity = '0.92';
-      root.style.transform = 'translateY(4px)';
-      void root.offsetWidth;
-      root.style.transition = 'opacity 160ms cubic-bezier(0.22,1,0.36,1), transform 160ms cubic-bezier(0.22,1,0.36,1)';
-      root.style.opacity = '1';
-      root.style.transform = 'translateY(0)';
-      setTimeout(() => {
-        root.style.transition = '';
-        root.style.opacity = '';
-        root.style.transform = '';
-      }, 180);
-    } catch (_) {}
-  };
+  // Zero-reflow tab-switch hook (kept as no-op to prevent full-page layout thrash on tab change)
+  window.__STATRA_TAB_ENTER = function () {};
 
   // Live per-tab RAM / JS Heap / DOM metrics reporter
   (function initTabMetricsReporter() {

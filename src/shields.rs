@@ -905,7 +905,9 @@ impl ShieldsEngine {
              ytd-rich-item-renderer:has(ytd-ad-slot-renderer), ytd-rich-section-renderer:has(ytd-statement-banner-renderer), \
              #tads, #tadsb, #bottomads, [data-text-ad], .commercial-unit-desktop-top, .commercial-unit-desktop-rhs, \
              shreddit-ad-post, [data-testid='placementTracking'], [aria-label='Sponsored'], \
-             iframe[src*='doubleclick'], iframe[src*='googlesyndication'], iframe[id^='google_ads'] \
+             iframe[src*='doubleclick'], iframe[src*='googlesyndication'], iframe[id^='google_ads'], \
+             ytd-enforcement-message-view-model, tp-yt-paper-dialog:has(ytd-enforcement-message-view-model), \
+             yt-mealbar-promo-renderer, #offer-module, .ytp-suggested-action \
              { display: none !important; visibility: hidden !important; height: 0 !important; min-height: 0 !important; }"
         );
         let ad_css = serde_json::to_string(&ublock_css).unwrap_or_else(|_| String::from("\"\""));
@@ -960,12 +962,21 @@ impl ShieldsEngine {
   function notifyBlocked() {{
     try {{ window.ipc && window.ipc.postMessage(JSON.stringify({{ cmd: 'shield_blocked' }})); }} catch (_) {{}}
   }}
-  function addCss(text) {{
+  function addCss(text, id) {{
     const root = document.head || document.documentElement;
     if (!root) return;
+    if (id && document.getElementById(id)) return;
     const s = document.createElement('style');
+    if (id) s.id = id;
     s.textContent = text;
     root.appendChild(s);
+  }}
+  function onReady(fn) {{
+    if (document.readyState === 'loading') {{
+      window.addEventListener('DOMContentLoaded', fn, {{ once: true }});
+    }} else {{
+      fn();
+    }}
   }}
 
   // Clean tracking query parameters & unwrap Google/Facebook/Reddit bounce links in JS
@@ -1048,7 +1059,7 @@ impl ShieldsEngine {
 
   if (blockAds) {{
     // Inject cosmetic rules immediately so ads never flash
-    addCss({ad_css});
+    addCss({ad_css}, '__statra_ad_css');
 
     // Clean current URL bar tracking params cleanly without reload
     try {{
@@ -1205,8 +1216,7 @@ impl ShieldsEngine {
       return origSend.apply(this, arguments);
     }};
 
-    // Inject cosmetic ad & upsell CSS immediately at document-start so ads never flash
-    try {{ addCss({ad_css}); }} catch (_) {{}}
+
 
     // Intercept <iframe> src, Element.setAttribute, window.open pop-unders, and fake Notification spam
     try {{
@@ -1270,7 +1280,7 @@ impl ShieldsEngine {
           }}
         }}
       }});
-      preMo.observe(document.documentElement, {{ childList: true, subtree: true }});
+      preMo.observe(document.documentElement || document, {{ childList: true, subtree: true }});
     }} catch (_) {{}}
 
     const SEARCH_ENGINE_RE = /(^|\.)(google\.[a-z.]+|bing\.com|duckduckgo\.com|search\.yahoo\.com|yahoo\.com|search\.brave\.com|startpage\.com|ecosia\.org|yandex\.[a-z]+|perplexity\.ai|chatgpt\.com|copilot\.microsoft\.com|you\.com|phind\.com|kagi\.com)$/i;
@@ -1309,14 +1319,30 @@ impl ShieldsEngine {
           }}
 
           const player = document.querySelector('#movie_player');
-          if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {{
+          if (player) {{
             const vid = player.querySelector('video');
-            if (vid && isFinite(vid.duration) && vid.duration > 0) {{
-              vid.muted = true;
-              vid.currentTime = vid.duration;
+            const isAd = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
+            if (isAd) {{
+              if (vid) {{
+                if (player.dataset.statraAdActive !== '1') {{
+                  player.dataset.statraAdActive = '1';
+                  player.dataset.statraPrevMuted = vid.muted ? '1' : '0';
+                }}
+                vid.muted = true;
+                try {{ vid.playbackRate = 16; }} catch (_) {{}}
+                if (isFinite(vid.duration) && vid.duration > 0.2) {{
+                  try {{ vid.currentTime = Math.max(0, vid.duration - 0.1); }} catch (_) {{}}
+                }}
+              }}
+              const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
+              if (skip) {{ skip.click(); notifyBlocked(); }}
+            }} else if (player.dataset.statraAdActive === '1') {{
+              player.dataset.statraAdActive = '0';
+              if (vid) {{
+                vid.muted = player.dataset.statraPrevMuted === '1';
+                if (vid.playbackRate > 4) {{ try {{ vid.playbackRate = 1; }} catch (_) {{}} }}
+              }}
             }}
-            const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
-            if (skip) {{ skip.click(); notifyBlocked(); }}
           }}
         }}
 
@@ -1492,8 +1518,8 @@ impl ShieldsEngine {
       }} catch (_) {{}}
     }}
 
-    window.addEventListener('DOMContentLoaded', () => {{
-      addCss({ad_css});
+    onReady(() => {{
+      addCss({ad_css}, '__statra_ad_css');
       let scrubTimer = null;
       const runScrub = () => {{
         scrubTimer = null;
@@ -1501,19 +1527,22 @@ impl ShieldsEngine {
       }};
       const scheduleScrub = () => {{
         if (document.hidden || scrubTimer) return;
-        scrubTimer = setTimeout(runScrub, 180);
+        scrubTimer = setTimeout(runScrub, 150);
       }};
       if (!document.hidden) scrubSponsored();
       const adMo = new MutationObserver(scheduleScrub);
-      adMo.observe(document.documentElement, {{ childList: true, subtree: true }});
+      adMo.observe(document.documentElement || document, {{ childList: true, subtree: true }});
+      document.addEventListener('load', (ev) => {{
+        if (ev && ev.target && (ev.target.tagName === 'IMG' || ev.target.tagName === 'IFRAME')) scheduleScrub();
+      }}, true);
       document.addEventListener('visibilitychange', () => {{ if (!document.hidden) scheduleScrub(); }});
       const isYt = /(^|\.)(youtube\.com|youtu\.be)$/i.test(location.hostname);
-      setInterval(() => {{ if (!document.hidden) scrubSponsored(); }}, isYt ? 1200 : 2200);
+      setInterval(() => {{ if (!document.hidden) scrubSponsored(); }}, isYt ? 900 : 2000);
     }});
   }}
 
   if (blockCookies) {{
-    window.addEventListener('DOMContentLoaded', () => addCss({cookie_css}));
+    onReady(() => addCss({cookie_css}, '__statra_cookie_css'));
   }}
 
   if (blockScripts) {{
@@ -1524,7 +1553,7 @@ impl ShieldsEngine {
         }}
       }}
     }});
-    mo.observe(document.documentElement, {{ childList: true, subtree: true }});
+    mo.observe(document.documentElement || document, {{ childList: true, subtree: true }});
   }}
 
   // Brave-style Fingerprint Farbling (Canvas + WebGL + AudioContext + Battery + Hardware)

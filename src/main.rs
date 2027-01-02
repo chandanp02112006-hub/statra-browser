@@ -728,10 +728,16 @@ fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) ->
     }
     let _ = std::fs::remove_file(out_path);
 
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || url.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return false;
+    }
     let mut curl_cmd = std::process::Command::new("curl");
     curl_cmd
         .args(["-L", "-s", "-S", "--fail", "--max-redirs", "10", "-A", CHROME_UA, "-o"])
         .arg(out_path)
+        .arg("--")
         .arg(url);
     #[cfg(target_os = "windows")]
     {
@@ -773,12 +779,14 @@ fn download_url_robust(url: &str, out_path: &std::path::Path, min_bytes: u64) ->
 }
 
 fn probe_remote_content_length(url: &str) -> u64 {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !(url.starts_with("http://") || url.starts_with("https://"))
+        || url.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
         return 0;
     }
     const CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.55 Safari/537.36";
     let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-s", "-I", "-L", "--max-time", "6", "--max-redirs", "6", "-A", CHROME_UA, url]);
+    cmd.args(["-s", "-I", "-L", "--max-time", "6", "--max-redirs", "6", "-A", CHROME_UA, "--", url]);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -1094,6 +1102,7 @@ fn wv2_add_extension(_wv: &WebView, _install_dir: &str, _proxy: &EventLoopProxy<
 fn wv2_add_extension_and_open(
     wv: &WebView,
     install_dir: &str,
+    display_name: &str,
     rel_path: &str,
     open_in_tab: bool,
     fallback_url: Option<String>,
@@ -1128,8 +1137,12 @@ fn wv2_add_extension_and_open(
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let disp_low = display_name.trim().to_ascii_lowercase();
+    let disp_short = disp_low.split([':', '-', '—', '|']).next().unwrap_or("").trim().to_string();
     let wide: Vec<u16> = install_dir.encode_utf16().chain(std::iter::once(0)).collect();
     let px = proxy.clone();
+    let px_sync_err = proxy.clone();
+    let fb_sync_err = fallback_url.clone();
     let profile_fallback = profile7.clone();
     let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |res, ext| {
         let mut opened = false;
@@ -1183,6 +1196,8 @@ fn wv2_add_extension_and_open(
                                         if found_id.is_empty() && (
                                             low_eid == dir_leaf
                                                 || (!manifest_name.is_empty() && !manifest_name.starts_with("__msg_") && (low_enm == manifest_name || low_enm.contains(&manifest_name) || manifest_name.contains(&low_enm)))
+                                                || (!disp_low.is_empty() && (low_enm == disp_low || low_enm.contains(&disp_low) || disp_low.contains(&low_enm)))
+                                                || (disp_short.len() >= 4 && (low_enm.contains(&disp_short) || disp_short.contains(&low_enm)))
                                         ) {
                                             found_id = low_eid;
                                         }
@@ -1224,7 +1239,13 @@ fn wv2_add_extension_and_open(
     }));
     unsafe {
         if profile7.AddBrowserExtension(PCWSTR(wide.as_ptr()), &handler).is_err() {
-            // Handler will not run if synchronous COM call failed; nothing else to do
+            if let Some(fb) = fb_sync_err {
+                if open_in_tab {
+                    let _ = px_sync_err.send_event(AppEvent::NewTab { url: fb, private: false });
+                } else {
+                    let _ = px_sync_err.send_event(AppEvent::OpenGlance { url: fb });
+                }
+            }
         }
     }
 }
@@ -1233,6 +1254,7 @@ fn wv2_add_extension_and_open(
 fn wv2_add_extension_and_open(
     _wv: &WebView,
     _install_dir: &str,
+    _display_name: &str,
     _rel_path: &str,
     open_in_tab: bool,
     fallback_url: Option<String>,
@@ -1992,6 +2014,7 @@ fn main() -> wry::Result<()> {
     let mut last_sidebar_json = String::new();
     let mut loaded_native_ext_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut synced_wv2_profiles: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut last_preview_capture: HashMap<u64, std::time::Instant> = HashMap::new();
     let mut last_soft_trim = Instant::now();
     let detected_browsers = importer::detect_installed_browsers();
     {
@@ -3320,13 +3343,7 @@ fn main() -> wry::Result<()> {
                     }
                     AppEvent::SwitchTab { id } => {
                         switcher_active = false;
-                        if let Some(prev_id) = state.active_tab {
-                            if prev_id != id {
-                                if let Some(prev_wv) = tab_views.get(&prev_id) {
-                                    capture_native_tab_preview(prev_id, prev_wv, &proxy);
-                                }
-                            }
-                        }
+                        let prev_tab_opt = state.active_tab.filter(|&pid| pid != id);
                         if page_fullscreen {
                             page_fullscreen = false;
                             if !window_fullscreen {
@@ -3348,9 +3365,6 @@ fn main() -> wry::Result<()> {
                             }
                             state.active_tab = Some(id);
                             state.touch_mru(id);
-                            if let Some(wv) = tab_views.get(&id) {
-                                let _ = wv.evaluate_script("window.__STATRA_TAB_SWITCH_ANIM && window.__STATRA_TAB_SWITCH_ANIM();");
-                            }
                             if state.split_tab == Some(id) {
                                 state.split_tab = None;
                             }
@@ -3367,7 +3381,20 @@ fn main() -> wry::Result<()> {
                             }
                             if let Some(wv) = tab_views.get(&id) {
                                 let _ = wv.focus();
-                                let _ = wv.evaluate_script("window.__STATRA_TAB_ENTER && window.__STATRA_TAB_ENTER();");
+                            }
+                            // Throttled preview capture (max once per 30s per tab) so switching tabs stays instantaneous
+                            if let Some(prev_id) = prev_tab_opt {
+                                let now_inst = std::time::Instant::now();
+                                let should_cap = last_preview_capture
+                                    .get(&prev_id)
+                                    .map(|t| now_inst.duration_since(*t).as_secs() >= 30)
+                                    .unwrap_or(true);
+                                if should_cap {
+                                    if let Some(prev_wv) = tab_views.get(&prev_id) {
+                                        last_preview_capture.insert(prev_id, now_inst);
+                                        capture_native_tab_preview(prev_id, prev_wv, &proxy);
+                                    }
+                                }
                             }
                         }
                     }
@@ -3533,9 +3560,15 @@ fn main() -> wry::Result<()> {
                             || clean_lower.starts_with("magnet:")
                             || clean_lower.starts_with("geo:")
                         {
-                            #[cfg(target_os = "windows")]
-                            {
-                                let _ = std::process::Command::new("cmd").args(["/C", "start", "", &clean]).spawn();
+                            if !clean.bytes().any(|b| b < 0x20 || b == 0x7f) {
+                                #[cfg(target_os = "windows")]
+                                {
+                                    use std::os::windows::process::CommandExt;
+                                    let _ = std::process::Command::new("rundll32.exe")
+                                        .args(["url.dll,FileProtocolHandler", &clean])
+                                        .creation_flags(0x08000000)
+                                        .spawn();
+                                }
                             }
                             #[cfg(target_os = "macos")]
                             {
@@ -6036,6 +6069,9 @@ fn main() -> wry::Result<()> {
                             999_999, &final_url, state.incognito, &pkey, &profiles_dir,
                             &mut web_contexts, &storage.data.network, &cfg, &shields, &mod_mgr,
                         ) {
+                            if is_ext_glance && synced_wv2_profiles.insert(pkey.clone()) {
+                                wv2_sync_all_extensions(&wv, &storage.data.extensions, &proxy);
+                            }
                             let _ = wv.evaluate_script("window.__ZEN_IS_GLANCE = true;");
                             glance_view = Some(wv);
                         }
@@ -6387,7 +6423,8 @@ fn main() -> wry::Result<()> {
                                             let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
                                         }
                                     } else if !ex.install_dir.is_empty() {
-                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, opt_rel, true, fallback_opt, &proxy);
+                                        let target_wv = state.active_tab.and_then(|aid| tab_views.get(&aid)).unwrap_or(&sidebar);
+                                        wv2_add_extension_and_open(target_wv, &ex.install_dir, &ex.name, opt_rel, true, fallback_opt, &proxy);
                                     } else if let Some(fb) = fallback_opt {
                                         let _ = proxy.send_event(AppEvent::NewTab { url: fb, private: false });
                                     }
@@ -6413,7 +6450,8 @@ fn main() -> wry::Result<()> {
                                             let _ = proxy.send_event(AppEvent::OpenGlance { url: fb });
                                         }
                                     } else if !ex.install_dir.is_empty() {
-                                        wv2_add_extension_and_open(&sidebar, &ex.install_dir, rel, false, fallback_pop, &proxy);
+                                        let target_wv = state.active_tab.and_then(|aid| tab_views.get(&aid)).unwrap_or(&sidebar);
+                                        wv2_add_extension_and_open(target_wv, &ex.install_dir, &ex.name, rel, false, fallback_pop, &proxy);
                                     } else if let Some(fb) = fallback_pop {
                                         let _ = proxy.send_event(AppEvent::OpenGlance { url: fb });
                                     }
@@ -6429,12 +6467,15 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::OpenDownloadFile { path } => {
-                        if !path.is_empty() {
+                        let safe_path = !path.is_empty()
+                            && !path.bytes().any(|b| b < 0x20 || b == 0x7f)
+                            && std::path::Path::new(&path).exists();
+                        if safe_path {
                             #[cfg(target_os = "windows")]
                             {
                                 use std::os::windows::process::CommandExt;
-                                let _ = std::process::Command::new("cmd")
-                                    .args(["/C", "start", "", &path])
+                                let _ = std::process::Command::new("explorer.exe")
+                                    .arg(&path)
                                     .creation_flags(0x08000000)
                                     .spawn();
                             }
@@ -6451,7 +6492,10 @@ fn main() -> wry::Result<()> {
                         needs_layout = false;
                     }
                     AppEvent::RevealDownloadFolder { path } => {
-                        if !path.is_empty() {
+                        if !path.is_empty()
+                            && !path.bytes().any(|b| b < 0x20 || b == 0x7f)
+                            && std::path::Path::new(&path).exists()
+                        {
                             #[cfg(target_os = "windows")]
                             {
                                 use std::os::windows::process::CommandExt;

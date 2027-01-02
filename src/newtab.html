@@ -50,11 +50,16 @@
   }
   body[data-theme="cyber"] .grid-overlay { opacity: 1; }
 
+  @keyframes ntReveal {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
   .wrap {
     position: relative; z-index: 2;
     width: min(640px, 90vw); text-align: center;
     display: flex; flex-direction: column; align-items: center; gap: 16px;
     padding: 24px 16px;
+    animation: ntReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .incog-tag {
     display: none; padding: 6px 14px; border-radius: 999px;
@@ -143,7 +148,13 @@
     cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
     box-shadow: 0 10px 26px rgba(0,0,0,0.38); transition: background .15s, border-color .15s;
   }
+  .theme-palette { white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .theme-palette::-webkit-scrollbar { display: none; }
+  .app-tile:active, .theme-toggle:active, .theme-chip:active { transform: scale(0.96); }
   .theme-toggle:hover { background: rgba(28,31,44,0.94); border-color: rgba(255,255,255,0.22); }
+  @media (prefers-reduced-motion: reduce) {
+    .ambient, .wrap, .theme-palette { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body data-theme="aurora">
